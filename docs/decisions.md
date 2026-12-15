@@ -93,6 +93,9 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Důvod:** požadavek `AGENTS.md` „nepředstírej dokončení“.
 - **Důsledky:** text se v etapě 1 nahradí skutečným TUI; test na „not implemented“
   se tehdy odstraní spolu s ním.
+- **Aktualizace (E1-T02):** konfigurace se už načítá, proto oznámení uvádí jen
+  chybějící části (panely, klávesy, operace) a test ověřuje, že oznámení
+  nepředstírá hotové funkce.
 
 ## ADR-009 — Test fixtures a izolace
 
@@ -161,3 +164,29 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `docs/decisions.md` a `config.example.toml`.
 - **Poznámka:** úplné parsování klávesových zkratek a detekce konfliktů patří do
   E1-T03; nyní se validuje jen neprázdnost a nepřítomnost řídicích znaků.
+
+## ADR-014 — Načtení konfigurace a bezpečný reload
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 162 vyžaduje načítání změn TOML za běhu, ale chybná
+  konfigurace nesmí shodit běžící aplikaci ani tiše změnit chování.
+- **Rozhodnutí:**
+  - cesta se řídí XDG: absolutní `XDG_CONFIG_HOME` vyhrává, relativní nebo
+    prázdná hodnota se ignoruje a použije se `$HOME/.config`; bez obou
+    proměnných vrací `ConfigLoadError::PathUnavailable` a binárka pokračuje
+    s výchozími hodnotami;
+  - chybějící soubor při startu není chyba (výchozí hodnoty,
+    `ConfigSource::Defaults`);
+  - nečitelný soubor, nevalidní UTF-8 i neplatný TOML jsou chyba s cestou;
+  - `ConfigStore::reload()` při jakékoli chybě **zachová poslední úspěšnou
+    konfiguraci** a chybu vrátí volajícímu;
+  - zmizení souboru za běhu vrací `ReloadOutcome::FileMissing` a také
+    zachovává aktivní konfiguraci (dočasná nepřítomnost při atomickém uložení
+    souboru nesmí změnit nastavení, zejména ne vypnout potvrzení mazání);
+  - znovuobjevení souboru se aplikuje jako `Changed`;
+  - reload je explicitní volání; sledování souboru a načasování patří do TUI.
+- **Důvod:** bezpečnost dat a předvídatelné chování při překlepu v konfiguraci.
+- **Důsledky:** po smazání souboru zůstává do restartu platná poslední
+  konfigurace; restart použije výchozí hodnoty. Testy pokrývají každý přechod
+  (`crates/config/tests/load_config.rs`).

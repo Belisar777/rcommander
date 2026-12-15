@@ -6,6 +6,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
+use rcommander_config::{ConfigSource, ConfigStore};
 use tracing_subscriber::util::SubscriberInitExt;
 
 mod cli;
@@ -37,8 +38,30 @@ fn run(command: cli::Command) -> ExitCode {
             print_stdout(&text)
         }
         cli::Command::Run => {
-            tracing::info!("stage 0 skeleton starting");
+            report_configuration();
+            tracing::info!("starting rcommander");
             print_stdout(&skeleton_notice())
+        }
+    }
+}
+
+/// Loads the configuration once and reports its source without failing.
+///
+/// The TUI does not exist yet, so a broken configuration only produces a
+/// warning here; it must never prevent the binary from starting.
+fn report_configuration() {
+    match ConfigStore::load_default() {
+        Ok(store) => {
+            let path = store.path().display();
+            match store.source() {
+                ConfigSource::File => tracing::info!(%path, "configuration loaded"),
+                ConfigSource::Defaults => {
+                    tracing::info!(%path, "no configuration file; using defaults");
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "configuration could not be loaded; using defaults");
         }
     }
 }
@@ -46,9 +69,9 @@ fn run(command: cli::Command) -> ExitCode {
 /// Notice printed when the binary is started without arguments.
 fn skeleton_notice() -> String {
     format!(
-        "{} - stage 0 skeleton\n\n\
-         This build contains only the workspace skeleton. Panels, keybindings,\n\
-         configuration loading and file operations are not implemented yet.\n\n\
+        "{} - stage 1 work in progress\n\n\
+         The configuration schema and file loading exist; panels, keybindings\n\
+         and file operations are not implemented yet.\n\n\
          Run 'rcommander --help' for available options.\n\
          See TASKS.md and PROGRESS.md for the current stage.\n",
         cli::version_text()

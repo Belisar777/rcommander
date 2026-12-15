@@ -73,6 +73,19 @@ PageUp/PageDown, Home/End, Enter, Backspace, Space, Ctrl+P, Esc. Všechny akce
 musí být dostupné z příkazové palety; MC profil je volitelný. Barvy pocházejí
 z terminálu, `NO_COLOR` se respektuje.
 
+## Konfigurace a reload
+
+- Cesta: `${XDG_CONFIG_HOME:-$HOME/.config}/rcommander/config.toml`; relativní
+  `XDG_CONFIG_HOME` se podle XDG specifikace ignoruje.
+- `ConfigStore` drží cestu, aktivní konfiguraci a její původ
+  (`Defaults`/`File`). Chybějící soubor při startu znamená výchozí hodnoty.
+- Reload je explicitní volání (TUI ho vyvolá při změně souboru): `Changed`,
+  `Unchanged`, nebo `FileMissing`. Při jakékoli chybě zůstává aktivní poslední
+  úspěšně načtená konfigurace — překlep ani dočasná nepřítomnost souboru nesmí
+  změnit chování, zejména vypnout potvrzení mazání.
+- Reload mění pouze konfiguraci; obnovení obsahu panelů není jeho součástí
+  (funkce 162 a 017).
+
 ## Bezpečnostní hranice
 
 - Mazání je trvalé, vždy s potvrzením počtu položek a cíle.

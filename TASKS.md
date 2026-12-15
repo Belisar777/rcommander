@@ -96,11 +96,32 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
   nad příkladem konfigurace.
 - Stav: **DONE**.
 
+### E1-T02 — Načtení konfigurace, diagnostika a reload
+
+- Funkce: 147, 148, 162 (bezpečný reload připravuje půdu pro 198).
+- Cíl: načíst konfiguraci z XDG cesty, hlásit chyby s cestou a umožnit reload
+  bez ztráty poslední dobré konfigurace.
+- Soubory: `crates/config/src/load.rs`, `crates/config/tests/load_config.rs`,
+  `crates/app/src/main.rs`, `crates/app/tests/config_diagnostics.rs`.
+- Akceptace:
+  - absolutní `XDG_CONFIG_HOME` vyhrává; relativní/prázdná hodnota se ignoruje
+    a použije se `$HOME/.config`; bez obou proměnných je cesta nedostupná;
+  - ne-UTF8 cesty zůstávají zachované jako `PathBuf`/`OsStr`;
+  - chybějící soubor = výchozí hodnoty bez chyby;
+  - nečitelný soubor, nevalidní UTF-8 a neplatný TOML = chyba s cestou;
+  - reload aplikuje změnu (`Changed`), beze změny vrací `Unchanged`;
+  - chybný reload i zmizení souboru zachovají aktivní konfiguraci;
+  - nově vzniklý soubor se po reloadu načte;
+  - binárka s neplatnou konfigurací nespadne, vypíše diagnostiku na stderr a
+    dál běží;
+  - testy používají `tempfile` a izolované `XDG_CONFIG_HOME`, nikdy skutečný
+    domovský adresář.
+- Stav: **DONE**.
+
 Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T02 | 147, 148, 162 | Načtení z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, diagnostika a reload | TODO |
 | E1-T03 | 003, 150–154 | Keymap, profily `default`/`mc`, parsing zkratek, detekce konfliktů | TODO |
 | E1-T04 | 001, 002, 010, 022 | Dva panely, render, barvy z terminálu, `NO_COLOR` | TODO |
 | E1-T05 | 002, 004, 005, 006 | Navigace, Tab, Enter, Backspace, Space, myš, stavový řádek | TODO |

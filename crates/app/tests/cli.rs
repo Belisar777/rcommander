@@ -45,7 +45,7 @@ fn bare_invocation_reports_the_skeleton_honestly() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("stage 0 skeleton"), "stdout: {text}");
+    assert!(text.contains("work in progress"), "stdout: {text}");
     assert!(
         text.contains("not implemented yet"),
         "the skeleton must not pretend features exist: {text}"

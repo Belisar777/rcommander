@@ -4,17 +4,24 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 0 — kostra
+## Stav: etapa 1 rozpracovaná — konfigurace
 
-Tento build obsahuje **pouze kostru workspace**. Binárka se spustí, umí
-`--help` a `--version` a výslovně oznamuje, že panely, klávesy, konfigurace ani
-souborové operace ještě nejsou implementované. Žádná funkce není předstíraná.
+Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 zatím existuje
+**konfigurační vrstva**: schéma TOML, výchozí hodnoty, validace, načtení
+z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml` a bezpečný reload.
+Binárka tuto konfiguraci načte při startu a diagnostické chyby hlásí na stderr
+bez pádu.
 
-Co v etapě 0 existuje:
+Co zatím **není** implementované: TUI, panely, navigace, klávesové profily,
+příkazová paleta a jakékoli souborové operace. Spuštění bez argumentů to
+výslovně oznámí.
+
+Co v projektu existuje:
 
 - Rust workspace s vrstvami podle `SPEC.md` (jádro, backendy, archivy,
   přejmenování, hledání, konfigurace, TUI, aplikace);
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
+- konfigurace v `rcommander-config` (funkce 147, 148, 156, 157, 162) s testy;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
