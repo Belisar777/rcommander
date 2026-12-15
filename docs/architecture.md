@@ -87,10 +87,13 @@ jsou normalizované, viz ADR-015.
 
 - `app.rs` — čistý stav (`App`): dva panely, aktivní panel, přepínač skrytých
   souborů, příznak ukončení, oznámení, režim úprav rychlého filtru a modální
-  overlaye příkazové palety, kontextové nabídky, oblíbených adresářů a informací
-  o souboru; akce z keymapy a události myši mění stav bez terminálu;
+  overlaye příkazové palety, konfiguračního dialogu, kontextové nabídky,
+  oblíbených adresářů a informací o souboru; akce z keymapy a události myši
+  mění stav bez terminálu;
 - `palette.rs` — čistý model příkazové palety (`CommandPalette`), fuzzy
   skórování a kontextové nabídky (`ContextMenu`) nad akcemi keymapy;
+- `config_dialog.rs` — čistý model konfiguračního dialogu (`ConfigDialog`) nad
+  pracovní kopií `Config` s validací změn přes `Config::validate()`;
 - `panel.rs` — `PanelId` a view model `Panel`/`PanelEntry` s kurzorem,
   scrollem, značkami, řazením, filtrem a aktuálním adresářem; metadata jsou
   volitelná a výpis adresáře je doplní `fs-local` v etapě 2;
@@ -104,7 +107,8 @@ jsou normalizované, viz ADR-015.
 - `theme.rs` — `Theme` s pojmenovanými ANSI barvami a `NO_COLOR`; `EntryKind`
   je view typ, mapování metadat patří backendu;
 - `input.rs` — jediné místo překladu crossterm `KeyEvent` na `KeyChord`,
-  paletové vstupy a `MouseEvent` na `PointerEvent` (včetně pravého tlačítka);
+  paletové a dialogové vstupy a `MouseEvent` na `PointerEvent` (včetně pravého
+  tlačítka);
 - `ui.rs` — čistá render funkce (dva panely, aktivní ohraničení, seznam,
   kurzor, značky, spodní řádek);
 - `lib.rs` — životní cyklus terminálu (`try_init`/`restore`, panic hook),
@@ -135,13 +139,15 @@ overlay místo ukončení aplikace.
 
 `Ctrl+P` otevře příkazovou paletu se všemi akcemi keymapy a jejich živými
 zkratkami; text filtruje fuzzy podsekvencí, `Enter` spustí vybranou akci
-a `Esc` paletu zavře. Pravé tlačítko myši otevře kontextovou nabídku pro
-položku nebo panel pod ukazatelem; nabídka se přizpůsobí okrajům terminálu
-a ovládá se šipkami, `Enter` a `Esc`.
+a `Esc` paletu zavře. `Alt+C` otevře modální dialog konfigurace; `Left`/
+`Right`/`Space` mění vybranou volbu, `Enter` změny po validaci aplikuje na
+běžící relaci a `Esc` je zahodí; `config.toml` dialog nemění. Pravé tlačítko
+myši otevře kontextovou nabídku pro položku nebo panel pod ukazatelem;
+nabídka se přizpůsobí okrajům terminálu a ovládá se šipkami, `Enter` a `Esc`.
 
 TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
 sekvencí. `Esc` ukončuje aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončuje
-vždy. Podrobnosti a důvody: ADR-016, ADR-017, ADR-018, ADR-019 a ADR-020.
+vždy. Podrobnosti a důvody: ADR-016…ADR-021.
 
 ## Konfigurace a reload
 

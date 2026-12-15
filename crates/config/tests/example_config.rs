@@ -57,6 +57,7 @@ fn example_config_parses_and_validates() {
             history_forward: "Alt+Right".to_owned(),
             show_favorites: "Alt+B".to_owned(),
             file_info: "Alt+I".to_owned(),
+            config_dialog: "Alt+C".to_owned(),
         }
     );
     assert_eq!(
@@ -84,6 +85,7 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.history_forward,
         &config.keybindings.show_favorites,
         &config.keybindings.file_info,
+        &config.keybindings.config_dialog,
     ] {
         assert!(
             !chord.starts_with('F'),

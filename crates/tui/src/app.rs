@@ -1,19 +1,20 @@
 //! Application state for the two-panel shell (features 001, 002, 003, 004,
-//! 006, 007, 008, 009, 012, 013, 016, 020).
+//! 006, 007, 008, 009, 012, 013, 016, 020, 164).
 //!
 //! State is kept independent of the terminal so navigation, marking, sorting,
 //! quick filtering, history, favorites, file information, the command palette,
-//! the context menu, panel switching and mouse handling can be tested without
-//! a real terminal and without blocking I/O.
+//! the context menu, the configuration dialog, panel switching and mouse
+//! handling can be tested without a real terminal and without blocking I/O.
 
 use std::path::PathBuf;
 
 use ratatui::layout::Rect;
-use rcommander_config::{Action, Column, KeyProfile, Keymap, SortKey};
+use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SortKey};
 
+use crate::config_dialog::{ChangeDirection, ConfigDialog};
 use crate::geometry;
 use crate::info::FileInfo;
-use crate::input::{FilterInput, PaletteInput, PointerEvent, PointerKind};
+use crate::input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
 use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
 };
@@ -42,6 +43,9 @@ pub struct ShellOptions {
     /// Keymap used to list shortcuts in the command palette and context menu
     /// (features 003, 020).
     pub keymap: Keymap,
+    /// Complete validated configuration edited by the configuration dialog
+    /// (feature 164).
+    pub config: Config,
 }
 
 impl Default for ShellOptions {
@@ -52,6 +56,7 @@ impl Default for ShellOptions {
             columns: vec![Column::Name],
             favorites: Vec::new(),
             keymap: Keymap::for_profile(KeyProfile::Default),
+            config: Config::default(),
         }
     }
 }
@@ -69,6 +74,8 @@ pub struct App {
     info_open: bool,
     palette: Option<CommandPalette>,
     context_menu: Option<ContextMenu>,
+    config_dialog: Option<ConfigDialog>,
+    config: Config,
     keymap: Keymap,
     filter_editing: bool,
     quitting: bool,
@@ -116,6 +123,8 @@ impl App {
             info_open: false,
             palette: None,
             context_menu: None,
+            config_dialog: None,
+            config: options.config,
             keymap: options.keymap,
             filter_editing: false,
             quitting: false,
@@ -203,6 +212,24 @@ impl App {
         self.context_menu.as_ref()
     }
 
+    /// Open configuration dialog, if any (feature 164).
+    #[must_use]
+    pub fn config_dialog(&self) -> Option<&ConfigDialog> {
+        self.config_dialog.as_ref()
+    }
+
+    /// True while the configuration dialog owns the keyboard.
+    #[must_use]
+    pub fn config_dialog_open(&self) -> bool {
+        self.config_dialog.is_some()
+    }
+
+    /// Effective configuration currently used by the shell.
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// Reads a panel.
     #[must_use]
     pub fn panel(&self, id: PanelId) -> &Panel {
@@ -287,6 +314,11 @@ impl App {
             return;
         }
 
+        if self.config_dialog.is_some() {
+            self.handle_config_dialog_action(action);
+            return;
+        }
+
         match action {
             Action::SwitchPanel => self.switch_panel(),
             Action::MoveUp => self.move_active(Motion::Up),
@@ -307,6 +339,7 @@ impl App {
             Action::HistoryForward => self.history_forward(),
             Action::ShowFavorites => self.open_favorites(),
             Action::FileInfo => self.show_file_info(),
+            Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
             Action::Open => self.set_notice("Opening entries arrives in stage 2."),
             Action::ParentDirectory => {
@@ -319,7 +352,11 @@ impl App {
 
     /// Starts typing into the quick filter of the active panel.
     pub fn start_filter(&mut self) {
-        if self.favorites_open || self.info_open || self.palette.is_some() {
+        if self.favorites_open
+            || self.info_open
+            || self.palette.is_some()
+            || self.config_dialog.is_some()
+        {
             return;
         }
         self.filter_editing = true;
@@ -398,7 +435,11 @@ impl App {
     /// The wheel scrolls the panel under the pointer without changing which
     /// panel is active. Modal overlays ignore pointer events.
     pub fn handle_pointer(&mut self, pointer: PointerEvent, viewport: Rect) {
-        if self.palette.is_some() || self.favorites_open || self.info_open {
+        if self.palette.is_some()
+            || self.favorites_open
+            || self.info_open
+            || self.config_dialog.is_some()
+        {
             return;
         }
 
@@ -452,6 +493,7 @@ impl App {
 
     fn toggle_hidden(&mut self) {
         self.show_hidden = !self.show_hidden;
+        self.config.general.show_hidden = self.show_hidden;
         for panel in &mut self.panels {
             panel.reconcile(self.show_hidden);
         }
@@ -532,6 +574,142 @@ impl App {
         }
         self.info_open = true;
         self.notice = None;
+    }
+
+    fn open_config_dialog(&mut self) {
+        let mut working = self.config.clone();
+        working.general.show_hidden = self.show_hidden;
+        self.config_dialog = Some(ConfigDialog::new(working));
+        self.context_menu = None;
+        self.notice = None;
+    }
+
+    /// Applies one configuration-dialog keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_config_dialog_input(&mut self, input: ConfigDialogInput) -> bool {
+        if self.config_dialog.is_none() {
+            return false;
+        }
+
+        match input {
+            ConfigDialogInput::Up => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_up();
+                }
+            }
+            ConfigDialogInput::Down => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_down();
+                }
+            }
+            ConfigDialogInput::Home => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_home();
+                }
+            }
+            ConfigDialogInput::End => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_end();
+                }
+            }
+            ConfigDialogInput::ChangeBackward => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.change(ChangeDirection::Backward);
+                }
+            }
+            ConfigDialogInput::ChangeForward => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.change(ChangeDirection::Forward);
+                }
+            }
+            ConfigDialogInput::Confirm => self.apply_config_dialog(),
+            ConfigDialogInput::Cancel => {
+                self.config_dialog = None;
+                self.notice = None;
+            }
+        }
+
+        true
+    }
+
+    fn handle_config_dialog_action(&mut self, action: Action) {
+        match action {
+            Action::MoveUp => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_up();
+                }
+            }
+            Action::MoveDown => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_down();
+                }
+            }
+            Action::MoveHome => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_home();
+                }
+            }
+            Action::MoveEnd => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.move_end();
+                }
+            }
+            Action::Open => self.apply_config_dialog(),
+            Action::ToggleSelection => {
+                if let Some(dialog) = self.config_dialog.as_mut() {
+                    dialog.change(ChangeDirection::Forward);
+                }
+            }
+            Action::Cancel => {
+                self.config_dialog = None;
+                self.notice = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_config_dialog(&mut self) {
+        let Some(dialog) = self.config_dialog.as_mut() else {
+            return;
+        };
+
+        let candidate = dialog.working().clone();
+        if let Err(error) = candidate.validate() {
+            dialog.set_error(error.to_string());
+            return;
+        }
+        let keymap = match candidate.keymap() {
+            Ok(keymap) => keymap,
+            Err(error) => {
+                dialog.set_error(error.to_string());
+                return;
+            }
+        };
+
+        self.config = candidate.clone();
+        self.show_hidden = candidate.general.show_hidden;
+        for panel in &mut self.panels {
+            panel.set_sort_key(candidate.panels.sort_by, self.show_hidden);
+            panel.reconcile(self.show_hidden);
+        }
+        self.columns = candidate.panels.columns.clone();
+        if !self.columns.contains(&Column::Name) {
+            self.columns.insert(0, Column::Name);
+        }
+        self.favorites = candidate
+            .favorites
+            .entries
+            .iter()
+            .map(|favorite| FavoriteDirectory {
+                name: favorite.name.clone(),
+                path: PathBuf::from(&favorite.path),
+            })
+            .collect();
+        self.keymap = keymap;
+        self.config_dialog = None;
+        self.set_notice("Configuration applied for this session (config.toml unchanged).");
     }
 
     fn open_palette(&mut self) {
@@ -1360,5 +1538,251 @@ mod tests {
 
         assert!(app.context_menu().is_none());
         assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+    }
+    #[test]
+    fn config_dialog_edits_a_working_copy_and_cancel_discards_changes() {
+        let mut app = app_with(2);
+        assert!(!app.handle_config_dialog_input(ConfigDialogInput::Up));
+
+        app.handle_action(Action::ToggleHidden);
+        app.handle_action(Action::ConfigDialog);
+        assert!(app.config_dialog_open());
+        let dialog = app.config_dialog().expect("dialog open");
+        assert_eq!(dialog.cursor(), 0);
+        assert_eq!(dialog.rows()[0].value, "yes", "shows live hidden state");
+        assert!(dialog.working().general.show_hidden);
+
+        assert!(app.handle_config_dialog_input(ConfigDialogInput::ChangeForward));
+        assert_eq!(app.config_dialog().expect("dialog").rows()[0].value, "no");
+        assert!(app.show_hidden(), "working copy is not applied yet");
+
+        app.handle_config_dialog_input(ConfigDialogInput::Cancel);
+        assert!(!app.config_dialog_open());
+        assert!(!app.is_quitting());
+        assert!(app.show_hidden(), "cancel keeps the previous setting");
+        assert!(app.config().general.show_hidden);
+    }
+
+    #[test]
+    fn config_dialog_navigates_and_edits_every_field() {
+        let mut app = App::new();
+        app.handle_action(Action::ConfigDialog);
+
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        assert!(
+            !app.config_dialog()
+                .expect("dialog")
+                .working()
+                .general
+                .confirm_delete
+        );
+
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeBackward);
+        assert_eq!(
+            app.config_dialog()
+                .expect("dialog")
+                .working()
+                .panels
+                .sort_by,
+            SortKey::Extension
+        );
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        assert_eq!(
+            app.config_dialog()
+                .expect("dialog")
+                .working()
+                .panels
+                .sort_by,
+            SortKey::Name
+        );
+
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        assert_eq!(
+            app.config_dialog()
+                .expect("dialog")
+                .working()
+                .panels
+                .columns,
+            vec![Column::Name, Column::Size]
+        );
+
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        assert_eq!(
+            app.config_dialog()
+                .expect("dialog")
+                .working()
+                .panels
+                .columns,
+            vec![Column::Name, Column::Size, Column::Date]
+        );
+
+        app.handle_config_dialog_input(ConfigDialogInput::End);
+        assert_eq!(app.config_dialog().expect("dialog").cursor(), 5);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        assert_eq!(
+            app.config_dialog()
+                .expect("dialog")
+                .working()
+                .keybindings
+                .profile,
+            KeyProfile::Mc
+        );
+
+        app.handle_config_dialog_input(ConfigDialogInput::Home);
+        assert_eq!(app.config_dialog().expect("dialog").cursor(), 0);
+    }
+
+    #[test]
+    fn config_dialog_apply_updates_the_running_shell_and_favorites() {
+        let mut config = Config::default();
+        config.favorites.entries = vec![rcommander_config::Favorite {
+            name: "tmp".to_owned(),
+            path: "/tmp".to_owned(),
+        }];
+        let config = Config::from_toml_str(&config.to_toml_string().expect("serializes"))
+            .expect("configuration is valid");
+        let mut app = App::with_options(ShellOptions {
+            config: config.clone(),
+            keymap: config.keymap().expect("valid keymap"),
+            ..ShellOptions::default()
+        });
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            PanelEntry::new(".hidden", EntryKind::Regular),
+            PanelEntry::new("visible", EntryKind::Regular),
+        ]);
+        app.set_viewport(viewport());
+
+        app.handle_action(Action::ConfigDialog);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        app.handle_config_dialog_input(ConfigDialogInput::Down);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        app.handle_config_dialog_input(ConfigDialogInput::End);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+        app.handle_config_dialog_input(ConfigDialogInput::Confirm);
+
+        assert!(!app.config_dialog_open());
+        assert!(app.show_hidden());
+        assert_eq!(app.columns(), &[Column::Name, Column::Size, Column::Date]);
+        assert_eq!(app.panel(PanelId::Left).sort_key(), SortKey::Size);
+        assert_eq!(app.panel(PanelId::Right).sort_key(), SortKey::Size);
+        assert_eq!(app.panel(PanelId::Left).visible_entries(true).len(), 2);
+        assert_eq!(
+            app.favorites(),
+            &[FavoriteDirectory {
+                name: "tmp".to_owned(),
+                path: PathBuf::from("/tmp"),
+            }]
+        );
+        assert_eq!(app.config().keybindings.profile, KeyProfile::Mc);
+        assert_eq!(
+            app.config().panels.columns,
+            vec![Column::Name, Column::Size, Column::Date]
+        );
+        assert!(!app.config().general.confirm_delete);
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("config.toml unchanged")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn config_dialog_rejects_invalid_profile_change_in_place() {
+        let mut config = Config::default();
+        config.keybindings.profile = KeyProfile::Mc;
+        config.keybindings.toggle_hidden = "F1".to_owned();
+        let config = Config::from_toml_str(&config.to_toml_string().expect("serializes"))
+            .expect("mc profile accepts F1");
+        let mut app = App::with_options(ShellOptions {
+            config: config.clone(),
+            keymap: config.keymap().expect("valid keymap"),
+            ..ShellOptions::default()
+        });
+
+        app.handle_action(Action::ConfigDialog);
+        app.handle_config_dialog_input(ConfigDialogInput::End);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+
+        let dialog = app.config_dialog().expect("dialog stays open");
+        assert_eq!(dialog.working().keybindings.profile, KeyProfile::Mc);
+        assert!(
+            dialog
+                .error()
+                .is_some_and(|error| error.contains("keybindings.toggle_hidden")),
+            "error: {:?}",
+            dialog.error()
+        );
+
+        app.handle_config_dialog_input(ConfigDialogInput::Cancel);
+        assert!(!app.config_dialog_open());
+        assert_eq!(app.config().keybindings.profile, KeyProfile::Mc);
+    }
+
+    #[test]
+    fn config_dialog_apply_failure_keeps_the_dialog_open_with_the_error() {
+        let mut config = Config::default();
+        config.keybindings.toggle_hidden = "Nonsense".to_owned();
+        let mut app = App::with_options(ShellOptions {
+            config,
+            ..ShellOptions::default()
+        });
+
+        app.handle_action(Action::ConfigDialog);
+        app.handle_config_dialog_input(ConfigDialogInput::Confirm);
+
+        let dialog = app.config_dialog().expect("dialog stays open");
+        assert!(
+            dialog
+                .error()
+                .is_some_and(|error| error.contains("keybindings.toggle_hidden")),
+            "error: {:?}",
+            dialog.error()
+        );
+        assert!(!app.is_quitting());
+
+        app.handle_config_dialog_input(ConfigDialogInput::Cancel);
+        assert!(!app.config_dialog_open());
+    }
+
+    #[test]
+    fn config_dialog_is_modal_for_actions_and_pointer_events() {
+        let mut app = app_with(3);
+        app.handle_action(Action::ConfigDialog);
+
+        app.handle_action(Action::MoveDown);
+        assert_eq!(
+            app.panel(PanelId::Left).cursor(),
+            0,
+            "dialog owns navigation"
+        );
+        assert_eq!(app.config_dialog().expect("dialog").cursor(), 1);
+        app.handle_action(Action::CommandPalette);
+        assert!(!app.palette_open(), "dialog swallows palette shortcut");
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.config_dialog_open());
+        assert!(!app.is_quitting());
     }
 }

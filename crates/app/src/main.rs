@@ -110,6 +110,7 @@ fn run_interactive(config: &Config) -> ExitCode {
             })
             .collect(),
         keymap: keymap.clone(),
+        config: config.clone(),
     };
 
     match rcommander_tui::run(keymap, theme, options) {

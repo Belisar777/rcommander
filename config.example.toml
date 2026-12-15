@@ -49,6 +49,8 @@ history_forward = "Alt+Right"
 show_favorites = "Alt+B"
 # Informace o aktuální položce (Alt+I).
 file_info = "Alt+I"
+# Dialog konfigurace v TUI (Alt+C).
+config_dialog = "Alt+C"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).

@@ -301,6 +301,8 @@ pub enum Action {
     ShowFavorites,
     /// Show information about the selected entry (feature 016).
     FileInfo,
+    /// Open the TUI configuration dialog (feature 164).
+    ConfigDialog,
     /// Open the command palette (feature 003).
     CommandPalette,
     /// Create an empty file (feature 027).
@@ -329,6 +331,7 @@ impl fmt::Display for Action {
             Self::HistoryForward => "history forward",
             Self::ShowFavorites => "favorite directories",
             Self::FileInfo => "file info",
+            Self::ConfigDialog => "configuration",
             Self::CommandPalette => "command palette",
             Self::CreateFile => "create file",
             Self::Cancel => "cancel",
@@ -473,6 +476,10 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('i')),
                 action: Action::FileInfo,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('c')),
+                action: Action::ConfigDialog,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('p')),
@@ -819,6 +826,10 @@ mod tests {
             Some(Action::ShowFavorites)
         );
         assert_eq!(keymap.action_for(&chord("Alt+I")), Some(Action::FileInfo));
+        assert_eq!(
+            keymap.action_for(&chord("Alt+C")),
+            Some(Action::ConfigDialog)
+        );
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
@@ -876,7 +887,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 20);
+        assert_eq!(keymap.bindings().len(), 21);
     }
 
     #[test]

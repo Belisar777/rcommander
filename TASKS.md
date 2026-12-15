@@ -284,11 +284,39 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
     žádné souborové I/O.
 - Stav: **DONE**.
 
-Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
+### E1-T09 — TUI dialog konfigurace
 
-| ID | Funkce | Cíl | Stav |
-|---|---|---|---|
-| E1-T09 | 164 | TUI dialog konfigurace | TODO |
+- Funkce: 164.
+- Cíl: přidat modální dialog konfigurace nad pracovní kopií `Config` bez
+  souborového I/O, s validací a bez závislosti na F-klávesách.
+- Soubory: `crates/tui/src/{config_dialog,input,app,ui,lib}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `crates/config/tests/example_config.rs`,
+  `config.example.toml`, `crates/app/src/main.rs`.
+- Akceptace:
+  - `ConfigDialog` drží pracovní kopii `Config`; `rows()` nabízí nastavení
+    skrytých souborů, potvrzení mazání, řazení, sloupce `size`/`date` a profil
+    kláves s aktuálními hodnotami working copy;
+  - `change` validuje klon přes `Config::validate()`; neplatná kombinace
+    (např. přepnutí na `default` s vazbou `F1`) vrátí `false`, zachová
+    předchozí hodnotu a uloží chybu s názvem pole;
+  - výchozí vazba `Alt+C` a akce `Action::ConfigDialog` otevře modální dialog;
+    `Up`/`Down`/`Home`/`End` navigují, `Left`/`Right`/`Space` mění hodnotu,
+    `Enter` aplikuje a zavře, `Esc` zruší bez ukončení aplikace; ostatní akce
+    a myš dialog pohlcuje; `Ctrl+C` ukončuje vždy;
+  - potvrzení ověří celou konfiguraci a keymapu, přepíše živý shell (skryté
+    soubory, řazení obou panelů, sloupce, oblíbené adresáře, keymapu) a zobrazí
+    oznámení, že změna platí pro tento běh a `config.toml` zůstal nedotčen;
+    při chybě zůstane dialog otevřený s chybou;
+  - vykreslení přes `TestBackend` ověří řádky, hodnoty, nápovědu o nezměněném
+    souboru, validační chybu a malý terminál; žádné souborové I/O;
+  - manuální pty test ověří otevření, editaci, aplikaci, zrušení a obnovení
+    terminálu.
+- Stav: **DONE**.
+
+**Otevřený rozpor před uzavřením etapy 1:** `SPEC.md` §8 uvádí v rozsahu
+etapy 1 také funkci 158 „Konfigurace příkazů“, ale členění E1-T01…T09 ji
+nepokrývá a v `SPEC.md` není její rozsah blíže určen. Bez rozhodnutí
+uživatele není etapa 1 uzavřená a etapa 2 nezačíná.
 
 ## Etapy 2–9
 

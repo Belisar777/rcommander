@@ -154,6 +154,62 @@ pub fn palette_input(event: KeyEvent) -> Option<PaletteInput> {
     }
 }
 
+/// One keystroke while the configuration dialog owns the keyboard
+/// (feature 164).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigDialogInput {
+    /// Move the selected row up.
+    Up,
+    /// Move the selected row down.
+    Down,
+    /// Select the first row.
+    Home,
+    /// Select the last row.
+    End,
+    /// Cycle the selected value backwards.
+    ChangeBackward,
+    /// Cycle or toggle the selected value forwards.
+    ChangeForward,
+    /// Apply the working configuration and close the dialog.
+    Confirm,
+    /// Discard the working configuration and close the dialog.
+    Cancel,
+}
+
+/// Converts a key press to a configuration-dialog input.
+///
+/// The dialog owns the keyboard while open, so unsupported keys and shortcuts
+/// are ignored instead of reaching the panels behind it.
+#[must_use]
+pub fn config_dialog_input(event: KeyEvent) -> Option<ConfigDialogInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Enter => Some(ConfigDialogInput::Confirm),
+        KeyCode::Esc => Some(ConfigDialogInput::Cancel),
+        KeyCode::Up => Some(ConfigDialogInput::Up),
+        KeyCode::Down => Some(ConfigDialogInput::Down),
+        KeyCode::Home => Some(ConfigDialogInput::Home),
+        KeyCode::End => Some(ConfigDialogInput::End),
+        KeyCode::Left => Some(ConfigDialogInput::ChangeBackward),
+        KeyCode::Right => Some(ConfigDialogInput::ChangeForward),
+        KeyCode::Char(' ')
+            if !event.modifiers.intersects(
+                KeyModifiers::CONTROL
+                    | KeyModifiers::ALT
+                    | KeyModifiers::SUPER
+                    | KeyModifiers::HYPER
+                    | KeyModifiers::META,
+            ) =>
+        {
+            Some(ConfigDialogInput::ChangeForward)
+        }
+        _ => None,
+    }
+}
+
 /// Converts a key press to the equivalent configured chord.
 ///
 /// Returns `None` for key releases, repeats, unknown keys and modifiers that
@@ -461,6 +517,59 @@ mod tests {
             MouseEventKind::Up(MouseButton::Left),
         ] {
             assert_eq!(pointer_event(mouse(kind, 1, 1)), None, "kind {kind:?}");
+        }
+    }
+    #[test]
+    fn config_dialog_input_maps_navigation_editing_and_confirmation() {
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Up, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::Up)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Down, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::Down)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Home, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::Home)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::End, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::End)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Left, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::ChangeBackward)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Right, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::ChangeForward)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Char(' '), KeyModifiers::NONE)),
+            Some(ConfigDialogInput::ChangeForward)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::Confirm)
+        );
+        assert_eq!(
+            config_dialog_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(ConfigDialogInput::Cancel)
+        );
+    }
+
+    #[test]
+    fn config_dialog_input_ignores_shortcuts_and_other_keys() {
+        for event in [
+            press(KeyCode::Tab, KeyModifiers::NONE),
+            press(KeyCode::Backspace, KeyModifiers::NONE),
+            press(KeyCode::Char(' '), KeyModifiers::CONTROL),
+            press(KeyCode::Char('f'), KeyModifiers::CONTROL),
+            press(KeyCode::Char('x'), KeyModifiers::ALT),
+            press(KeyCode::F(5), KeyModifiers::NONE),
+        ] {
+            assert_eq!(config_dialog_input(event), None, "event {event:?}");
         }
     }
 }

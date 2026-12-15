@@ -28,10 +28,13 @@ Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 existuje
   aktuální položky;
 - příkazová paleta a kontextová nabídka (funkce 003, 020): `Ctrl+P` otevře
   paletu všech akcí keymapy s aktuálními zkratkami a fuzzy filtrováním,
-  pravé tlačítko myši otevře kontextovou nabídku panelu/položky.
+  pravé tlačítko myši otevře kontextovou nabídku panelu/položky;
+- dialog konfigurace (funkce 164): `Alt+C` otevře modální dialog pro skryté
+  soubory, potvrzení mazání, řazení, sloupce a profil kláves; změny se validují
+  a platí jen pro běžící relaci, `config.toml` se nemění.
 
 Co zatím **není** implementované: výpis adresářů, vstup do adresářů,
-konfigurační dialog a jakékoli souborové operace. Panely proto zatím
+ukládání změn z konfiguračního dialogu do souboru a jakékoli souborové operace. Panely proto zatím
 zobrazují poctivý placeholder; metadata pro sloupce, řazení i informace o
 souboru jsou jen volitelné hodnoty view modelu, které naplní backend v etapě 2.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
@@ -45,7 +48,7 @@ Co v projektu existuje:
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001, 002, 003, 004, 005, 006, 007, 008, 009,
-  010, 012, 013, 016, 020, 022) s testy vykreslení přes `TestBackend` a
+  010, 012, 013, 016, 020, 022, 164) s testy vykreslení přes `TestBackend` a
   korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
@@ -97,7 +100,10 @@ s názvem pole a neplatné hodnoty vypíšou povolené varianty. Binárka načí
 hodnoty a chybný obsah se ohlásí na stderr bez pádu. Sekce `[favorites]`
 definuje oblíbené adresáře s absolutními cestami (funkce 013). API pro bezpečný
 reload (`ConfigStore::reload`) existuje a je testované; TUI zatím změny souboru
-automaticky nesleduje.
+automaticky nesleduje. Dialog konfigurace (`Alt+C`, funkce 164) mění jen
+běžící relaci a `config.toml` nikdy nezapisuje. Funkce 158 „Konfigurace
+příkazů“ je uvedena v rozsahu etapy 1 v `SPEC.md`, ale členění úkolů ji
+nepokrývá; její rozsah čeká na rozhodnutí (viz `PROGRESS.md`).
 
 ## Dokumentace
 

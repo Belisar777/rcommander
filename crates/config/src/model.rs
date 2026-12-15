@@ -135,6 +135,13 @@ impl Config {
                 source,
             })?;
 
+        keymap
+            .bind_str(&self.keybindings.config_dialog, Action::ConfigDialog)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.config_dialog".to_owned(),
+                source,
+            })?;
+
         Ok(keymap)
     }
 }
@@ -303,6 +310,8 @@ pub struct Keybindings {
     pub show_favorites: String,
     /// Key chord showing information about the selected entry (feature 016).
     pub file_info: String,
+    /// Key chord opening the TUI configuration dialog (feature 164).
+    pub config_dialog: String,
 }
 
 impl Default for Keybindings {
@@ -319,6 +328,7 @@ impl Default for Keybindings {
             history_forward: "Alt+Right".to_owned(),
             show_favorites: "Alt+B".to_owned(),
             file_info: "Alt+I".to_owned(),
+            config_dialog: "Alt+C".to_owned(),
         }
     }
 }
@@ -533,6 +543,7 @@ mod tests {
         assert_eq!(config.keybindings.history_forward, "Alt+Right");
         assert_eq!(config.keybindings.show_favorites, "Alt+B");
         assert_eq!(config.keybindings.file_info, "Alt+I");
+        assert_eq!(config.keybindings.config_dialog, "Alt+C");
         assert!(config.favorites.entries.is_empty());
         assert_eq!(config.transfers.concurrency, 2);
         assert_eq!(
@@ -580,6 +591,7 @@ mod tests {
             history_forward = "Alt+Right"
             show_favorites = "Alt+B"
             file_info = "Alt+I"
+            config_dialog = "Alt+C"
 
             [external]
             editor = ["micro", "{path}"]
@@ -859,7 +871,7 @@ mod tests {
     #[test]
     fn configured_chords_override_the_defaults() {
         let config = parse(
-            "[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\ntoggle_hidden = \"Alt+.\"\ncycle_sort = \"Alt+O\"\nquick_filter = \"Ctrl+G\"\nhistory_back = \"Alt+[\"\nhistory_forward = \"Alt+]\"\nshow_favorites = \"Alt+J\"\nfile_info = \"Alt+U\"\n",
+            "[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\ntoggle_hidden = \"Alt+.\"\ncycle_sort = \"Alt+O\"\nquick_filter = \"Ctrl+G\"\nhistory_back = \"Alt+[\"\nhistory_forward = \"Alt+]\"\nshow_favorites = \"Alt+J\"\nfile_info = \"Alt+U\"\nconfig_dialog = \"Alt+Y\"\n",
         );
 
         let keymap = config.keymap().expect("valid keymap");
@@ -872,6 +884,7 @@ mod tests {
         let forward: crate::KeyChord = "Alt+]".parse().expect("parses");
         let favorites: crate::KeyChord = "Alt+J".parse().expect("parses");
         let info: crate::KeyChord = "Alt+U".parse().expect("parses");
+        let config_dialog: crate::KeyChord = "Alt+Y".parse().expect("parses");
         let old_palette: crate::KeyChord = "Ctrl+P".parse().expect("parses");
 
         assert_eq!(
@@ -895,6 +908,10 @@ mod tests {
             Some(crate::Action::ShowFavorites)
         );
         assert_eq!(keymap.action_for(&info), Some(crate::Action::FileInfo));
+        assert_eq!(
+            keymap.action_for(&config_dialog),
+            Some(crate::Action::ConfigDialog)
+        );
         assert_eq!(keymap.action_for(&old_palette), None);
     }
 

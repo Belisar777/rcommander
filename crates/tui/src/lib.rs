@@ -1,14 +1,14 @@
 //! Terminal user interface for rcommander.
 //!
 //! Stage 1 provides the two-panel shell (features 001, 002, 003, 005, 006,
-//! 007, 008, 009, 010, 012, 013, 016, 020 and 022): terminal initialization
+//! 007, 008, 009, 010, 012, 013, 016, 020, 022 and 164): terminal initialization
 //! with guaranteed restoration, a pure render function, terminal-derived
 //! colors honoring `NO_COLOR`, keyboard navigation, marking, a status line,
 //! mouse clicks, wheel scrolling and a context menu, a hidden-file toggle,
 //! sorting, configurable columns, a quick filter, per-panel directory history,
-//! favorite directories, a file information overlay and a fuzzy command
-//! palette. Directory listings, file operations and dialogs arrive in later
-//! stages.
+//! favorite directories, a file information overlay, a fuzzy command palette
+//! and a configuration dialog. Directory listings, file operations and the
+//! remaining dialogs arrive in later stages.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
@@ -28,6 +28,7 @@ use thiserror::Error;
 
 pub mod app;
 pub mod columns;
+pub mod config_dialog;
 pub mod geometry;
 pub mod history;
 pub mod info;
@@ -38,9 +39,10 @@ pub mod theme;
 pub mod ui;
 
 pub use app::{App, FavoriteDirectory, ShellOptions};
+pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
-pub use input::{FilterInput, PaletteInput, PointerEvent, PointerKind};
+pub use input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
 pub use theme::{EntryKind, Theme};
@@ -132,6 +134,13 @@ fn event_loop(
                 if app.palette_open() {
                     if let Some(input) = input::palette_input(key) {
                         app.handle_palette_input(input);
+                    }
+                    continue;
+                }
+
+                if app.config_dialog_open() {
+                    if let Some(input) = input::config_dialog_input(key) {
+                        app.handle_config_dialog_input(input);
                     }
                     continue;
                 }

@@ -2,14 +2,16 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 1 — TUI + konfigurace (**IN_PROGRESS**).
-- **Poslední dokončený úkol:** E1-T08 — příkazová paleta s fuzzy hledáním
-  a kontextová nabídka myší.
-- **Další úkol:** E1-T09 — TUI dialog konfigurace (čeká na schválení
-  pokračování).
-- **Stav etapy:** konfigurační vrstva a ovladatelný dvoupanelový shell s paletou
-  a kontextovou nabídkou hotové (E1-T01…T08); výpis adresářů, konfigurační
-  dialog a dialogy souborových operací zatím neexistují.
+- **Etapa:** 1 — TUI + konfigurace (**IN_PROGRESS**, čeká na rozhodnutí
+  k rozporu funkce 158 a schválení uzavření etapy).
+- **Poslední dokončený úkol:** E1-T09 — TUI dialog konfigurace (funkce 164).
+- **Další úkol:** žádný rozpracovaný; před uzavřením etapy 1 je potřeba
+  rozhodnout rozsah funkce 158 „Konfigurace příkazů“ z `SPEC.md` §8, kterou
+  členění E1-T01…T09 nepokrývá.
+- **Stav etapy:** konfigurační vrstva, TUI shell, navigace, řazení, sloupce,
+  filtr, historie, oblíbené, informace o souboru, paleta, kontextová nabídka
+  a dialog konfigurace jsou hotové (E1-T01…T09); výpis adresářů a souborové
+  operace patří do etapy 2.
 
 ## 2. Dokončeno
 
@@ -36,15 +38,18 @@
 | E1-T06 | Řazení, vlastní sloupce, rychlé filtrování (funkce 007, 008, 009): `Alt+S` cyklí řazení aktivního panelu (název/velikost/datum/přípona, adresáře první, stabilní pořadí, chybějící metadata na konci), `panels.columns` s validací a sloupci `name`/`size`/`date`, ořezání volitelných sloupců na úzkém panelu, formátování velikosti a UTC data, `Ctrl+F` režim rychlého filtru s `Enter`/`Esc`/`Ctrl+C`, indikátory ve stavovém řádku a placeholder bez shod. |
 | E1-T07 | Historie, oblíbené adresáře, informace o souboru (funkce 012, 013, 016): `DirectoryHistory` s `PathBuf` v každém panelu, `Alt+Left`/`Alt+Right` zpět/vpřed s oznámením bez historie, `[favorites]` v konfiguraci s validací absolutních cest, modální overlay oblíbených `Alt+B` s navigací a `Enter` pro přepnutí aktivního panelu, modální overlay informací o souboru `Alt+I` s metadaty a `Esc` zavřením, zobrazení aktuální cesty ve stavovém řádku. |
 | E1-T08 | Příkazová paleta a kontextová nabídka (funkce 003, 020): model `CommandPalette`/`ContextMenu` nad akcemi keymapy s živými zkratkami, fuzzy případově necitlivá podsekvence s preferencí souvislých shod a začátků slov, `Ctrl+P` modální paleta s dotazem a navigací (`Enter` spustí akci, `Esc` zavře), pravé tlačítko myši otevře kontextovou nabídku položky/panelu ukotvenou u ukazatele a přizpůsobenou okrajům terminálu, ovládání `Up`/`Down`/`Home`/`End`/`Enter`/`Esc`, levý klik zavírá, modální overlaye pohlcují myš. |
+| E1-T09 | TUI dialog konfigurace (funkce 164): `ConfigDialog` nad pracovní kopií `Config` nabízí skryté soubory, potvrzení mazání, řazení, sloupce `size`/`date` a profil kláves, každou změnu validuje přes `Config::validate()` a při chybě zachová předchozí hodnotu; výchozí vazba `Alt+C` otevírá modální dialog s `Up`/`Down`/`Home`/`End`, `Left`/`Right`/`Space`, `Enter` aplikací na běžící relaci (skryté soubory, řazení obou panelů, sloupce, oblíbené, keymapa) a `Esc` zrušením; `config.toml` se nikdy nemění a overlay pohlcuje akce i myš. |
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
-E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`.
+E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
+E1-T08 `3254cfb`, E1-T09 v tomto commitu.
 
 ## 3. Rozpracováno
 
-Nic. E1-T08 je dokončený a čeká na commit a schválení pokračování
-E1-T09.
+Nic. E1-T09 je dokončený a čeká na commit v tomto kroku. Etapa 1 však
+zůstává `IN_PROGRESS`, dokud uživatel nerozhodne o funkci 158
+(viz sekce 5) a neschválí další postup.
 
 ## 4. Výsledky posledních testů
 
@@ -59,54 +64,74 @@ toolchain s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **288 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **305 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
 
-Nové testy E1-T08: `crates/config/src/keymap.rs` (`chord_for`),
-`tui::palette` (seznam akcí a zkratek, fuzzy shody a skóre, reset výběru,
-prázdný výsledek, kontextové položky, navigace `ContextMenu`), `tui::input`
-(překlad paletových kláves, pravé tlačítko myši), `tui::geometry`
-(`context_menu_area` a clamping k okrajům), `tui::app` (otevření/spuštění/
-zrušení palety, backspace a navigace, prázdný výsledek, modální pohlcení akcí,
-pravé tlačítko nad položkou/prázdným panelem/statusem, spuštění nabídky,
-zavření levým klikem, pohlcení myši během palety) a `tui::ui` (`TestBackend`:
-paleta s dotazem a zkratkami, prázdný výsledek a zavření, nabídka u ukazatele
-i okraje, malý terminál).
+Nové testy E1-T09:
 
-Manuální ověření v reálném pty (`pty.fork`, izolovaný `XDG_CONFIG_HOME`,
-`TIOCSWINSZ` 24×80, aktuální release binárka):
+- `crates/tui/src/config_dialog.rs`: výchozí řádky a hodnoty, navigace
+  s clampingem a mazáním chyb, přepínání booleanů, obousměrný cyklus řazení,
+  kanonické pořadí sloupců, přepínání profilů, odmítnutí neplatné změny
+  profilu s názvem pole;
+- `crates/tui/src/input.rs`: překlad `ConfigDialogInput` a ignorování zkratek;
+- `crates/tui/src/app.rs`: pracovní kopie a zrušení bez aplikace, synchronizace
+  živého `show_hidden`, navigace a editace všech šesti voleb, aplikace do
+  shellu (skryté soubory, oba panely, sloupce, oblíbené, keymapa, oznámení),
+  odmítnutí neplatného profilu, selhání aplikace s otevřeným dialogem
+  a modalita vůči akcím a myši;
+- `crates/tui/src/ui.rs`: vykreslení řádků, hodnot a nápovědy o nezměněném
+  `config.toml`, upravená hodnota, chybová zpráva místo nápovědy, malý
+  terminál;
+- `crates/config/src/{model,keymap}.rs`, `crates/config/tests/example_config.rs`:
+  akce `ConfigDialog`, vazba `config_dialog`, výchozí `Alt+C`, počet vazeb 21,
+  `config.example.toml` s novou vazbou.
 
-- `Ctrl+P` otevřel `Command palette (Enter run, Esc close)` se seznamem akcí
-  a zkratkou `Alt+S` u `cycle sort`;
-- zadání `sort` zobrazilo `> sort_` a `Enter` paletu zavřel a provedl
-  `cycle sort` (`sort name` → `sort size`);
-- dotaz `zzzz` zobrazil `No matching commands.` a `Esc` paletu zavřel bez
-  ukončení aplikace;
-- pravé tlačítko myši (SGR `\x1b[<2;10;5M`) otevřelo kontextovou nabídku
-  `Actions` nad prázdným panelem s `quick filter` a `toggle hidden files`;
-  `Down` + `Enter` provedl `cycle sort` (`sort size` → `sort date`);
-- druhé otevření nabídky a `Esc` ji zavřelo bez ukončení aplikace;
-- závěrečný `Esc` ukončil aplikaci s kódem 0;
-- alternate screen se zapnul i vypnul právě jednou;
-- mouse capture se zapnul i vypnul právě jednou (`1000/1002/1006`).
+Manuální ověření v reálném pty (`pty.fork`, izolovaný `XDG_CONFIG_HOME`
+s dočasným `config.toml`, `TIOCSWINSZ` 24×80, aktuální release binárka):
 
-Nálezy opravené v příčině:
+- `Alt+C` otevřel `Configuration (Enter apply, Esc cancel)` s šesti řádky
+  a nápovědou, že `config.toml` se nemění;
+- `Left`/`Right` změnily skryté soubory, řazení `name` → `size`, oba sloupce
+  `no` → `yes` a profil `default` → `mc` v pracovní kopii;
+- `Enter` dialog zavřel a ve stavovém řádku se objevilo `hidden shown`,
+  `sort size` a oznámení `Configuration applied…`; obsah dočasného
+  `config.toml` zůstal bajtově shodný;
+- druhé otevření ukázalo aplikované hodnoty, `Right` změnilo skryté soubory
+  zpět na `no`, `Esc` dialog zavřel bez ukončení aplikace a bez změny stavu
+  panelů;
+- závěrečný `Esc` ukončil aplikaci s kódem 0, alternate screen se zapnul
+  i vypnul právě jednou a mouse capture (`1000/1002/1006`) se vypnul právě
+  jednou.
 
-- při zavádění pravé tlačítko myši odhalilo neúplný `match PointerKind`
-  v `App::handle_pointer`; doplněna explicitní větev s komentářem, že pravé
-  kliknutí je odbaveno před `match`em;
-- jeden nový test kontextové nabídky nejprve klikal na pravý (prázdný) panel,
-  kde správně není položka `open`; test byl opraven na levý panel s položkami.
+Nálezy opravené v průběhu:
+
+- clippy odmítl `format!` bez parametrů v patičce dialogu (`useless_format`)
+  a `assert_eq!` s booleanem; obojí opraveno v příčině;
+- test vykreslení očekával hodnotu bez zarovnání popisků; popsáno přes
+  skutečné zarovnání sloupce a ověření hodnot v modelu.
 
 ## 5. Známé chyby a blokery
 
-- Žádná chyba bránící E1-T08.
+- **Blokující rozpor před uzavřením etapy 1:** `SPEC.md` §8 uvádí v rozsahu
+  etapy 1 funkci 158 „Konfigurace příkazů“, ale `TASKS.md` ji v žádném úkolu
+  E1-T01…T09 nemá a `SPEC.md` její chování blíže nespecifikuje. Bez
+  uživatelského rozhodnutí ji nelze bezpečně vymyslet ani etapu 1 prohlásit
+  za uzavřenou.
+- Žádná chyba bránící E1-T09.
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
 - Vědomá omezení:
   - panely zatím neobsahují výpis adresáře (etapa 2), jen placeholder;
     metadata pro sloupce, řazení i informace o souboru jsou proto zatím jen
     volitelné hodnoty view modelu bez skutečného naplnění;
+  - dialog konfigurace mění jen běžící relaci a `config.toml` nikdy nezapisuje;
+    po restartu se změny neudrží a zapisovač konfigurace není součástí etapy 1;
+  - dialog edituje šest voleb (skryté soubory, potvrzení mazání, řazení,
+    sloupce `size`/`date`, profil kláves); jednotlivé zkratky, externí editor,
+    položky oblíbených adresářů a souběh přenosů zůstávají jen v TOML;
+  - vstupy dialogu jsou pevné a nerespektují přemapování navigačních kláves;
+    `Ctrl+C` ukončuje vždy před módem dialogu;
+  - aplikace řazení z dialogu nastaví oba panely, kdežto `Alt+S` jen aktivní;
   - oblíbené adresáře se načítají jen z konfigurace, interaktivní přidání či
     odebrání zatím neexistuje; cesta v TOML musí být absolutní a UTF-8;
   - historie adresářů je v paměti a neukládá se mezi běhy;
@@ -115,24 +140,24 @@ Nálezy opravené v příčině:
   - příkazová paleta nabízí jen akce vázané v keymapě; neimplementované akce
     (`open`, `parent directory`, `create file`) po výběru zobrazí poctivé
     oznámení;
-  - kontextová nabídka je jen na pravé tlačítko myši (bez klávesové zkratky,
-    protože výchozí profil nesmí vyžadovat F-klávesy) a funguje jen
-    v terminálech, které dodávají události myši;
-  - v paletě se `Ctrl+P` a další zkratky nepropagují, `Esc` paletu zavře;
+  - kontextová nabídka je jen na pravé tlačítko myši (bez klávesové zkratky)
+    a funguje jen v terminálech, které dodávají události myši;
   - spodní řádek je stavový/ příkazový pruh bez zadávání příkazů; vlastní
     příkazový řádek je funkce 165 (etapa 8);
-  - v modálních overlayích a kontextové nabídce `Esc` zavírá overlay/nabídku;
-    mimo ně a režim filtru ukončuje aplikaci, protože dialogy ještě neexistují;
+  - v modálních overlayích a dialogu `Esc` zavírá overlay/dialog; mimo ně
+    a režim filtru ukončuje aplikaci, protože další dialogy ještě neexistují;
   - řazení a filtr jsou stav panelu v paměti, neukládají se do konfigurace;
   - datum se zobrazuje v UTC (`YYYY-MM-DD HH:MM`), protože lokální zóna by
     vyžadovala novou závislost;
   - `ratatui` 0.29 místo 0.30 kvůli MSRV 1.85 (ADR-016);
   - režim úprav filtru pohlcuje klávesy, takže `Tab` a další akce fungují až
-    po jeho ukončení (kromě `Ctrl+C`).
+    po jeho ukončení (kromě `Ctrl+C`);
+  - TUI zatím automaticky nesleduje změny `config.toml` za běhu; API
+    `ConfigStore::reload` je připravené a testované.
 
 ## 6. Technická rozhodnutí
 
-Viz `docs/decisions.md`: ADR-001…ADR-020. Nová v této etapě:
+Viz `docs/decisions.md`: ADR-001…ADR-021. Nová v této etapě:
 
 - ADR-011 — `serde` 1.0 + `toml` 1.2;
 - ADR-012 — striktní schéma, neznámé klíče jsou chyba;
@@ -154,19 +179,18 @@ Viz `docs/decisions.md`: ADR-001…ADR-020. Nová v této etapě:
 - ADR-020 — paleta jako seznam akcí keymapy s živými zkratkami, fuzzy
   podsekvence, `Ctrl+P` modální režim s `Enter`/`Esc`, pravé tlačítko myši
   a `ContextMenu` ukotvený u ukazatele s clampingem k okrajům, modální pohlcení
-  akcí a myši.
+  akcí a myši;
+- ADR-021 — `ConfigDialog` s pracovní kopií a validací přes
+  `Config::validate()`, `Alt+C` modální režim s `Enter` aplikací / `Esc`
+  zrušením, aplikace na živý shell včetně obou panelů a keymapy, session-only
+  bez zápisu `config.toml`, render s patičkou nebo validační chybou.
 
 ## 7. Další konkrétní krok
 
-**E1-T09** (po schválení): TUI dialog konfigurace (funkce 164):
+Nejprve získat rozhodnutí k **funkci 158 „Konfigurace příkazů“** (rozsah
+a zda patří do etapy 1, nebo se má přesunout/upravit členění `TASKS.md`),
+poté schválení uzavření etapy 1. Etapu 2 (lokální soubory) nezačínat bez
+výslovného pokynu.
 
-- navrhnout čistý view model konfiguračního dialogu nad `Config` a `Keymap`
-  bez souborového I/O a bez zápisu tajných údajů;
-- umožnit zobrazení a editaci základních voleb (skryté soubory, sloupce,
-  oblíbené adresáře, klávesové zkratky) s validací a poctivým oznámením;
-- vykreslení a ovládání dialogu přes `TestBackend` včetně malého terminálu,
-  kolizí kláves a zrušení bez ztráty dat;
-- před commitem fmt, check, clippy `-D warnings`, test a release build.
-
-Navržená zpráva commitu pro E1-T08:
-`feat(tui): add command palette and mouse context menu [003,020]`.
+Navržená zpráva commitu pro E1-T09:
+`feat(tui): add configuration dialog [164]`.

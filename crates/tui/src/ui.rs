@@ -1,5 +1,5 @@
 //! Rendering of the two-panel shell (features 001, 003, 005, 006, 010, 020,
-//! 022).
+//! 022, 164).
 //!
 //! Rendering is a pure function of [`App`] and [`Theme`], which makes it
 //! testable with `ratatui::backend::TestBackend` and keeps I/O out of the
@@ -16,6 +16,7 @@ use rcommander_config::Column;
 
 use crate::app::App;
 use crate::columns::{self, ColumnSlot};
+use crate::config_dialog::ConfigDialog;
 use crate::geometry;
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
@@ -27,6 +28,8 @@ const FAVORITES_WIDTH: u16 = 56;
 const FAVORITES_HEIGHT: u16 = 10;
 const INFO_WIDTH: u16 = 48;
 const INFO_HEIGHT: u16 = 9;
+const CONFIG_WIDTH: u16 = 58;
+const CONFIG_HEIGHT: u16 = 12;
 const CONTEXT_MENU_WIDTH: u16 = 38;
 
 /// Draws the whole interface into the frame.
@@ -46,6 +49,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
 
     if let Some(palette) = app.palette() {
         render_palette_dialog(frame, palette, theme);
+    } else if let Some(dialog) = app.config_dialog() {
+        render_config_dialog(frame, dialog, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -117,6 +122,91 @@ fn render_palette_dialog(frame: &mut Frame<'_>, palette: &CommandPalette, theme:
     state.select(Some(cursor.saturating_sub(start)));
     let list = List::new(items).highlight_style(theme.cursor_style());
     frame.render_stateful_widget(list, list_area, &mut state);
+}
+
+fn render_config_dialog(frame: &mut Frame<'_>, dialog: &ConfigDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), CONFIG_WIDTH, CONFIG_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Configuration (Enter apply, Esc cancel) ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let footer_height = inner.height.min(2);
+    let list_height = inner.height.saturating_sub(footer_height);
+    if list_height > 0 {
+        let rows = dialog.rows();
+        let label_width = rows
+            .iter()
+            .map(|row| row.label.chars().count())
+            .max()
+            .unwrap_or(0);
+        let cursor = dialog.cursor().min(rows.len().saturating_sub(1));
+        let visible_rows = usize::from(list_height);
+        let start = cursor
+            .saturating_add(1)
+            .saturating_sub(visible_rows)
+            .min(cursor);
+        let end = start.saturating_add(visible_rows).min(rows.len());
+
+        let list_area = Rect::new(inner.x, inner.y, inner.width, list_height);
+        let items: Vec<ListItem<'_>> = rows[start..end]
+            .iter()
+            .map(|row| {
+                let line = format!("{:label_width$}: {}", row.label, row.value);
+                ListItem::new(columns::fit(&line, list_area.width))
+            })
+            .collect();
+
+        let mut state = ListState::default();
+        state.select(Some(cursor.saturating_sub(start)));
+        let list = List::new(items).highlight_style(theme.cursor_style());
+        frame.render_stateful_widget(list, list_area, &mut state);
+    }
+
+    if footer_height == 0 {
+        return;
+    }
+    let footer_area = Rect::new(
+        inner.x,
+        inner.y.saturating_add(list_height),
+        inner.width,
+        footer_height,
+    );
+    if let Some(error) = dialog.error() {
+        frame.render_widget(
+            Paragraph::new(error)
+                .wrap(Wrap { trim: true })
+                .style(theme.notice_style()),
+            footer_area,
+        );
+    } else if footer_height >= 2 {
+        frame.render_widget(
+            Paragraph::new(
+                "Left/Right or Space changes a value.\nSession only; config.toml is not modified.",
+            ),
+            footer_area,
+        );
+    } else {
+        frame.render_widget(
+            Paragraph::new(columns::fit(
+                "Left/Right or Space changes a value.",
+                footer_area.width,
+            )),
+            footer_area,
+        );
+    }
 }
 
 fn render_context_menu(frame: &mut Frame<'_>, menu: &ContextMenu, theme: Theme) {
@@ -462,11 +552,11 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::style::{Color, Modifier};
-    use rcommander_config::Action;
+    use rcommander_config::{Action, Config, KeyProfile};
 
     use super::*;
     use crate::app::{FavoriteDirectory, ShellOptions};
-    use crate::input::{FilterInput, PaletteInput, PointerEvent, PointerKind};
+    use crate::input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
     use crate::panel::PanelEntry;
     use crate::theme::EntryKind;
 
@@ -1099,5 +1189,78 @@ mod tests {
         let buffer = draw_sized(&app, Theme::new(true), 12, 3);
 
         assert!(text(&buffer).contains("Command"));
+    }
+    #[test]
+    fn config_dialog_overlay_shows_settings_values_and_session_scope() {
+        let mut app = App::new();
+        app.handle_action(Action::ConfigDialog);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(
+            rendered.contains("Configuration (Enter apply, Esc cancel)"),
+            "buffer: {rendered}"
+        );
+        for expected in [
+            "Show hidden files: no",
+            "Confirm delete",
+            "Sort by",
+            "Size column",
+            "Date column",
+            "Key profile",
+            "default",
+            "config.toml is not modified",
+        ] {
+            assert!(
+                rendered.contains(expected),
+                "missing {expected:?}: {rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_dialog_renders_edited_values_and_validation_errors() {
+        let mut app = App::new();
+        app.handle_action(Action::ConfigDialog);
+        app.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(
+            rendered.contains("Show hidden files: yes"),
+            "buffer: {rendered}"
+        );
+
+        let mut config = Config::default();
+        config.keybindings.profile = KeyProfile::Mc;
+        config.keybindings.toggle_hidden = "F1".to_owned();
+        let mut invalid = App::with_options(ShellOptions {
+            config,
+            ..ShellOptions::default()
+        });
+        invalid.handle_action(Action::ConfigDialog);
+        invalid.handle_config_dialog_input(ConfigDialogInput::End);
+        invalid.handle_config_dialog_input(ConfigDialogInput::ChangeForward);
+
+        let rendered = text(&draw(&invalid, Theme::new(true)));
+        assert!(
+            rendered.contains("keybindings.toggle_hidden"),
+            "buffer: {rendered}"
+        );
+        assert!(!rendered.contains("config.toml is not modified"));
+    }
+
+    #[test]
+    fn config_dialog_fits_tiny_terminals_without_panicking() {
+        let mut app = App::new();
+        app.handle_action(Action::ConfigDialog);
+
+        let buffer = draw_sized(&app, Theme::new(true), 12, 3);
+
+        assert!(
+            text(&buffer).contains("Config"),
+            "buffer: {}",
+            text(&buffer)
+        );
     }
 }

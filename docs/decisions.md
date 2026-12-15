@@ -479,3 +479,65 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   pravé tlačítko nad položkou/prázdným panelem/statusem, spuštění nabídky,
   levý klik zavírání), `ui.rs` (`TestBackend`: paleta, dotaz, zkratky, prázdný
   výsledek, malý terminál, nabídka u ukazatele a u okraje).
+
+## ADR-021 — TUI dialog konfigurace
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 164 vyžaduje konfigurační dialog v TUI. Etapa 1 nemá
+  zapisovač `config.toml` ani dialogy souborových operací, ale musí umět
+  měnit základní běhové volby bez F-kláves, s validací stejnými pravidly jako
+  načítání konfigurace a bez tichého přepisu uživatelských dat.
+- **Rozhodnutí:**
+  - **Model dialogu (`config_dialog.rs`):** `ConfigDialog` drží pracovní kopii
+    `Config`, kurzor a poslední chybu. `ConfigField` nabízí v pořadí
+    `ShowHidden`, `ConfirmDelete`, `SortBy`, `SizeColumn`, `DateColumn`,
+    `KeyProfile`; `rows()` vrací popisek a aktuální hodnotu pracovní kopie
+    (`yes`/`no`, `name`/`size`/`date`/`extension`, `default`/`mc`).
+    `change(ChangeDirection)` nejprve změní klon a teprve po úspěšném
+    `Config::validate()` jej přijme; při chybě zůstane původní hodnota,
+    uloží se text chyby a `change` vrátí `false`. Navigace `move_up`,
+    `move_down`, `move_home`, `move_end` se drží v mezích a chybu vymaže.
+  - **Ovládání a aplikace (164):** vazba `keybindings.config_dialog` má
+    výchozí `Alt+C` (bez F-kláves, v profilu `default` i `mc`) a akce
+    `Action::ConfigDialog` otevře modální dialog. Otevření zkopíruje živou
+    konfiguraci a srovná `general.show_hidden` se skutečným stavem panelů.
+    Dialog vlastní klávesnici přes `ConfigDialogInput`: `Up`/`Down`/`Home`/
+    `End` navigují, `Left`/`Right`/`Space` mění hodnotu (u booleanů přepíná,
+    u řazení a profilu cyklí oběma směry), `Enter` potvrdí a `Esc` zruší bez
+    ukončení aplikace. `Enter` znovu validuje pracovní kopii a sestaví keymapu;
+    po úspěchu přepíše živé nastavení shellu (skryté soubory, řazení obou
+    panelů, sloupce, oblíbené adresáře z konfigurace a keymapu) a dialog
+    zavře s oznámením, že změna platí jen pro tento běh. `Esc` zahodí pracovní
+    kopii. Ostatní akce a události myši dialog pohlcuje; `Ctrl+C` zůstává
+    vynuceným ukončením.
+  - **Bez souborového I/O:** dialog nikdy nezapisuje `config.toml`; ukládání
+    konfigurace do souboru zůstává mimo tuto etapu a vyžádá si vlastní
+    bezpečný atomický zápis. Nespravované volby (jednotlivé klávesové vazby,
+    externí editor, položky oblíbených adresářů a souběh přenosů) se v dialogu
+    nemění a zůstávají v režii TOML souboru.
+  - **Vykreslení (`ui.rs`):** dialog používá `dialog_area`, ohraničení a barvy
+    ostatních overlayů, scrolluje seznam řádků podle kurzoru a do dvouřádkové
+    patičky vypíše nápovědu, nebo zabalenou validační chybu místo nápovědy.
+    Příliš malý terminál se vykreslí bez paniky.
+- **Důvod:** pracovní kopie s validací před přijetím brání tomu, aby dialog
+  nechal aplikaci v neplatném stavu (například `default` profil s `F1`), a
+  výslovné potvrzení chrání uživatelova data v `config.toml`. Stejný model
+  validace jako `Config::validate()` nevytváří druhá pravidla.
+- **Důsledky / omezení:** změny z dialogu nejsou persistentní a po restartu
+  zmizí, dokud je uživatel nezapíše do TOML; dialog zpřístupňuje jen šest výše
+  uvedených voleb. Změna řazení aplikuje hodnotu na oba panely, kdežto `Alt+S`
+  dál řadí jen aktivní panel. Otevření dialogu nesynchronizuje `panels.sort_by`
+  s aktuálním řazením panelu, protože dialog edituje konfigurační výchozí
+  hodnotu. Tvar vstupů dialogu je pevný (stejně jako navigace palety) a
+  nerespektuje přemapování těchto kláves.
+- **Testy:** `crates/tui/src/config_dialog.rs` (výchozí řádky, navigace a mazání
+  chyb, přepínání booleanů, obousměrný cyklus řazení, kanonické sloupce,
+  profily, odmítnutí neplatné změny profilu), `crates/config/src/{model,keymap}.rs`
+  a `crates/config/tests/example_config.rs` (nová vazba a akce),
+  `crates/tui/src/input.rs` (překlad dialogových kláves a ignorování
+  zkratek), `crates/tui/src/app.rs` (pracovní kopie a zrušení, navigace a
+  editace všech voleb, aplikace do shellu včetně oblíbených a obou panelů,
+  odmítnutí neplatné změny, selhání aplikace s otevřeným dialogem, modalita
+  vůči akcím a myši) a `crates/tui/src/ui.rs` (`TestBackend`: řádky a hodnoty,
+  upravená hodnota, chybová zpráva místo nápovědy, malý terminál).
