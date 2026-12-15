@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 1 rozpracovaná — konfigurace + TUI shell
+## Stav: etapa 1 hotová — konfigurace + TUI shell
 
 Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 existuje
 **konfigurační vrstva** a **základ TUI**:
@@ -101,9 +101,7 @@ hodnoty a chybný obsah se ohlásí na stderr bez pádu. Sekce `[favorites]`
 definuje oblíbené adresáře s absolutními cestami (funkce 013). API pro bezpečný
 reload (`ConfigStore::reload`) existuje a je testované; TUI zatím změny souboru
 automaticky nesleduje. Dialog konfigurace (`Alt+C`, funkce 164) mění jen
-běžící relaci a `config.toml` nikdy nezapisuje. Funkce 158 „Konfigurace
-příkazů“ je uvedena v rozsahu etapy 1 v `SPEC.md`, ale členění úkolů ji
-nepokrývá; její rozsah čeká na rozhodnutí (viz `PROGRESS.md`).
+běžící relaci a `config.toml` nikdy nezapisuje.
 
 ## Dokumentace
 

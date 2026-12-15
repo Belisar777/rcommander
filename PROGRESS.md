@@ -2,16 +2,17 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 1 — TUI + konfigurace (**IN_PROGRESS**, čeká na rozhodnutí
-  k rozporu funkce 158 a schválení uzavření etapy).
+- **Etapa:** 1 — TUI + konfigurace (**DONE**, uzavřeno po rozhodnutí
+  vypustit funkci 158; čeká na schválení zahájení etapy 2).
 - **Poslední dokončený úkol:** E1-T09 — TUI dialog konfigurace (funkce 164).
-- **Další úkol:** žádný rozpracovaný; před uzavřením etapy 1 je potřeba
-  rozhodnout rozsah funkce 158 „Konfigurace příkazů“ z `SPEC.md` §8, kterou
-  členění E1-T01…T09 nepokrývá.
+- **Další úkol:** žádný rozpracovaný; etapa 2 (lokální soubory) nezačíná bez
+  výslovného pokynu uživatele.
 - **Stav etapy:** konfigurační vrstva, TUI shell, navigace, řazení, sloupce,
   filtr, historie, oblíbené, informace o souboru, paleta, kontextová nabídka
   a dialog konfigurace jsou hotové (E1-T01…T09); výpis adresářů a souborové
-  operace patří do etapy 2.
+  operace patří do etapy 2. Funkce 158 „Konfigurace příkazů“ byla rozhodnutím
+  uživatele vypuštěna a v `SPEC.md` je označená jako **Neimplementovat**
+  (ADR-022).
 
 ## 2. Dokončeno
 
@@ -43,13 +44,12 @@
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
 E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
-E1-T08 `3254cfb`, E1-T09 v tomto commitu.
+E1-T08 `3254cfb`, E1-T09 `4f6d9e9`.
 
 ## 3. Rozpracováno
 
-Nic. E1-T09 je dokončený a čeká na commit v tomto kroku. Etapa 1 však
-zůstává `IN_PROGRESS`, dokud uživatel nerozhodne o funkci 158
-(viz sekce 5) a neschválí další postup.
+Nic. Etapa 1 je uzavřená (E1-T01…E1-T09 hotové; funkce 158 vypuštěna
+rozhodnutím uživatele, ADR-022). Etapa 2 nezačíná bez dalšího pokynu.
 
 ## 4. Výsledky posledních testů
 
@@ -112,11 +112,9 @@ Nálezy opravené v průběhu:
 
 ## 5. Známé chyby a blokery
 
-- **Blokující rozpor před uzavřením etapy 1:** `SPEC.md` §8 uvádí v rozsahu
-  etapy 1 funkci 158 „Konfigurace příkazů“, ale `TASKS.md` ji v žádném úkolu
-  E1-T01…T09 nemá a `SPEC.md` její chování blíže nespecifikuje. Bez
-  uživatelského rozhodnutí ji nelze bezpečně vymyslet ani etapu 1 prohlásit
-  za uzavřenou.
+- Žádný blokující rozpor: funkce 158 „Konfigurace příkazů“ byla rozhodnutím
+  uživatele vypuštěna a v `SPEC.md` označena jako **Neimplementovat**
+  (ADR-022).
 - Žádná chyba bránící E1-T09.
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
@@ -157,7 +155,7 @@ Nálezy opravené v průběhu:
 
 ## 6. Technická rozhodnutí
 
-Viz `docs/decisions.md`: ADR-001…ADR-021. Nová v této etapě:
+Viz `docs/decisions.md`: ADR-001…ADR-022. Nová v této etapě:
 
 - ADR-011 — `serde` 1.0 + `toml` 1.2;
 - ADR-012 — striktní schéma, neznámé klíče jsou chyba;
@@ -183,14 +181,14 @@ Viz `docs/decisions.md`: ADR-001…ADR-021. Nová v této etapě:
 - ADR-021 — `ConfigDialog` s pracovní kopií a validací přes
   `Config::validate()`, `Alt+C` modální režim s `Enter` aplikací / `Esc`
   zrušením, aplikace na živý shell včetně obou panelů a keymapy, session-only
-  bez zápisu `config.toml`, render s patičkou nebo validační chybou.
+  bez zápisu `config.toml`, render s patičkou nebo validační chybou;
+- ADR-022 — vypuštění funkce 158 „Konfigurace příkazů“ rozhodnutím uživatele,
+  ID ponecháno a označeno **N**, odebráno z rozsahu etapy 1.
 
 ## 7. Další konkrétní krok
 
-Nejprve získat rozhodnutí k **funkci 158 „Konfigurace příkazů“** (rozsah
-a zda patří do etapy 1, nebo se má přesunout/upravit členění `TASKS.md`),
-poté schválení uzavření etapy 1. Etapu 2 (lokální soubory) nezačínat bez
-výslovného pokynu.
-
-Navržená zpráva commitu pro E1-T09:
-`feat(tui): add configuration dialog [164]`.
+Po uzavření etapy 1 čekat na výslovné schválení zahájení **etapy 2 —
+Lokální soubory** (rozsah dle `SPEC.md` §8: 023–027, 030, 032–044, 049–050,
+132, 202). Před implementací etapu 2 rozdělit v `TASKS.md` na malé ověřitelné
+úkoly s akceptačními kritérii a nejprve stabilizovat `FileBackend` podle
+`docs/architecture.md`. Etapu 2 nezačínat bez pokynu.

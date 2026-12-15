@@ -541,3 +541,31 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   odmítnutí neplatné změny, selhání aplikace s otevřeným dialogem, modalita
   vůči akcím a myši) a `crates/tui/src/ui.rs` (`TestBackend`: řádky a hodnoty,
   upravená hodnota, chybová zpráva místo nápovědy, malý terminál).
+
+
+## ADR-022 — Vypuštění funkce 158 „Konfigurace příkazů“
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato (rozhodnutí uživatele)
+- **Kontext:** `SPEC.md` uváděl v rozsahu etapy 1 funkci 158 „Konfigurace
+  příkazů“, ale nikde v něm nebyl popsán její obsah a členění úkolů
+  E1-T01…E1-T09 ji nepokrývalo. Domýšlet nové schéma příkazů by znamenalo
+  vytvořit funkci mimo schválený rozsah. Při uzavírání E1-T09 uživatel
+  rozhodl: „158 zahodit“.
+- **Rozhodnutí:** Funkce 158 se **neimplementuje**. V tabulce funkcí
+  v `SPEC.md` je ID 158 zachováno a přeznačeno na **N** s vysvětlením
+  „Neimplementovat“; ze seznamu funkcí etapy 1 v `SPEC.md` §8 i v `TASKS.md`
+  byla odebrána. Žádné nové schéma ani kód pro konfiguraci příkazů se
+  nepřidává. Ostatní funkce zůstávají beze změny: externí editor je funkce 157,
+  vlastní akce a kontextové nabídky jsou 159–160 v etapě 8 a příkazový řádek
+  je 165 v etapě 8.
+- **Důvod:** Zachování číslování funkcí 001–202 a explicitní označení **N**
+  brání tomu, aby se vypuštěná položka v budoucnu vydávala za hotovou nebo se
+  bez schválení vrátila jako nová funkce.
+- **Důsledky:** Rozsah etapy 1 se zmenšil; etapa 1 je po E1-T01…E1-T09
+  uzavřená. Produkční kód se nemění, pouze dokumentace a rozsah. Testy
+  zůstávají beze změny.
+- **Ověření:** Po úpravě dokumentace prošly `cargo fmt --all -- --check`,
+  `cargo check --workspace --all-targets`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, `cargo test --workspace` (305 testů)
+  a `cargo build --release`.

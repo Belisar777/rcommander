@@ -68,10 +68,11 @@ Brána: kompilovatelná binárka, `cargo fmt --check`, `cargo check`, `cargo cli
 - Akceptace: workflow odpovídá lokálně spouštěným příkazům z `AGENTS.md` §6.
 - Stav: **DONE**.
 
-## Etapa 1 — TUI + konfigurace (IN_PROGRESS)
+## Etapa 1 — TUI + konfigurace (DONE)
 
-Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158, 162,
-164.
+Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–157, 162,
+164. Funkce 158 byla rozhodnutím uživatele vypuštěna a v `SPEC.md` je
+označená jako **Neimplementovat** (ADR-022).
 
 ### E1-T01 — Schéma TOML, výchozí hodnoty a validace
 
@@ -313,10 +314,8 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
     terminálu.
 - Stav: **DONE**.
 
-**Otevřený rozpor před uzavřením etapy 1:** `SPEC.md` §8 uvádí v rozsahu
-etapy 1 také funkci 158 „Konfigurace příkazů“, ale členění E1-T01…T09 ji
-nepokrývá a v `SPEC.md` není její rozsah blíže určen. Bez rozhodnutí
-uživatele není etapa 1 uzavřená a etapa 2 nezačíná.
+Všechny úkoly etapy 1 (E1-T01…E1-T09) jsou **DONE**; etapa 1 je uzavřená.
+Etapa 2 nezačíná bez dalšího pokynu uživatele.
 
 ## Etapy 2–9
 

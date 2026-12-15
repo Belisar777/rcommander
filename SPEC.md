@@ -225,7 +225,7 @@ Legenda: **I** = implementovat; **N** = neimplementovat. U N je původní název
 | 155 | N | ~~Konfigurace barevných témat~~ — **Neimplementovat** |
 | 156 | I | Konfigurace panelů |
 | 157 | I | Konfigurace externího editoru |
-| 158 | I | Konfigurace příkazů |
+| 158 | N | ~~Konfigurace příkazů~~ — **Neimplementovat** |
 | 159 | I | Vlastní akce |
 | 160 | I | Vlastní kontextové nabídky |
 | 161 | I | Asociace souborů, s předností systémového MIME výchozího nastavení, pokud není výslovně přepsáno |
@@ -369,7 +369,7 @@ Výkonové **cíle k měření**, nikoli předem garantované výsledky: start p
 | Etapa | Rozsah | Výstup / brána dokončení |
 |---|---|---|
 | 0. Kostra | Workspace, CI, logging, chyby, test fixtures, rozhodnutí o závislostech | Kompilovatelná binárka, fmt/clippy/test |
-| 1. TUI + konfigurace | 001–010, 012–013, 016, 020, 022, 147–154, 156–158, 162, 164; paleta a klávesy | Dva panely, navigace, TOML, bez F-kláves |
+| 1. TUI + konfigurace | 001–010, 012–013, 016, 020, 022, 147–154, 156–157, 162, 164; paleta a klávesy | Dva panely, navigace, TOML, bez F-kláves |
 | 2. Lokální soubory | 023–027, 030, 032–044, 049–050, 132, 202 | Bezpečné operace, Enter přes GIO, externí editor |
 | 3. Přejmenování | 051–057, 059–065, 070–072 | Preview, kolize, Undo, testy cyklů |
 | 4. Vyhledávání a metadata | 015, 036, 046, 073–084, 086–089, 140–142, 145, 180–181, 192–194 | Filtrování, vyhledávání, duplicity, textové náhledy |
