@@ -8,9 +8,10 @@ vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
 Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 zatím existuje
 **konfigurační vrstva**: schéma TOML, výchozí hodnoty, validace, načtení
-z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml` a bezpečný reload.
-Binárka tuto konfiguraci načte při startu a diagnostické chyby hlásí na stderr
-bez pádu.
+z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload a
+klávesové zkratky s profily `default`/`mc` a detekcí konfliktů. Binárka
+konfiguraci načte při startu a diagnostické chyby (včetně kolizí kláves) hlásí
+na stderr bez pádu.
 
 Co zatím **není** implementované: TUI, panely, navigace, klávesové profily,
 příkazová paleta a jakékoli souborové operace. Spuštění bez argumentů to
@@ -21,7 +22,8 @@ Co v projektu existuje:
 - Rust workspace s vrstvami podle `SPEC.md` (jádro, backendy, archivy,
   přejmenování, hledání, konfigurace, TUI, aplikace);
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
-- konfigurace v `rcommander-config` (funkce 147, 148, 156, 157, 162) s testy;
+- konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
+  s testy, včetně keymapy a detekce konfliktů;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,

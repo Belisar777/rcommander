@@ -118,11 +118,31 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
     domovský adresář.
 - Stav: **DONE**.
 
+### E1-T03 — Keymap, profily a detekce konfliktů
+
+- Funkce: 003, 150–154.
+- Cíl: parsovat klávesové zkratky, sestavit keymapu podle profilu a odmítnout
+  konflikty i zkratky, které profil nedoručí.
+- Soubory: `crates/config/src/keymap.rs`, `crates/config/src/model.rs`
+  (`Config::keymap`), `crates/config/src/error.rs`.
+- Akceptace:
+  - `Ctrl+P`, `Alt+Enter`, `Shift+Tab`, `F5`, `PageUp`, `Space` se parsují;
+  - parsování je case-insensitive, tolerance mezer kolem `+`, kanonický výpis
+    se parsuje zpět na stejnou zkratku;
+  - aliasy `Ctrl+M`→Enter, `Ctrl+I`→Tab, `Ctrl+H`→Backspace, `Ctrl+[`→Esc
+    platí jen pro holý Ctrl;
+  - profil `default` odmítne `F1`–`F10` s odkazem na `mc`; `mc` je přijme;
+  - konflikt dvou akcí na stejné zkratce je chyba s názvem obsazené akce;
+  - přemapování akce uvolní její výchozí zkratku;
+  - chybné zkratky (prázdná, neznámý název, dvě klávesy, řídicí znak, `+`)
+    jsou odmítnuty se srozumitelnou zprávou;
+  - `config.example.toml` zůstává platný.
+- Stav: **DONE**.
+
 Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T03 | 003, 150–154 | Keymap, profily `default`/`mc`, parsing zkratek, detekce konfliktů | TODO |
 | E1-T04 | 001, 002, 010, 022 | Dva panely, render, barvy z terminálu, `NO_COLOR` | TODO |
 | E1-T05 | 002, 004, 005, 006 | Navigace, Tab, Enter, Backspace, Space, myš, stavový řádek | TODO |
 | E1-T06 | 007, 008, 009 | Řazení, vlastní sloupce, rychlé filtrování | TODO |

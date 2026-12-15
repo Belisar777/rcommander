@@ -2,6 +2,8 @@
 
 use thiserror::Error;
 
+use crate::keymap::KeymapError;
+
 /// Failure while reading, parsing or validating configuration.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -19,6 +21,17 @@ pub enum ConfigError {
         field: String,
         /// Explanation of the accepted values.
         message: String,
+    },
+
+    /// A key binding is malformed, conflicts with another binding or cannot
+    /// be delivered in the selected profile.
+    #[error("invalid value for {field}: {source}")]
+    Keymap {
+        /// Dotted path of the offending key binding.
+        field: String,
+        /// Detailed parse, conflict or deliverability error.
+        #[source]
+        source: KeymapError,
     },
 
     /// The configuration could not be written back to TOML.

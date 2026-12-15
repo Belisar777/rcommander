@@ -27,8 +27,10 @@ sort_by = "name"
 # Profil kláves: default | mc (profil mc smí používat F1–F10).
 profile = "default"
 # Akce příkazové palety; výchozí ovládání nesmí záviset na F1–F10.
+# Formát: Ctrl/Alt/Shift + klávesa, např. "Ctrl+P", "Alt+Enter", "F5" (F5 jen v profilu mc).
 command_palette = "Ctrl+P"
-# Příklad další vazby; konflikty hlásí validace konfigurace.
+# Příklad další vazby; konflikt s jinou akcí nebo nedoručitelná zkratka
+# (F1–F10 mimo profil mc) je chyba s vysvětlením, ne tichý pád.
 create_file = "Ctrl+N"
 
 [external]

@@ -190,3 +190,33 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Důsledky:** po smazání souboru zůstává do restartu platná poslední
   konfigurace; restart použije výchozí hodnoty. Testy pokrývají každý přechod
   (`crates/config/tests/load_config.rs`).
+
+## ADR-015 — Gramatika klávesových zkratek a profily
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 003, 150–154 vyžadují konfigurovatelné klávesy bez
+  závislosti na F1–F10, detekci konfliktů a srozumitelné chyby.
+- **Rozhodnutí:**
+  - zápis `Modifier+Key`, modifikátory `Ctrl`/`Control`, `Alt`/`Meta`/`Opt`,
+    `Shift`; názvy kláves `Tab`, `Enter`, `Esc`, `Backspace`, `Delete`,
+    `Insert`, `Home`, `End`, `PageUp`/`PgUp`, `PageDown`/`PgDn`, šipky,
+    `Space` a `F1`–`F24`; jednopísmenné/znakové klávesy jsou povoleny;
+  - parsování je case-insensitive, mezery kolem `+` se ignorují, kanonický
+    výpis (`Ctrl+Shift+P`, `F5`) lze parsovat zpět na stejnou zkratku;
+  - aliasy odpovídající stejnému bajtu v terminálu: `Ctrl+M` → `Enter`,
+    `Ctrl+I` → `Tab`, `Ctrl+H` → `Backspace`, `Ctrl+[` → `Esc` (jen pro holý
+    Ctrl, ne s dalšími modifikátory);
+  - profil `default` odmítá `F1`–`F10` s vysvětlením a odkazem na profil `mc`;
+    `F11`–`F24` jsou povolené i v `default`; profil `mc` povoluje vše;
+  - nová vazba pro akci **nahradí** její předchozí zkratku (uživatel skutečně
+    přepíše výchozí hodnotu), stejná zkratka pro stejnou akci je no-op;
+    stejná zkratka pro jinou akci je konflikt s názvem obsazené akce.
+- **Důvod:** bezpečné a předvídatelné přemapování; konflikt `Ctrl+I` vs `Tab`
+  by jinak vypadal jako funkční vazba, která nikdy nedorazí.
+- **Důsledky / omezení:** znak `+` nelze použít jako klávesu (oddělovač);
+  rozlišení `Ctrl+Shift+<písmeno>` závisí na terminálu a vědomě se
+  nevyhodnocuje jako nedoručitelné. Ověření na GNOME Terminal, tmux a SSH patří
+  do etapy 9 (`SPEC.md` §5).
+- **Testy:** `crates/config/src/keymap.rs` (parsování, aliasy, konflikty,
+  profily) a integrace v `model.rs` (`Config::keymap`).

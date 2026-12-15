@@ -73,6 +73,13 @@ PageUp/PageDown, Home/End, Enter, Backspace, Space, Ctrl+P, Esc. Všechny akce
 musí být dostupné z příkazové palety; MC profil je volitelný. Barvy pocházejí
 z terminálu, `NO_COLOR` se respektuje.
 
+Zkratky se parsují do `KeyChord` (`crates/config/src/keymap.rs`) a skládají se
+na povinné minimum podle profilu. Profil `default` odmítá `F1`–`F10`, profil
+`mc` je povoluje. Stejná zkratka pro dvě akce je konflikt s názvem obsazené
+akce; nová vazba pro akci nahradí její výchozí zkratku. Aliasy terminálu
+(`Ctrl+M` = `Enter`, `Ctrl+I` = `Tab`, `Ctrl+H` = `Backspace`, `Ctrl+[` = `Esc`)
+jsou normalizované, viz ADR-015.
+
 ## Konfigurace a reload
 
 - Cesta: `${XDG_CONFIG_HOME:-$HOME/.config}/rcommander/config.toml`; relativní

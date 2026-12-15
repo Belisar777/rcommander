@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::ConfigError;
+use crate::keymap::{Action, Keymap};
 
 /// Upper bound for `transfers.concurrency` accepted by validation.
 pub const MAX_CONCURRENCY: usize = 16;
@@ -54,10 +55,34 @@ impl Config {
 
     /// Checks semantic rules that TOML deserialization alone cannot enforce.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        self.keybindings.validate()?;
         self.external.validate()?;
         self.transfers.validate()?;
+        self.keymap()?;
         Ok(())
+    }
+
+    /// Builds the keymap for the configured profile.
+    ///
+    /// Configured chords are applied on top of the mandatory minimum bindings;
+    /// collisions and undeliverable chords are reported with the field name.
+    pub fn keymap(&self) -> Result<Keymap, ConfigError> {
+        let mut keymap = Keymap::for_profile(self.keybindings.profile);
+
+        keymap
+            .bind_str(&self.keybindings.command_palette, Action::CommandPalette)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.command_palette".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.create_file, Action::CreateFile)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.create_file".to_owned(),
+                source,
+            })?;
+
+        Ok(keymap)
     }
 }
 
@@ -142,14 +167,6 @@ impl Default for Keybindings {
             command_palette: "Ctrl+P".to_owned(),
             create_file: "Ctrl+N".to_owned(),
         }
-    }
-}
-
-impl Keybindings {
-    fn validate(&self) -> Result<(), ConfigError> {
-        validate_key_chord("keybindings.command_palette", &self.command_palette)?;
-        validate_key_chord("keybindings.create_file", &self.create_file)?;
-        Ok(())
     }
 }
 
@@ -261,24 +278,6 @@ impl Transfers {
 
         Ok(())
     }
-}
-
-/// Validates a key chord string as far as the schema can judge it.
-///
-/// Full parsing of chords and conflict detection belong to E1-T03.
-fn validate_key_chord(field: &str, value: &str) -> Result<(), ConfigError> {
-    if value.trim().is_empty() {
-        return Err(ConfigError::invalid(field, "must not be empty"));
-    }
-
-    if value.chars().any(char::is_control) {
-        return Err(ConfigError::invalid(
-            field,
-            "must not contain control characters",
-        ));
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -476,7 +475,7 @@ mod tests {
             message.contains("keybindings.command_palette"),
             "message: {message}"
         );
-        assert!(message.contains("must not be empty"), "message: {message}");
+        assert!(message.contains("chord is empty"), "message: {message}");
     }
 
     #[test]
@@ -488,6 +487,91 @@ mod tests {
             "message: {message}"
         );
         assert!(message.contains("control characters"), "message: {message}");
+    }
+
+    #[test]
+    fn unknown_key_name_in_chord_is_rejected() {
+        let message = parse_error("[keybindings]\ncommand_palette = \"Ctrl+Frobnicate\"\n");
+
+        assert!(
+            message.contains("keybindings.command_palette"),
+            "message: {message}"
+        );
+        assert!(message.contains("unknown key name"), "message: {message}");
+    }
+
+    #[test]
+    fn conflicting_key_chord_is_rejected() {
+        let message = parse_error("[keybindings]\ncreate_file = \"Tab\"\n");
+
+        assert!(
+            message.contains("keybindings.create_file"),
+            "message: {message}"
+        );
+        assert!(message.contains("already bound"), "message: {message}");
+        assert!(message.contains("switch panel"), "message: {message}");
+    }
+
+    #[test]
+    fn configured_chords_must_not_collide_with_each_other() {
+        let message =
+            parse_error("[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+K\"\n");
+
+        assert!(
+            message.contains("keybindings.create_file"),
+            "message: {message}"
+        );
+        assert!(message.contains("command palette"), "message: {message}");
+    }
+
+    #[test]
+    fn default_profile_rejects_function_key_binding() {
+        let message = parse_error("[keybindings]\ncreate_file = \"F5\"\n");
+
+        assert!(
+            message.contains("keybindings.create_file"),
+            "message: {message}"
+        );
+        assert!(message.contains("'default'"), "message: {message}");
+        assert!(message.contains("mc"), "message: {message}");
+    }
+
+    #[test]
+    fn mc_profile_accepts_function_key_binding() {
+        let config = parse("[keybindings]\nprofile = \"mc\"\ncreate_file = \"F5\"\n");
+
+        let keymap = config.keymap().expect("mc profile may use F5");
+        let chord: crate::KeyChord = "F5".parse().expect("F5 parses");
+
+        assert_eq!(keymap.action_for(&chord), Some(crate::Action::CreateFile));
+    }
+
+    #[test]
+    fn configured_chords_override_the_defaults() {
+        let config =
+            parse("[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\n");
+
+        let keymap = config.keymap().expect("valid keymap");
+        let palette: crate::KeyChord = "Ctrl+K".parse().expect("parses");
+        let create: crate::KeyChord = "Ctrl+O".parse().expect("parses");
+        let old_palette: crate::KeyChord = "Ctrl+P".parse().expect("parses");
+
+        assert_eq!(
+            keymap.action_for(&palette),
+            Some(crate::Action::CommandPalette)
+        );
+        assert_eq!(keymap.action_for(&create), Some(crate::Action::CreateFile));
+        assert_eq!(keymap.action_for(&old_palette), None);
+    }
+
+    #[test]
+    fn default_chords_can_be_restated_in_configuration() {
+        let config =
+            parse("[keybindings]\ncommand_palette = \"Ctrl+P\"\ncreate_file = \"Ctrl+N\"\n");
+
+        config
+            .keymap()
+            .expect("restating the default chords must not conflict");
     }
 
     #[test]
