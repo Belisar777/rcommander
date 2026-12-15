@@ -220,3 +220,46 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   do etapy 9 (`SPEC.md` §5).
 - **Testy:** `crates/config/src/keymap.rs` (parsování, aliasy, konflikty,
   profily) a integrace v `model.rs` (`Config::keymap`).
+
+## ADR-016 — TUI: Ratatui, terminálové barvy a start jen v terminálu
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 001, 002, 010 a 022 potřebují vykreslení dvou panelů,
+  zvýraznění typů souborů a barvy odvozené z terminálu. Zároveň se nesmí rozbít
+  piping výstupu, testy bez terminálu ani obnovení terminálu při chybě.
+- **Rozhodnutí:**
+  - použít `ratatui` **0.29** s výchozím crossterm backendem (crossterm 0.28
+    je tranzitivní závislost, typy se bere přes `ratatui::crossterm`); licence
+    MIT, MSRV 1.74, tedy pod workspace MSRV 1.85. Nejnovější `ratatui` 0.30.2
+    vyžaduje Rust 1.88; jeho nasazení by znamenalo zvýšit MSRV, což je samostatné
+    rozhodnutí, ne vedlejší efekt této etapy. Až se MSRV změní, upgrade prověří
+    ADR-002;
+  - inicializace přes `ratatui::try_init()` a ukončení přes `ratatui::restore()`
+    i při chybě; `try_init` instaluje panic hook, který terminál obnoví při
+    panice. Ověřeno v pty: alternate screen se zapne i vypne právě jednou;
+  - TUI se spouští **jen když je standardní výstup terminál** (`IsTerminal`).
+    Při piping/sběru výstupu se vypíše poctivé oznámení a žádné escape
+    sekvence; `TuiError::NotATerminal` je obranná pojistka pro přímé volání;
+  - barvy jsou pouze pojmenované ANSI barvy (`Blue`, `Cyan`, `Green`,
+    `Magenta`), nikdy RGB/24-bit, takže platí paleta a kontrast terminálu:
+    adresář tučně modrý, symlink cyan, spustitelný soubor zelený, archiv
+    magenta, běžný soubor výchozí;
+  - `NO_COLOR` se řídí <https://no-color.org>: přítomná neprázdná hodnota
+    vypne všechny foreground barvy; aktivní panel zůstává odlišen tučným
+    řezem, který není barva;
+  - `Esc` ukončí aplikaci, dokud neexistují dialogy; až vzniknou, spotřebují
+    `Cancel` dřív. `Ctrl+C` ukončuje vždy a zpracovává se před keymapou, protože
+    v raw módu nepřijde jako signál;
+  - smyčka je jednovláknová a blokuje na `event::read`; překreslení po resize
+    řeší další iterace. Dlouhé operace v dalších etapách nesmí tuto smyčku
+    blokovat (fronta úloh, etapa 7).
+- **Důvod:** bezpečný start/ukončení, žádné rozbité roury a barvy, které
+  respektují nastavení terminálu.
+- **Důsledky / omezení:** `EntryKind` je view typ; mapování metadat na typ
+  souboru patří do `fs-local` (etapa 2), TUI nesmí duplikovat filesystem
+  logiku. Panely zatím zobrazují poctivý placeholder, protože výpis adresáře
+  je etapa 2. Keymapa obsluhuje jen akce existující v této etapě (Tab, Esc).
+- **Testy:** `crates/tui/src/{theme,panel,app,input,ui,lib}.rs` (42 testů,
+  včetně `TestBackend` vykreslení a stylů) a end-to-end test, že piping
+  neobsahuje escape sekvence.

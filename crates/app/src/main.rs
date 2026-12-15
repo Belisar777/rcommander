@@ -1,12 +1,14 @@
 //! Entry point and orchestration for the rcommander binary.
 //!
-//! Stage 0 provides a runnable skeleton: logging initialization, argument
-//! parsing and an honest notice that no file manager features exist yet.
+//! Stage 1 loads the TOML configuration, reports diagnostics on stderr and
+//! starts the two-panel terminal shell when standard output is a terminal.
+//! Directory listings, navigation and file operations are not implemented yet.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
-use rcommander_config::{ConfigSource, ConfigStore};
+use rcommander_config::{Config, ConfigSource, ConfigStore, Keymap};
+use rcommander_tui::Theme;
 use tracing_subscriber::util::SubscriberInitExt;
 
 mod cli;
@@ -38,18 +40,23 @@ fn run(command: cli::Command) -> ExitCode {
             print_stdout(&text)
         }
         cli::Command::Run => {
-            report_configuration();
-            tracing::info!("starting rcommander");
-            print_stdout(&skeleton_notice())
+            let config = load_configuration();
+
+            if !std::io::stdout().is_terminal() {
+                tracing::info!("standard output is not a terminal; not starting the TUI");
+                return print_stdout(&non_interactive_notice());
+            }
+
+            run_interactive(&config)
         }
     }
 }
 
-/// Loads the configuration once and reports its source without failing.
+/// Loads the configuration once and reports its source.
 ///
-/// The TUI does not exist yet, so a broken configuration only produces a
-/// warning here; it must never prevent the binary from starting.
-fn report_configuration() {
+/// A broken configuration never prevents the binary from starting: the error
+/// is reported and the built-in defaults are used.
+fn load_configuration() -> Config {
     match ConfigStore::load_default() {
         Ok(store) => {
             let path = store.path().display();
@@ -59,52 +66,95 @@ fn report_configuration() {
                     tracing::info!(%path, "no configuration file; using defaults");
                 }
             }
+            store.config().clone()
         }
         Err(error) => {
             tracing::warn!(%error, "configuration could not be loaded; using defaults");
+            Config::default()
         }
     }
 }
 
-/// Notice printed when the binary is started without arguments.
-fn skeleton_notice() -> String {
+/// Starts the interactive interface and maps failures to an exit code.
+fn run_interactive(config: &Config) -> ExitCode {
+    let keymap = match config.keymap() {
+        Ok(keymap) => keymap,
+        Err(error) => {
+            tracing::warn!(%error, "configured keymap is unusable; using defaults");
+            match fallback_keymap() {
+                Some(keymap) => keymap,
+                None => return ExitCode::FAILURE,
+            }
+        }
+    };
+
+    let theme = Theme::from_env();
+    tracing::info!(
+        colors = theme.colors_enabled(),
+        "starting terminal user interface"
+    );
+
+    match rcommander_tui::run(keymap, theme) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(rcommander_tui::TuiError::NotATerminal) => print_stdout(&non_interactive_notice()),
+        Err(error) => {
+            tracing::error!(%error, "terminal user interface failed");
+            eprintln!("rcommander: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Builds the keymap from built-in defaults.
+///
+/// Returns `None` only if the compiled-in defaults are themselves invalid,
+/// which is a programming error worth reporting explicitly.
+fn fallback_keymap() -> Option<Keymap> {
+    match Config::default().keymap() {
+        Ok(keymap) => Some(keymap),
+        Err(error) => {
+            tracing::error!(%error, "built-in default keymap is invalid");
+            eprintln!("rcommander: built-in default keymap is invalid: {error}");
+            None
+        }
+    }
+}
+
+/// Notice printed when the interface cannot or should not start.
+fn non_interactive_notice() -> String {
     format!(
         "{} - stage 1 work in progress\n\n\
-         The configuration schema and file loading exist; panels, keybindings\n\
-         and file operations are not implemented yet.\n\n\
+         The interactive interface needs a terminal. Standard output is not a\n\
+         terminal, so the TUI was not started; no escape sequences were written.\n\n\
+         The two-panel shell, configuration loading and keymap exist, but\n\
+         directory listings, navigation and file operations are not implemented yet.\n\n\
          Run 'rcommander --help' for available options.\n\
          See TASKS.md and PROGRESS.md for the current stage.\n",
         cli::version_text()
     )
 }
 
-/// Initializes logging to stderr, honoring `RUST_LOG` when set.
 fn init_logging() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-
     let subscriber = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
         .with_writer(std::io::stderr)
         .finish();
 
-    if let Err(error) = subscriber.try_init() {
-        eprintln!("rcommander: failed to initialize logging: {error}");
-    }
+    let _ = subscriber.try_init();
 }
 
-/// Writes `text` to stdout, treating a closed pipe as a normal failure.
 fn print_stdout(text: &str) -> ExitCode {
     let mut stdout = std::io::stdout().lock();
-
-    match stdout
-        .write_all(text.as_bytes())
-        .and_then(|()| stdout.flush())
-    {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            tracing::error!(%error, "failed to write to stdout");
-            ExitCode::FAILURE
-        }
+    if let Err(error) = stdout.write_all(text.as_bytes()) {
+        tracing::error!(%error, "failed to write to standard output");
+        return ExitCode::FAILURE;
     }
+    if let Err(error) = stdout.flush() {
+        tracing::error!(%error, "failed to flush standard output");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }

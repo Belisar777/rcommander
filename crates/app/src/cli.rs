@@ -1,9 +1,8 @@
-//! Minimal command-line parsing for the stage 0 skeleton.
+//! Minimal command-line parsing for the stage 1 binary.
 //!
-//! Only `--help` and `--version` exist so the binary is runnable without
-//! pretending that any file manager feature is implemented. Arguments are
-//! handled as [`OsString`] because paths and arguments on Linux are not
-//! guaranteed to be valid UTF-8.
+//! Only `--help` and `--version` exist; the interactive interface starts with
+//! no arguments. Arguments are handled as [`OsString`] because paths and
+//! arguments on Linux are not guaranteed to be valid UTF-8.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -72,8 +71,8 @@ Options:
   -h, --help     Print this help and exit
   -V, --version  Print version information and exit
 
-Stage 0 build: only the workspace skeleton exists. Panels, keybindings and
-file operations are not implemented yet.
+Stage 1 build: the configuration layer and a two-panel TUI shell exist.
+Directory listings, navigation and file operations are not implemented yet.
 ";
 
 /// Version line printed for `--version`.

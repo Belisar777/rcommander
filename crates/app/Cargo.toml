@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 rcommander-config.workspace = true
 rcommander-core.workspace = true
+rcommander-tui.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

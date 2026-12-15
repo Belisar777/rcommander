@@ -1,4 +1,4 @@
-//! End-to-end checks of the stage 0 binary interface.
+//! End-to-end checks of the stage 1 binary interface.
 
 use std::process::{Command, Output};
 
@@ -49,6 +49,10 @@ fn bare_invocation_reports_the_skeleton_honestly() {
     assert!(
         text.contains("not implemented yet"),
         "the skeleton must not pretend features exist: {text}"
+    );
+    assert!(
+        !text.contains('\u{1b}'),
+        "piped output must not contain terminal escape sequences: {text:?}"
     );
 }
 

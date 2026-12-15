@@ -139,11 +139,36 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
   - `config.example.toml` zůstává platný.
 - Stav: **DONE**.
 
+### E1-T04 — Dvoupanelový TUI shell, barvy z terminálu
+
+- Funkce: 001, 002, 010, 022.
+- Cíl: vykreslit dva panely s aktivním panelem, zvýraznit typy souborů
+  terminálovými barvami a bezpečně spravovat životní cyklus terminálu.
+- Soubory: `crates/tui/src/{lib,app,panel,theme,input,ui}.rs`,
+  `crates/tui/Cargo.toml`, `crates/app/src/main.rs`,
+  `crates/app/tests/cli.rs`.
+- Akceptace:
+  - dva panely vedle sebe s titulky, aktivní panel odlišen;
+  - `Tab` přepíná aktivní panel přes keymapu z E1-T03;
+  - `Esc` ukončí aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončí vždy;
+  - barvy jen pojmenované ANSI (žádné RGB), zdroj pravdy je terminál;
+  - `NO_COLOR` (neprázdná hodnota) vypne foreground barvy, aktivní panel
+    zůstává tučný;
+  - typy souborů: adresář modrý tučný, symlink cyan, spustitelný zelený,
+    archiv magenta, běžný soubor výchozí;
+  - terminál se obnoví při normálním ukončení, chybě i panice
+    (`try_init`/`restore` + panic hook);
+  - při neterminálovém stdout se TUI nespustí, výstup neobsahuje escape
+    sekvence a binárka skončí 0;
+  - vykreslení je testované přes `TestBackend`, stav a překlad kláves bez
+    terminálu;
+  - prázdné panely zobrazují poctivý placeholder, žádná falešná data.
+- Stav: **DONE**.
+
 Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T04 | 001, 002, 010, 022 | Dva panely, render, barvy z terminálu, `NO_COLOR` | TODO |
 | E1-T05 | 002, 004, 005, 006 | Navigace, Tab, Enter, Backspace, Space, myš, stavový řádek | TODO |
 | E1-T06 | 007, 008, 009 | Řazení, vlastní sloupce, rychlé filtrování | TODO |
 | E1-T07 | 012, 013, 016 | Historie, oblíbené adresáře, informace o souboru | TODO |

@@ -80,6 +80,26 @@ akce; nová vazba pro akci nahradí její výchozí zkratku. Aliasy terminálu
 (`Ctrl+M` = `Enter`, `Ctrl+I` = `Tab`, `Ctrl+H` = `Backspace`, `Ctrl+[` = `Esc`)
 jsou normalizované, viz ADR-015.
 
+## TUI shell
+
+`rcommander-tui` je v etapě 1 závislý na `rcommander-config` (keymapa) a
+`ratatui` 0.29 s crossterm backendem. Vrstvy:
+
+- `app.rs` — čistý stav (`App`): dva panely, aktivní panel, příznak ukončení;
+  akce z keymapy (`SwitchPanel`, `Cancel`) mění stav bez terminálu;
+- `panel.rs` — `PanelId` a view model `Panel`/`PanelEntry`; výpis adresáře
+  doplní `fs-local` v etapě 2;
+- `theme.rs` — `Theme` s pojmenovanými ANSI barvami a `NO_COLOR`; `EntryKind`
+  je view typ, mapování metadat patří backendu;
+- `input.rs` — jediné místo překladu crossterm `KeyEvent` na `KeyChord`;
+- `ui.rs` — čistá render funkce (dva panely, aktivní ohraničení, seznam);
+- `lib.rs` — životní cyklus terminálu (`try_init`/`restore`, panic hook) a
+  smyčka událostí.
+
+TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
+sekvencí. `Esc` ukončuje aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončuje
+vždy. Podrobnosti a důvody: ADR-016.
+
 ## Konfigurace a reload
 
 - Cesta: `${XDG_CONFIG_HOME:-$HOME/.config}/rcommander/config.toml`; relativní

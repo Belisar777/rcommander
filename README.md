@@ -4,18 +4,22 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 1 rozpracovaná — konfigurace
+## Stav: etapa 1 rozpracovaná — konfigurace + TUI shell
 
-Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 zatím existuje
-**konfigurační vrstva**: schéma TOML, výchozí hodnoty, validace, načtení
-z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload a
-klávesové zkratky s profily `default`/`mc` a detekcí konfliktů. Binárka
-konfiguraci načte při startu a diagnostické chyby (včetně kolizí kláves) hlásí
-na stderr bez pádu.
+Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 existuje
+**konfigurační vrstva** a **základ TUI**:
 
-Co zatím **není** implementované: TUI, panely, navigace, klávesové profily,
-příkazová paleta a jakékoli souborové operace. Spuštění bez argumentů to
-výslovně oznámí.
+- schéma TOML, výchozí hodnoty, validace, načtení
+  z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload;
+- klávesové zkratky s profily `default`/`mc` a detekcí konfliktů;
+- dvoupanelový terminálový shell (funkce 001, 002, 010, 022): ohraničené
+  panely s aktivním panelem, `Tab` přepíná panely, `Esc` ukončí aplikaci,
+  `Ctrl+C` ukončí vždy; barvy se berou z terminálu a `NO_COLOR` je respektován.
+
+Co zatím **není** implementované: výpis adresářů, navigace v souborech,
+příkazová paleta, dialogy a jakékoli souborové operace. Panely proto zatím
+zobrazují poctivý placeholder. Při piping výstupu se TUI vůbec nespustí a
+binárka vypíše oznámení bez escape sekvencí.
 
 Co v projektu existuje:
 
@@ -24,6 +28,8 @@ Co v projektu existuje:
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
+- TUI v `rcommander-tui` (funkce 001, 002, 010, 022) s testy vykreslení přes
+  `TestBackend` a korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
@@ -41,7 +47,12 @@ Co v projektu existuje:
 cargo build --release
 ./target/release/rcommander --version
 ./target/release/rcommander --help
+./target/release/rcommander          # v terminálu otevře dva panely
 ```
+
+Interaktivní režim vyžaduje terminál. Pokud je výstup přesměrovaný nebo
+piped, binárka místo TUI vypíše oznámení a skončí s kódem 0, aby se nerozbily
+skripty.
 
 ## Testy
 
@@ -53,8 +64,9 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny testy v etapě 0 běží offline a nepoužívají skutečné uživatelské
-adresáře; mutující testy pracují v `tempfile` adresáři.
+Všechny testy v etapách 0–1 běží offline a nepoužívají skutečné uživatelské
+adresáře; mutující testy pracují v `tempfile` adresáři. Vykreslení TUI se
+testuje přes `ratatui::backend::TestBackend`, bez skutečného terminálu.
 
 ## Konfigurace
 
