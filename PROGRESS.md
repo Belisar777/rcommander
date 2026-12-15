@@ -21,6 +21,8 @@ Bez implementovaných uživatelských funkcí: žádná z položek 001–202 nen
 označena jako hotová. Crate `fs-local`, `fs-remote`, `archive`, `rename`,
 `search`, `config`, `tui` obsahují jen dokumentaci svého budoucího rozsahu.
 
+Počáteční commit: `cecb683` — `chore(workspace): add stage 0 skeleton`.
+
 ## 3. Rozpracováno
 
 Nic. Práce je ukončena na hranici etapy 0.
