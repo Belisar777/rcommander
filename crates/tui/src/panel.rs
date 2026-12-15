@@ -1,18 +1,20 @@
-//! Panel view model: entries, sorting, filtering, cursor, scrolling, marks
-//! and hidden files (features 001, 006, 007, 008, 009).
+//! Panel view model: entries, sorting, filtering, cursor, scrolling, marks,
+//! hidden files and directory history (features 001, 006, 007, 008, 009, 012).
 //!
 //! The TUI renders two panels side by side. This module only describes what a
 //! panel shows; loading directory contents and metadata is the local backend's
 //! job and arrives in stage 2. Hidden entries and the quick filter are applied
 //! here so the view has a single, testable definition of what is visible.
-//! See ADR-017 and ADR-018.
+//! See ADR-017, ADR-018 and ADR-019.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use rcommander_config::SortKey;
 
+use crate::history::DirectoryHistory;
 use crate::theme::EntryKind;
 
 /// Identifies one of the two panels.
@@ -149,6 +151,7 @@ pub struct Panel {
     visible_rows: u16,
     sort_key: SortKey,
     filter: String,
+    history: DirectoryHistory,
 }
 
 impl Panel {
@@ -170,6 +173,50 @@ impl Panel {
         self.cursor = 0;
         self.scroll = 0;
         self.marked.clear();
+    }
+
+    /// Current directory recorded in the panel history, if any.
+    #[must_use]
+    pub fn current_directory(&self) -> Option<&Path> {
+        self.history.current()
+    }
+
+    /// Read-only access to the directory history (feature 012).
+    #[must_use]
+    pub fn history(&self) -> &DirectoryHistory {
+        &self.history
+    }
+
+    /// Navigates the panel to `path` and records it in the directory history.
+    ///
+    /// The old listing is cleared immediately so entries from the previous
+    /// directory cannot be shown under the new path; the local backend fills
+    /// the new listing in stage 2. Visiting the current directory is a no-op.
+    pub fn visit_directory(&mut self, path: impl Into<PathBuf>) {
+        let path = path.into();
+        if self.history.current() == Some(path.as_path()) {
+            return;
+        }
+        self.history.visit(path);
+        self.clear_listing();
+    }
+
+    /// Moves back in history and clears the stale listing.
+    ///
+    /// Returns the new directory, or `None` when there is no older entry.
+    pub fn history_back(&mut self) -> Option<PathBuf> {
+        let path = self.history.back()?.to_path_buf();
+        self.clear_listing();
+        Some(path)
+    }
+
+    /// Moves forward in history and clears the stale listing.
+    ///
+    /// Returns the new directory, or `None` when there is no newer entry.
+    pub fn history_forward(&mut self) -> Option<PathBuf> {
+        let path = self.history.forward()?.to_path_buf();
+        self.clear_listing();
+        Some(path)
     }
 
     /// Entries visible under the current hidden-file setting and filter,
@@ -384,6 +431,14 @@ impl Panel {
         };
 
         primary.then_with(|| compare_names(left, right))
+    }
+
+    fn clear_listing(&mut self) {
+        self.entries.clear();
+        self.cursor = 0;
+        self.scroll = 0;
+        self.marked.clear();
+        self.filter.clear();
     }
 
     fn adjust_scroll(&mut self, len: usize) {
@@ -819,5 +874,60 @@ mod tests {
 
         assert!(panel.is_marked("b"));
         assert_eq!(panel.marked_count(), 1);
+    }
+
+    #[test]
+    fn visiting_a_directory_records_history_and_clears_stale_state() {
+        let mut panel = Panel::new();
+        panel.set_sort_key(SortKey::Size, false);
+        panel.set_entries(vec![entry("old")]);
+        panel.set_filter("o", false);
+        panel.toggle_mark(false);
+
+        panel.visit_directory("/tmp");
+
+        assert_eq!(panel.current_directory(), Some(Path::new("/tmp")));
+        assert!(panel.entries().is_empty());
+        assert_eq!(panel.filter(), "");
+        assert_eq!(panel.marked_count(), 0);
+        assert_eq!(panel.sort_key(), SortKey::Size, "sort preference survives");
+    }
+
+    #[test]
+    fn visiting_the_same_directory_keeps_the_listing() {
+        let mut panel = Panel::new();
+        panel.visit_directory("/tmp");
+        panel.set_entries(vec![entry("kept")]);
+
+        panel.visit_directory("/tmp");
+
+        assert_eq!(panel.entries().len(), 1);
+        assert_eq!(panel.history().len(), 1);
+    }
+
+    #[test]
+    fn panel_history_back_and_forward_return_paths() {
+        let mut panel = Panel::new();
+        panel.visit_directory("/one");
+        panel.visit_directory("/two");
+
+        assert_eq!(panel.history_back(), Some(PathBuf::from("/one")));
+        assert_eq!(panel.current_directory(), Some(Path::new("/one")));
+        assert_eq!(panel.history_back(), None);
+        assert_eq!(panel.history_forward(), Some(PathBuf::from("/two")));
+        assert_eq!(panel.history_forward(), None);
+        assert_eq!(panel.current_directory(), Some(Path::new("/two")));
+    }
+
+    #[test]
+    fn panel_history_keeps_non_utf8_paths() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let raw = PathBuf::from(OsString::from_vec(vec![b'/', 0xff, b'x']));
+        let mut panel = Panel::new();
+        panel.visit_directory(raw.clone());
+
+        assert_eq!(panel.current_directory(), Some(raw.as_path()));
     }
 }

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rcommander_config::{
-    Column, Config, External, KeyProfile, Keybindings, Layout, Panels, SortKey,
+    Column, Config, External, Favorites, KeyProfile, Keybindings, Layout, Panels, SortKey,
 };
 
 fn example_path() -> PathBuf {
@@ -53,6 +53,10 @@ fn example_config_parses_and_validates() {
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),
+            history_back: "Alt+Left".to_owned(),
+            history_forward: "Alt+Right".to_owned(),
+            show_favorites: "Alt+B".to_owned(),
+            file_info: "Alt+I".to_owned(),
         }
     );
     assert_eq!(
@@ -61,6 +65,7 @@ fn example_config_parses_and_validates() {
             editor: vec!["nano".to_owned(), "{path}".to_owned()],
         }
     );
+    assert_eq!(config.favorites, Favorites::default());
     assert_eq!(config.transfers.concurrency, 2);
 }
 
@@ -75,6 +80,10 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.toggle_hidden,
         &config.keybindings.cycle_sort,
         &config.keybindings.quick_filter,
+        &config.keybindings.history_back,
+        &config.keybindings.history_forward,
+        &config.keybindings.show_favorites,
+        &config.keybindings.file_info,
     ] {
         assert!(
             !chord.starts_with('F'),

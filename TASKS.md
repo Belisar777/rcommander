@@ -224,11 +224,43 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
   - bez souborového I/O a bez nových závislostí.
 - Stav: **DONE**.
 
+### E1-T07 — Historie, oblíbené adresáře a informace o souboru
+
+- Funkce: 012, 013, 016.
+- Cíl: přidat per-panel historii adresářů, konfigurované oblíbené adresáře
+  a přehled metadat aktuální položky bez souborového I/O.
+- Soubory: `crates/tui/src/{history,info,panel,app,geometry,ui,lib}.rs`,
+  `crates/config/src/{model,keymap,lib}.rs`, `config.example.toml`,
+  `crates/config/tests/example_config.rs`, `crates/app/src/main.rs`.
+- Akceptace:
+  - `DirectoryHistory` ukládá cesty jako `PathBuf` (i non-UTF-8), opakovaná
+    návštěva stejného adresáře neduplikuje, návštěva po kroku zpět zkrátí
+    dopřednou historii;
+  - `Panel::visit_directory` vyčistí starý výpis, značky a filtr a zachová
+    klíč řazení; `history_back`/`history_forward` vrací novou cestu;
+  - akce `HistoryBack`/`HistoryForward` (`Alt+Left`/`Alt+Right`) mění jen
+    aktivní panel a bez další položky zobrazí poctivé oznámení;
+  - `[favorites] entries` s validací: neprázdný název bez řídicích znaků,
+    unikátní názvy, neprázdná absolutní cesta bez NUL; výchozí seznam je
+    prázdný;
+  - `Alt+B` otevře modální seznam oblíbených; `Up`/`Down`/`Home`/`End`
+    pohybují výběrem, `Enter` přepne aktivní panel do adresáře a zapíše ho
+    do historie, `Esc` overlay zavře bez ukončení aplikace; prázdný seznam
+    zobrazí oznámení;
+  - aktuální adresa aktivního panelu je ve stavovém řádku;
+  - `Alt+I` otevře modální informace o aktuální položce (název, typ, velikost,
+    datum UTC, přípona, adresář; chybějící hodnoty `-`); bez položky zobrazí
+    poctivé oznámení; `Esc`/`Alt+I` overlay zavře bez ukončení aplikace;
+  - nové vazby jsou konfigurovatelné, bez F1–F10, konflikty jsou chyba
+    s názvem pole;
+  - vykreslení přes `TestBackend` ověří cestu ve stavovém řádku, overlay
+    oblíbených s výběrem i overlay informací; žádné souborové I/O.
+- Stav: **DONE**.
+
 Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T07 | 012, 013, 016 | Historie, oblíbené adresáře, informace o souboru | TODO |
 | E1-T08 | 003, 020 | Příkazová paleta s fuzzy hledáním, kontextová nabídka | TODO |
 | E1-T09 | 164 | TUI dialog konfigurace | TODO |
 

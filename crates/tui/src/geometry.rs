@@ -47,6 +47,27 @@ pub fn inner(area: Rect) -> Rect {
     )
 }
 
+/// Centers a dialog of the preferred size inside `area`.
+///
+/// The result is clamped to the available space, so small terminals never get
+/// a rectangle extending outside the frame.
+#[must_use]
+pub fn dialog_area(area: Rect, preferred_width: u16, preferred_height: u16) -> Rect {
+    if area.width == 0 || area.height == 0 {
+        return Rect::new(area.x, area.y, 0, 0);
+    }
+
+    let width = preferred_width.min(area.width);
+    let height = preferred_height.min(area.height);
+
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
 /// Finds the panel under a terminal cell.
 #[must_use]
 pub fn panel_at(area: Rect, column: u16, row: u16) -> Option<(PanelId, Rect)> {
@@ -181,5 +202,18 @@ mod tests {
         let inner = Rect::new(0, 0, 10, 0);
 
         assert_eq!(entry_index(inner, 0, 0), None);
+    }
+
+    #[test]
+    fn dialogs_are_centered_and_clamped_to_the_area() {
+        assert_eq!(dialog_area(viewport(), 40, 10), Rect::new(20, 7, 40, 10));
+        assert_eq!(
+            dialog_area(Rect::new(0, 0, 20, 8), 40, 10),
+            Rect::new(0, 0, 20, 8)
+        );
+        assert_eq!(
+            dialog_area(Rect::new(0, 0, 0, 10), 40, 10),
+            Rect::new(0, 0, 0, 0)
+        );
     }
 }

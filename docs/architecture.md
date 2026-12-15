@@ -86,15 +86,19 @@ jsou normalizované, viz ADR-015.
 `ratatui` 0.29 s crossterm backendem. Vrstvy:
 
 - `app.rs` — čistý stav (`App`): dva panely, aktivní panel, přepínač skrytých
-  souborů, příznak ukončení, oznámení a režim úprav rychlého filtru; akce
-  z keymapy a události myši mění stav bez terminálu;
+  souborů, příznak ukončení, oznámení, režim úprav rychlého filtru a modální
+  overlaye oblíbených adresářů a informací o souboru; akce z keymapy a události
+  myši mění stav bez terminálu;
 - `panel.rs` — `PanelId` a view model `Panel`/`PanelEntry` s kurzorem,
-  scrollem, značkami, řazením a filtrem; metadata jsou volitelná a výpis
-  adresáře je doplní `fs-local` v etapě 2;
+  scrollem, značkami, řazením, filtrem a aktuálním adresářem; metadata jsou
+  volitelná a výpis adresáře je doplní `fs-local` v etapě 2;
+- `history.rs` — `DirectoryHistory` aktivního panelu (cesty `PathBuf`, zpět/vpřed,
+  zkrácení dopředné historie při nové návštěvě);
+- `info.rs` — čistý view model `FileInfo` pro overlay informací o souboru;
 - `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
   a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
-  vnitřní oblast, mapování řádku na index položky);
+  vnitřní oblast, mapování řádku na index položky, centrování dialogů);
 - `theme.rs` — `Theme` s pojmenovanými ANSI barvami a `NO_COLOR`; `EntryKind`
   je view typ, mapování metadat patří backendu;
 - `input.rs` — jediné místo překladu crossterm `KeyEvent` na `KeyChord`
@@ -120,9 +124,16 @@ sloupce podle `panels.columns` (`name` vždy, `size` a `date` volitelně) a při
 případově necitlivý podřetězec názvu a nemění zdrojová data; v režimu úprav
 `Enter` filtr ponechá, `Esc` vymaže a ukončí, `Ctrl+C` ukončí vždy.
 
+Každý panel má vlastní historii adresářů (`Alt+Left`/`Alt+Right`); aktuální cesta
+se zobrazí ve stavovém řádku. `Alt+B` otevře seznam oblíbených adresářů
+z `[favorites]`, `Enter` vybraný adresář navštíví a zapíše do historie, `Esc`
+overlay zavře. `Alt+I` zobrazí informace o aktuální položce; bez vybrané položky
+ukáže poctivé oznámení. Modální overlaye pohlcují ostatní akce a `Esc` zavírá
+overlay místo ukončení aplikace.
+
 TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
 sekvencí. `Esc` ukončuje aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončuje
-vždy. Podrobnosti a důvody: ADR-016, ADR-017 a ADR-018.
+vždy. Podrobnosti a důvody: ADR-016, ADR-017, ADR-018 a ADR-019.
 
 ## Konfigurace a reload
 

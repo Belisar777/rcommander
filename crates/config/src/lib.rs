@@ -1,7 +1,7 @@
 //! Configuration layer: TOML schema, defaults, validation and file loading.
 //!
-//! Stage 1 implements features 147, 148, 150–154, 156, 157 and 162: the schema
-//! with defaults and validation (E1-T01), loading from
+//! Stage 1 implements features 013, 147, 148, 150–154, 156, 157 and 162: the
+//! schema with defaults and validation (E1-T01), loading from
 //! `${XDG_CONFIG_HOME:-$HOME/.config}/rcommander/config.toml` with safe reload
 //! semantics (E1-T02) and key chords, profiles and conflict detection (E1-T03).
 //!
@@ -20,6 +20,6 @@ pub use load::{
     default_config_path,
 };
 pub use model::{
-    Column, Config, External, General, KeyProfile, Keybindings, Layout, MAX_CONCURRENCY,
-    PATH_PLACEHOLDER, Panels, SortKey, Transfers,
+    Column, Config, External, Favorite, Favorites, General, KeyProfile, Keybindings, Layout,
+    MAX_CONCURRENCY, PATH_PLACEHOLDER, Panels, SortKey, Transfers,
 };

@@ -1,12 +1,13 @@
 //! Terminal user interface for rcommander.
 //!
 //! Stage 1 provides the two-panel shell (features 001, 002, 005, 006, 007,
-//! 008, 009, 010 and 022): terminal initialization with guaranteed
-//! restoration, a pure render function, terminal-derived colors honoring
-//! `NO_COLOR`, keyboard navigation, marking, a status line, mouse clicks and
-//! wheel scrolling, a hidden-file toggle, sorting, configurable columns and a
-//! quick filter. Directory listings, file operations and the command palette
-//! arrive in later stages.
+//! 008, 009, 010, 012, 013, 016 and 022): terminal initialization with
+//! guaranteed restoration, a pure render function, terminal-derived colors
+//! honoring `NO_COLOR`, keyboard navigation, marking, a status line, mouse
+//! clicks and wheel scrolling, a hidden-file toggle, sorting, configurable
+//! columns, a quick filter, per-panel directory history, favorite directories
+//! and a file information overlay. Directory listings, file operations and the
+//! command palette arrive in later stages.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
@@ -27,12 +28,16 @@ use thiserror::Error;
 pub mod app;
 pub mod columns;
 pub mod geometry;
+pub mod history;
+pub mod info;
 pub mod input;
 pub mod panel;
 pub mod theme;
 pub mod ui;
 
-pub use app::{App, ShellOptions};
+pub use app::{App, FavoriteDirectory, ShellOptions};
+pub use history::DirectoryHistory;
+pub use info::FileInfo;
 pub use input::{FilterInput, PointerEvent, PointerKind};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
 pub use theme::{EntryKind, Theme};

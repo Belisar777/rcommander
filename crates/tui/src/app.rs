@@ -1,16 +1,29 @@
 //! Application state for the two-panel shell (features 001, 002, 004, 006,
-//! 007, 008, 009).
+//! 007, 008, 009, 012, 013, 016).
 //!
 //! State is kept independent of the terminal so navigation, marking, sorting,
-//! quick filtering, panel switching and mouse handling can be tested without a
-//! real terminal and without blocking I/O.
+//! quick filtering, history, favorites, file information, panel switching and
+//! mouse handling can be tested without a real terminal and without blocking
+//! I/O.
+
+use std::path::PathBuf;
 
 use ratatui::layout::Rect;
 use rcommander_config::{Action, Column, SortKey};
 
 use crate::geometry;
+use crate::info::FileInfo;
 use crate::input::{FilterInput, PointerEvent, PointerKind};
 use crate::panel::{Motion, Panel, PanelId};
+
+/// One configured favorite directory shown in the favorites overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FavoriteDirectory {
+    /// Label displayed in the list.
+    pub name: String,
+    /// Absolute directory path.
+    pub path: PathBuf,
+}
 
 /// Startup options derived from the configuration file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +34,8 @@ pub struct ShellOptions {
     pub sort_by: SortKey,
     /// Columns shown in both panels (feature 008).
     pub columns: Vec<Column>,
+    /// Favorite directories offered by the favorites overlay (feature 013).
+    pub favorites: Vec<FavoriteDirectory>,
 }
 
 impl Default for ShellOptions {
@@ -29,6 +44,7 @@ impl Default for ShellOptions {
             show_hidden: false,
             sort_by: SortKey::Name,
             columns: vec![Column::Name],
+            favorites: Vec::new(),
         }
     }
 }
@@ -40,6 +56,10 @@ pub struct App {
     active_panel: PanelId,
     show_hidden: bool,
     columns: Vec<Column>,
+    favorites: Vec<FavoriteDirectory>,
+    favorites_open: bool,
+    favorites_cursor: usize,
+    info_open: bool,
     filter_editing: bool,
     quitting: bool,
     notice: Option<String>,
@@ -80,6 +100,10 @@ impl App {
             active_panel: PanelId::Left,
             show_hidden: options.show_hidden,
             columns,
+            favorites: options.favorites,
+            favorites_open: false,
+            favorites_cursor: 0,
+            info_open: false,
             filter_editing: false,
             quitting: false,
             notice: None,
@@ -114,6 +138,38 @@ impl App {
     #[must_use]
     pub fn filter_editing(&self) -> bool {
         self.filter_editing
+    }
+
+    /// Configured favorite directories (feature 013).
+    #[must_use]
+    pub fn favorites(&self) -> &[FavoriteDirectory] {
+        &self.favorites
+    }
+
+    /// True while the favorites overlay is open.
+    #[must_use]
+    pub fn favorites_open(&self) -> bool {
+        self.favorites_open
+    }
+
+    /// Selected index in the favorites overlay.
+    #[must_use]
+    pub fn favorites_cursor(&self) -> usize {
+        self.favorites_cursor
+    }
+
+    /// True while the file information overlay is open (feature 016).
+    #[must_use]
+    pub fn info_open(&self) -> bool {
+        self.info_open
+    }
+
+    /// Information about the entry under the active panel's cursor.
+    #[must_use]
+    pub fn file_info(&self) -> Option<FileInfo> {
+        let panel = self.panel(self.active_panel);
+        let entry = panel.current_entry(self.show_hidden)?;
+        Some(FileInfo::for_entry(entry, panel.current_directory()))
     }
 
     /// Reads a panel.
@@ -171,6 +227,22 @@ impl App {
     /// application because no dialog can own it yet; once dialogs exist they
     /// consume `Cancel` before it reaches this method.
     pub fn handle_action(&mut self, action: Action) {
+        if self.favorites_open {
+            self.handle_favorites_action(action);
+            return;
+        }
+
+        if self.info_open {
+            match action {
+                Action::Cancel | Action::FileInfo => {
+                    self.info_open = false;
+                    self.notice = None;
+                }
+                _ => {}
+            }
+            return;
+        }
+
         match action {
             Action::SwitchPanel => self.switch_panel(),
             Action::MoveUp => self.move_active(Motion::Up),
@@ -187,6 +259,10 @@ impl App {
             Action::ToggleHidden => self.toggle_hidden(),
             Action::CycleSort => self.cycle_sort(),
             Action::QuickFilter => self.start_filter(),
+            Action::HistoryBack => self.history_back(),
+            Action::HistoryForward => self.history_forward(),
+            Action::ShowFavorites => self.open_favorites(),
+            Action::FileInfo => self.show_file_info(),
             Action::Open => self.set_notice("Opening entries arrives in stage 2."),
             Action::ParentDirectory => {
                 self.set_notice("Parent directory navigation arrives in stage 2.")
@@ -201,6 +277,9 @@ impl App {
 
     /// Starts typing into the quick filter of the active panel.
     pub fn start_filter(&mut self) {
+        if self.favorites_open || self.info_open {
+            return;
+        }
         self.filter_editing = true;
         self.notice = None;
     }
@@ -294,6 +373,75 @@ impl App {
         let show_hidden = self.show_hidden;
         let next = self.active_panel_mut().sort_key().next();
         self.active_panel_mut().set_sort_key(next, show_hidden);
+        self.notice = None;
+    }
+
+    fn history_back(&mut self) {
+        if self.active_panel_mut().history_back().is_some() {
+            self.notice = None;
+        } else {
+            self.set_notice("No older directory in history.");
+        }
+    }
+
+    fn history_forward(&mut self) {
+        if self.active_panel_mut().history_forward().is_some() {
+            self.notice = None;
+        } else {
+            self.set_notice("No newer directory in history.");
+        }
+    }
+
+    fn open_favorites(&mut self) {
+        if self.favorites.is_empty() {
+            self.set_notice("No favorite directories configured.");
+            return;
+        }
+        self.favorites_cursor = 0;
+        self.favorites_open = true;
+        self.notice = None;
+    }
+
+    fn handle_favorites_action(&mut self, action: Action) {
+        match action {
+            Action::MoveUp => {
+                self.favorites_cursor = self.favorites_cursor.saturating_sub(1);
+            }
+            Action::MoveDown => {
+                if self.favorites_cursor.saturating_add(1) < self.favorites.len() {
+                    self.favorites_cursor += 1;
+                }
+            }
+            Action::MoveHome => self.favorites_cursor = 0,
+            Action::MoveEnd => {
+                self.favorites_cursor = self.favorites.len().saturating_sub(1);
+            }
+            Action::Open => self.open_selected_favorite(),
+            Action::Cancel => {
+                self.favorites_open = false;
+                self.notice = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn open_selected_favorite(&mut self) {
+        let Some(favorite) = self.favorites.get(self.favorites_cursor).cloned() else {
+            self.favorites_open = false;
+            return;
+        };
+
+        self.favorites_open = false;
+        self.active_panel_mut().visit_directory(favorite.path);
+        self.notice = None;
+    }
+
+    fn show_file_info(&mut self) {
+        if self.file_info().is_none() {
+            self.set_notice("No entry selected to show information for.");
+            return;
+        }
+        self.info_open = true;
         self.notice = None;
     }
 
@@ -595,6 +743,7 @@ mod tests {
             show_hidden: true,
             sort_by: SortKey::Size,
             columns: vec![Column::Size, Column::Name],
+            favorites: Vec::new(),
         });
 
         assert!(app.show_hidden());
@@ -690,5 +839,144 @@ mod tests {
 
         assert!(!app.handle_filter_input(FilterInput::Char('x')));
         assert_eq!(app.panel(PanelId::Left).filter(), "");
+    }
+
+    #[test]
+    fn history_actions_move_the_active_panel_and_report_empty_history() {
+        let mut app = app_with(1);
+        app.panel_mut(PanelId::Left).visit_directory("/one");
+        app.panel_mut(PanelId::Left).visit_directory("/two");
+
+        app.handle_action(Action::HistoryBack);
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(std::path::Path::new("/one"))
+        );
+        assert_eq!(app.panel(PanelId::Right).current_directory(), None);
+        assert!(app.notice().is_none());
+
+        app.handle_action(Action::HistoryBack);
+        assert!(
+            app.notice().is_some_and(|text| text.contains("No older")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        app.handle_action(Action::HistoryForward);
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(std::path::Path::new("/two"))
+        );
+
+        app.handle_action(Action::HistoryForward);
+        assert!(
+            app.notice().is_some_and(|text| text.contains("No newer")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn favorites_select_a_directory_for_the_active_panel_only() {
+        let mut app = App::with_options(ShellOptions {
+            favorites: vec![
+                FavoriteDirectory {
+                    name: "One".to_owned(),
+                    path: PathBuf::from("/one"),
+                },
+                FavoriteDirectory {
+                    name: "Two".to_owned(),
+                    path: PathBuf::from("/two"),
+                },
+            ],
+            ..ShellOptions::default()
+        });
+        app.set_viewport(viewport());
+
+        app.handle_action(Action::ShowFavorites);
+        assert!(app.favorites_open());
+        assert_eq!(app.favorites_cursor(), 0);
+        app.handle_action(Action::SwitchPanel);
+        app.handle_action(Action::MoveDown);
+        assert_eq!(app.active_panel(), PanelId::Left, "modal owns keys");
+        assert_eq!(app.favorites_cursor(), 1);
+
+        app.handle_action(Action::Open);
+
+        assert!(!app.favorites_open());
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(std::path::Path::new("/two"))
+        );
+        assert_eq!(app.panel(PanelId::Right).current_directory(), None);
+    }
+
+    #[test]
+    fn favorites_cancel_closes_the_overlay_without_quitting() {
+        let mut app = App::with_options(ShellOptions {
+            favorites: vec![FavoriteDirectory {
+                name: "One".to_owned(),
+                path: PathBuf::from("/one"),
+            }],
+            ..ShellOptions::default()
+        });
+        app.handle_action(Action::ShowFavorites);
+
+        app.handle_action(Action::Cancel);
+
+        assert!(!app.favorites_open());
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn favorites_without_entries_explain_why_nothing_opened() {
+        let mut app = App::new();
+
+        app.handle_action(Action::ShowFavorites);
+
+        assert!(!app.favorites_open());
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("No favorite")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn file_info_opens_for_the_selected_entry_and_closes_on_cancel() {
+        let mut app = app_with(2);
+        let entry = PanelEntry::new("report", EntryKind::Regular).with_size(42);
+        app.panel_mut(PanelId::Left).visit_directory("/tmp");
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+
+        app.handle_action(Action::FileInfo);
+        assert!(app.info_open());
+        let info = app.file_info().expect("selected entry has info");
+        assert_eq!(info.name, "report");
+        assert_eq!(info.size, Some(42));
+        assert_eq!(info.directory, Some(PathBuf::from("/tmp")));
+
+        app.handle_action(Action::MoveDown);
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0, "modal owns keys");
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.info_open());
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn file_info_without_a_selected_entry_reports_a_notice() {
+        let mut app = App::new();
+
+        app.handle_action(Action::FileInfo);
+
+        assert!(!app.info_open());
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("No entry selected")),
+            "notice: {:?}",
+            app.notice()
+        );
     }
 }

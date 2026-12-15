@@ -42,10 +42,25 @@ toggle_hidden = "Alt+H"
 cycle_sort = "Alt+S"
 # Rychlé filtrování podle podřetězce názvu (Ctrl+F).
 quick_filter = "Ctrl+F"
+# Historie adresářů aktivního panelu: zpět a vpřed (Alt+Left / Alt+Right).
+history_back = "Alt+Left"
+history_forward = "Alt+Right"
+# Seznam oblíbených adresářů (Alt+B).
+show_favorites = "Alt+B"
+# Informace o aktuální položce (Alt+I).
+file_info = "Alt+I"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).
 editor = ["nano", "{path}"]
+
+[favorites]
+# Oblíbené adresáře (funkce 013). Názvy musí být jedinečné a cesty absolutní.
+# Příklad:
+# entries = [
+#   { name = "Projekty", path = "/home/user/projects" },
+# ]
+entries = []
 
 [transfers]
 # Maximální počet souběžných přenosů v etapě 7.

@@ -364,3 +364,61 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   (překlad filtrů), `app.rs` (cyklus řazení, úpravy filtru, kurzor),
   `ui.rs` (`TestBackend`: pořadí, sloupce, úzký panel, prompt, filtr, indikátor
   řazení).
+
+## ADR-019 — Historie adresářů, oblíbené adresáře a informace o souboru
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 012, 013 a 016 patří do etapy 1, ale skutečný výpis
+  adresáře a metadata souborů dodá `fs-local` až v etapě 2. Je třeba dodat
+  užitečný, testovatelný model a UI bez souborového I/O, bez falešných dat a
+  bez porušení podpory non-UTF-8 cest.
+- **Rozhodnutí:**
+  - **Historie adresářů (012):** každý panel má `DirectoryHistory` s cestami
+    `PathBuf` a ukazatelem. `Panel::visit_directory` zapíše adresář a okamžitě
+    vyčistí starý výpis, značky i filtr, aby se data předchozího adresáře
+    nezobrazila pod novou cestou; klíč řazení zůstává. Opětovná návštěva
+    stejného adresáře duplicitu nepřidá, návštěva po kroku zpět zkrátí
+    dopřednou historii. Akce `HistoryBack`/`HistoryForward` (výchozí
+    `Alt+Left`/`Alt+Right`, `keybindings.history_back`/`history_forward`)
+    mění jen aktivní panel; bez další položky zobrazí poctivé oznámení.
+    Aktuální cesta se zobrazí ve stavovém řádku. Non-UTF-8 cesty se v historii
+    uchovají beze změny.
+  - **Oblíbené adresáře (013):** konfigurovaný seznam `[favorites] entries`
+    (`Favorite { name, path }`), výchozí prázdný. Validace odmítne prázdný nebo
+    řídicí znaky obsahující název, duplicitní název, prázdnou či relativní
+    cestu a NUL v cestě. TOML umí jen UTF-8 řetězce, takže oblíbené cesty
+    zadané v konfiguraci jsou UTF-8; do historie se předávají jako `PathBuf`.
+    Akce `ShowFavorites` (výchozí `Alt+B`, `keybindings.show_favorites`)
+    otevře modální seznam s navigací `Up`/`Down`/`Home`/`End`, `Enter` přepne
+    aktivní panel na vybraný adresář přes `visit_directory` (tím se zapíše do
+    historie), `Esc` overlay zavře bez ukončení aplikace. Prázdný seznam
+    zobrazí oznámení místo otevření overlay.
+  - **Informace o souboru (016):** `FileInfo::for_entry` je čistý view model nad
+    `PanelEntry` a aktuálním adresářem panelu. Zobrazuje název, typ, velikost,
+    datum (UTC), příponu a adresář; chybějící hodnoty jsou `-`, řídicí znaky se
+    v zobrazení nahradí `?`. `Action::FileInfo` (výchozí `Alt+I`,
+    `keybindings.file_info`) otevře modální overlay; bez vybrané položky jen
+    ukáže poctivé oznámení. `Esc` nebo opakované `Alt+I` overlay
+    zavře místo ukončení aplikace. Overlay kreslí `geometry::dialog_area`,
+    která se přizpůsobí malým terminálům.
+  - Modální overlaye pohlcují ostatní akce kromě vlastní navigace/`Esc`;
+    globální `Ctrl+C` zůstává nadále vynuceným ukončením. Nové výchozí vazby
+    nepoužívají F1–F10 a konflikty hlásí keymapa s názvem pole jako dříve.
+- **Důvod:** funkce jsou použitelné a testovatelné už v etapě 1 (historie a
+  přepínání panelu, overlay oblíbených, přehled metadat) a v etapě 2 se pouze
+  napojí na skutečný backend bez změny rozhraní.
+- **Důsledky / omezení:** oblíbené adresáře jsou zatím jen ze konfigurace,
+  bez interaktivního přidávání/odebírání; cesta v `[favorites]` musí být
+  absolutní a UTF-8. Historie je v paměti a neukládá se mezi běhy. Informace o
+  souboru ukazují jen metadata dostupná ve view modelu, ne oprávnění, vlastníka
+  ani odkaz; ta doplní `fs-local` v etapě 2. Po výběru oblíbeného adresáře
+  zůstane panel prázdný s poctivým placeholderem, protože výpis adresáře je
+  etapa 2.
+- **Testy:** `crates/config` (validace `[favorites]`, výchozí a přemapované
+  vazby historie/oblíbených/informací), `history.rs` (historie, truncing,
+  non-UTF-8), `panel.rs` (návštěva adresáře, návrat vpřed/vzad, čištění stavu),
+  `info.rs` (metadata, chybějící hodnoty, control znaky), `app.rs` (akce
+  historie, modální ovládání oblíbených a informací), `geometry.rs`
+  (`dialog_area`), `ui.rs` (`TestBackend`: cesta ve stavovém řádku, overlay
+  oblíbených s výběrem, informace o souboru a jejich zavření).

@@ -3,12 +3,12 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 1 — TUI + konfigurace (**IN_PROGRESS**).
-- **Poslední dokončený úkol:** E1-T06 — řazení, vlastní sloupce a rychlé
-  filtrování.
-- **Další úkol:** E1-T07 — historie, oblíbené adresáře a informace o souboru
-  (čeká na schválení pokračování).
+- **Poslední dokončený úkol:** E1-T07 — historie, oblíbené adresáře a
+  informace o souboru.
+- **Další úkol:** E1-T08 — příkazová paleta s fuzzy hledáním a kontextová
+  nabídka (čeká na schválení pokračování).
 - **Stav etapy:** konfigurační vrstva a ovladatelný dvoupanelový shell hotové
-  (E1-T01…T06); výpis adresářů, příkazová paleta a dialogy zatím neexistují.
+  (E1-T01…T07); výpis adresářů, příkazová paleta a dialogy zatím neexistují.
 
 ## 2. Dokončeno
 
@@ -33,15 +33,16 @@
 | E1-T04 | TUI shell (funkce 001, 002, 010, 022): dva panely s aktivním panelem, `Tab` přes keymapu, `Esc`/`Ctrl+C` ukončení, `Theme` s pojmenovanými ANSI barvami a `NO_COLOR`, zvýraznění typů souborů, bezpečný životní cyklus terminálu (`try_init`/`restore`, panic hook), start jen při terminálovém stdout, poctivé placeholdery bez falešných dat. |
 | E1-T05 | Navigace a práce s panelem (funkce 002, 004, 005, 006): pohyb kurzoru se scrollem, značky podle jména, přepínač skrytých souborů `Alt+H`, levá myš a kolečko, spodní stavový/ příkazový řádek, společná geometrie pro render i hit-test. Zadávání příkazů zůstává na funkci 165 (etapa 8). |
 | E1-T06 | Řazení, vlastní sloupce, rychlé filtrování (funkce 007, 008, 009): `Alt+S` cyklí řazení aktivního panelu (název/velikost/datum/přípona, adresáře první, stabilní pořadí, chybějící metadata na konci), `panels.columns` s validací a sloupci `name`/`size`/`date`, ořezání volitelných sloupců na úzkém panelu, formátování velikosti a UTC data, `Ctrl+F` režim rychlého filtru s `Enter`/`Esc`/`Ctrl+C`, indikátory ve stavovém řádku a placeholder bez shod. |
+| E1-T07 | Historie, oblíbené adresáře, informace o souboru (funkce 012, 013, 016): `DirectoryHistory` s `PathBuf` v každém panelu, `Alt+Left`/`Alt+Right` zpět/vpřed s oznámením bez historie, `[favorites]` v konfiguraci s validací absolutních cest, modální overlay oblíbených `Alt+B` s navigací a `Enter` pro přepnutí aktivního panelu, modální overlay informací o souboru `Alt+I` s metadaty a `Esc` zavřením, zobrazení aktuální cesty ve stavovém řádku. |
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
-E1-T05 `d00f801`.
+E1-T05 `d00f801`, E1-T06 `5c677bc`.
 
 ## 3. Rozpracováno
 
-Nic. E1-T06 je dokončený a čeká na commit a schválení pokračování
-E1-T07.
+Nic. E1-T07 je dokončený a čeká na commit a schválení pokračování
+E1-T08.
 
 ## 4. Výsledky posledních testů
 
@@ -56,60 +57,59 @@ toolchain s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **235 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **263 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
 
-Nové testy E1-T06: `config` (validace a výchozí hodnoty `panels.columns`,
-`cycle_sort`, `quick_filter`, aktualizovaný příklad konfigurace),
-`tui::panel` (každý klíč řazení, adresáře první, stabilita, chybějící
-metadata, rychlý filtr, Unicode názvy, kurzor), `tui::columns` (šířky
-sloupců, ořezání na úzkém panelu, Unicode ořez, formát velikosti a UTC data),
-`tui::input` (překlad znaků, `Enter`, `Esc`, `Backspace` ve filtru),
-`tui::app` (cyklus řazení, úpravy filtru, navigace a myš s filtrem) a
-`tui::ui` (`TestBackend`: pořadí řádků, sloupce velikosti/data, chybějící
-metadata, skrytí sloupců, úzký panel, prompt filtru, aplikovaný filtr,
-placeholder bez shod, indikátor řazení).
+Nové testy E1-T07: `config` (validace `[favorites]`, výchozí a přemapované
+vazby historie/oblíbených/informací, aktualizovaný příklad konfigurace),
+`tui::history` (návštěvy, zpět/vpřed, zkrácení dopředné historie, non-UTF-8
+cesty), `tui::panel` (návštěva adresáře a čištění stavu, historie panelu),
+`tui::info` (formátování metadat, chybějící hodnoty, řídicí znaky),
+`tui::app` (akce historie, modální ovládání oblíbených a informací, oznámení),
+`tui::geometry` (`dialog_area`) a `tui::ui` (`TestBackend`: cesta ve stavovém
+řádku, overlay oblíbených a jeho výběr, overlay informací a jeho zavření,
+oznámení bez položky).
 
 Manuální ověření v reálném pty (`pty.fork`, izolovaný `XDG_CONFIG_HOME`,
-`stty rows 24 cols 80`, aktuální release binárka):
+`stty rows 24 cols 80`, aktuální release binárka, dvě oblíbené cesty):
 
-- úvodní stavový řádek zobrazil `sort name`;
-- `Alt+S` přepnul na `sort size`;
-- `Ctrl+F` otevřel prompt `Filter:`; psaní `abc` zobrazilo `abc_`;
-- `Enter` filtr ponechal (`filter "abc"`) a ukončil režim úprav;
-- druhé `Ctrl+F` předvyplnilo `abc_`; `Esc` filtr vymazal a aplikace
-  zůstala běžet;
-- druhé `Esc` ukončil aplikaci s kódem 0;
+- `Alt+B` otevřel overlay `Favorites (Enter open, Esc close)` s `Alpha`/`Beta`;
+- `Esc` overlay zavřel a aplikace zůstala běžet;
+- `Enter` po `Alt+B` přepnul aktivní panel na `/fav/a` (cesta ve stavovém řádku);
+- `Alt+B`, `Down`, `Enter` přepnul na `/fav/b`;
+- `Alt+Left` se vrátil na `/fav/a`, `Alt+Right` na `/fav/b`;
+- `Alt+I` bez vybrané položky zobrazil poctivé oznámení `No entry selected`;
+- `Esc` ukončil aplikaci s kódem 0;
 - alternate screen se zapnul i vypnul právě jednou;
-- mouse capture se zapnul i vypnul právě jednou (`1000/1002/1006`);
-- při chybějících položkách se po filtru zobrazuje poctivý placeholder.
+- mouse capture se zapnul i vypnul právě jednou (`1000/1002/1006`).
 
 Nálezy opravené v příčině:
 
-- `render_panel` měl příliš mnoho argumentů (Clippy) → předává se `&App`
-  a atributy se čtou uvnitř;
-- testovací helper `draw` měl pevnou velikost → přibyl `draw_sized` pro
-  ověření úzkého panelu;
-- stavový řádek s novými indikátory a nápovědou se na 80 sloupců vešel;
-  nápověda byla zkrácena tak, aby nepřetékala.
+- žádné nové chyby nad rámec běžného vývoje; během implementace se doplnil
+  `favorites` do stávajícího testovacího inicializátoru `ShellOptions`.
 
 ## 5. Známé chyby a blokery
 
-- Žádná chyba bránící E1-T06.
+- Žádná chyba bránící E1-T07.
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
 - Vědomá omezení:
   - panely zatím neobsahují výpis adresáře (etapa 2), jen placeholder;
-    metadata pro sloupce a řazení jsou proto zatím jen volitelné hodnoty
-    view modelu bez skutečného naplnění;
+    metadata pro sloupce, řazení i informace o souboru jsou proto zatím jen
+    volitelné hodnoty view modelu bez skutečného naplnění;
+  - oblíbené adresáře se načítají jen z konfigurace, interaktivní přidání či
+    odebrání zatím neexistuje; cesta v TOML musí být absolutní a UTF-8;
+  - historie adresářů je v paměti a neukládá se mezi běhy;
+  - po výběru oblíbeného adresáře panel zůstane prázdný s placeholderem,
+    protože skutečný výpis adresáře je etapa 2;
   - `Enter` a `Backspace` mimo režim filtru jen oznámí, že navigace adresářů
     přijde s backendem;
   - spodní řádek je stavový/ příkazový pruh bez zadávání příkazů; vlastní
     příkazový řádek je funkce 165 (etapa 8);
   - příkazová paleta (Ctrl+P) je v keymapě, ale akce zatím nemá UI (E1-T08);
   - kontextová nabídka myší (020) a ostatní tlačítka jsou E1-T08;
-  - `Esc` ukončuje aplikaci, protože dialogy zatím neexistují; až vzniknou,
-    budou `Cancel` spotřebovávat; v režimu filtru `Esc` nejprve zruší filtr;
+  - v modálních overlayích `Esc` zavírá overlay; mimo ně a režim filtru
+    ukončuje aplikaci, protože dialogy ještě neexistují;
   - řazení a filtr jsou stav panelu v paměti, neukládají se do konfigurace;
   - datum se zobrazuje v UTC (`YYYY-MM-DD HH:MM`), protože lokální zóna by
     vyžadovala novou závislost;
@@ -119,7 +119,7 @@ Nálezy opravené v příčině:
 
 ## 6. Technická rozhodnutí
 
-Viz `docs/decisions.md`: ADR-001…ADR-018. Nová v této etapě:
+Viz `docs/decisions.md`: ADR-001…ADR-019. Nová v této etapě:
 
 - ADR-011 — `serde` 1.0 + `toml` 1.2;
 - ADR-012 — striktní schéma, neznámé klíče jsou chyba;
@@ -133,18 +133,24 @@ Viz `docs/decisions.md`: ADR-001…ADR-018. Nová v této etapě:
   spodního řádku (005 bez zadávání příkazů, to je 165);
 - ADR-018 — řazení aktivního panelu, stabilní pořadí a chybějící metadata
   na konci, konfigurace a ořez sloupců, formát velikosti a UTC data,
-  nedestruktivní rychlý filtr a režim úprav s `Enter`/`Esc`/`Ctrl+C`.
+  nedestruktivní rychlý filtr a režim úprav s `Enter`/`Esc`/`Ctrl+C`;
+- ADR-019 — `DirectoryHistory` s `PathBuf`, čištění starého výpisu při změně
+  adresáře, `[favorites]` s validací absolutních cest, modální overlaye
+  oblíbených a informací o souboru, nové vazby `Alt+Left`/`Alt+Right`/`Alt+B`/
+  `Alt+I` a chování `Esc` uvnitř overlayů.
 
 ## 7. Další konkrétní krok
 
-**E1-T07** (po schválení): historie, oblíbené adresáře a informace o souboru
-(funkce 012, 013, 016):
+**E1-T08** (po schválení): příkazová paleta s fuzzy hledáním a kontextová
+nabídka (funkce 003, 020):
 
-- navrhnout a ověřit model historie a oblíbených adresářů bez souborového
-  I/O, s ohledem na etapu 2 (skutečné cesty dodá `fs-local`);
-- připravit zobrazení informací o souboru jako čistý view model;
-- doplňit konfiguraci, keymapu a testy včetně chybových stavů;
+- navrhnout čistý view model palety (seznam akcí, aktuální zkratky, fuzzy
+  filtrování a výběr) a napojit ho na `Keymap` bez souborového I/O;
+- doplnit ovládání palety (`Ctrl+P`, šipky, `Enter`, `Esc`) a vykreslení přes
+  `TestBackend` včetně prázdného výsledku a konfliktu kláves;
+- připravit model kontextové nabídky myší (pravé tlačítko) a poctivé
+  neimplementované položky bez falešných akcí;
 - před commitem fmt, check, clippy `-D warnings`, test a release build.
 
-Navržená zpráva commitu pro E1-T06:
-`feat(tui): add sorting, columns and quick filter [007,008,009]`.
+Navržená zpráva commitu pro E1-T07:
+`feat(tui): add directory history, favorites and file info [012,013,016]`.

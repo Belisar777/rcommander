@@ -28,6 +28,8 @@ pub struct Config {
     pub keybindings: Keybindings,
     /// External programs used only by explicit actions (feature 157).
     pub external: External,
+    /// User-defined favorite directories (feature 013).
+    pub favorites: Favorites,
     /// Transfer queue settings (concurrency for feature 187; queue itself is
     /// implemented in stage 7).
     pub transfers: Transfers,
@@ -57,6 +59,7 @@ impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.panels.validate()?;
         self.external.validate()?;
+        self.favorites.validate()?;
         self.transfers.validate()?;
         self.keymap()?;
         Ok(())
@@ -101,6 +104,34 @@ impl Config {
             .bind_str(&self.keybindings.quick_filter, Action::QuickFilter)
             .map_err(|source| ConfigError::Keymap {
                 field: "keybindings.quick_filter".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.history_back, Action::HistoryBack)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.history_back".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.history_forward, Action::HistoryForward)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.history_forward".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.show_favorites, Action::ShowFavorites)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.show_favorites".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.file_info, Action::FileInfo)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.file_info".to_owned(),
                 source,
             })?;
 
@@ -264,6 +295,14 @@ pub struct Keybindings {
     pub cycle_sort: String,
     /// Key chord starting the quick filter (feature 009).
     pub quick_filter: String,
+    /// Key chord going back in the active panel's directory history (feature 012).
+    pub history_back: String,
+    /// Key chord going forward in the active panel's directory history (feature 012).
+    pub history_forward: String,
+    /// Key chord opening the favorite directories (feature 013).
+    pub show_favorites: String,
+    /// Key chord showing information about the selected entry (feature 016).
+    pub file_info: String,
 }
 
 impl Default for Keybindings {
@@ -276,6 +315,10 @@ impl Default for Keybindings {
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),
+            history_back: "Alt+Left".to_owned(),
+            history_forward: "Alt+Right".to_owned(),
+            show_favorites: "Alt+B".to_owned(),
+            file_info: "Alt+I".to_owned(),
         }
     }
 }
@@ -353,6 +396,76 @@ impl External {
     }
 }
 
+/// User-defined favorite directories (feature 013).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Favorites {
+    /// Favorite entries in display order.
+    pub entries: Vec<Favorite>,
+}
+
+impl Favorites {
+    fn validate(&self) -> Result<(), ConfigError> {
+        let mut seen = std::collections::BTreeSet::new();
+
+        for (index, favorite) in self.entries.iter().enumerate() {
+            if favorite.name.trim().is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("favorites.entries[{index}].name"),
+                    "must not be empty",
+                ));
+            }
+            if favorite
+                .name
+                .chars()
+                .any(|character| character.is_control())
+            {
+                return Err(ConfigError::invalid(
+                    format!("favorites.entries[{index}].name"),
+                    "must not contain control characters",
+                ));
+            }
+            if !seen.insert(favorite.name.as_str()) {
+                return Err(ConfigError::invalid(
+                    format!("favorites.entries[{index}].name"),
+                    format!("duplicate favorite \"{}\"", favorite.name),
+                ));
+            }
+
+            if favorite.path.is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("favorites.entries[{index}].path"),
+                    "must not be empty",
+                ));
+            }
+            if favorite.path.contains('\0') {
+                return Err(ConfigError::invalid(
+                    format!("favorites.entries[{index}].path"),
+                    "must not contain NUL characters",
+                ));
+            }
+            if !std::path::Path::new(&favorite.path).is_absolute() {
+                return Err(ConfigError::invalid(
+                    format!("favorites.entries[{index}].path"),
+                    "must be an absolute path",
+                ));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// One favorite directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Favorite {
+    /// Label shown in the favorites list.
+    pub name: String,
+    /// Absolute directory path as configured in TOML (UTF-8).
+    pub path: String,
+}
+
 /// Transfer queue settings (concurrency for feature 187; queue in stage 7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -416,6 +529,11 @@ mod tests {
         assert_eq!(config.keybindings.profile, KeyProfile::Default);
         assert_eq!(config.keybindings.cycle_sort, "Alt+S");
         assert_eq!(config.keybindings.quick_filter, "Ctrl+F");
+        assert_eq!(config.keybindings.history_back, "Alt+Left");
+        assert_eq!(config.keybindings.history_forward, "Alt+Right");
+        assert_eq!(config.keybindings.show_favorites, "Alt+B");
+        assert_eq!(config.keybindings.file_info, "Alt+I");
+        assert!(config.favorites.entries.is_empty());
         assert_eq!(config.transfers.concurrency, 2);
         assert_eq!(
             config.external.editor,
@@ -458,9 +576,19 @@ mod tests {
             toggle_hidden = "Alt+H"
             cycle_sort = "Alt+S"
             quick_filter = "Ctrl+F"
+            history_back = "Alt+Left"
+            history_forward = "Alt+Right"
+            show_favorites = "Alt+B"
+            file_info = "Alt+I"
 
             [external]
             editor = ["micro", "{path}"]
+
+            [favorites]
+            entries = [
+                { name = "Projects", path = "/home/example/projects" },
+                { name = "Logs", path = "/var/log" },
+            ]
 
             [transfers]
             concurrency = 4
@@ -476,6 +604,19 @@ mod tests {
         );
         assert_eq!(config.keybindings.profile, KeyProfile::Mc);
         assert_eq!(config.external.editor, vec!["micro", "{path}"]);
+        assert_eq!(
+            config.favorites.entries,
+            vec![
+                Favorite {
+                    name: "Projects".to_owned(),
+                    path: "/home/example/projects".to_owned(),
+                },
+                Favorite {
+                    name: "Logs".to_owned(),
+                    path: "/var/log".to_owned(),
+                },
+            ]
+        );
         assert_eq!(config.transfers.concurrency, 4);
     }
 
@@ -718,7 +859,7 @@ mod tests {
     #[test]
     fn configured_chords_override_the_defaults() {
         let config = parse(
-            "[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\ntoggle_hidden = \"Alt+.\"\ncycle_sort = \"Alt+O\"\nquick_filter = \"Ctrl+G\"\n",
+            "[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\ntoggle_hidden = \"Alt+.\"\ncycle_sort = \"Alt+O\"\nquick_filter = \"Ctrl+G\"\nhistory_back = \"Alt+[\"\nhistory_forward = \"Alt+]\"\nshow_favorites = \"Alt+J\"\nfile_info = \"Alt+U\"\n",
         );
 
         let keymap = config.keymap().expect("valid keymap");
@@ -727,6 +868,10 @@ mod tests {
         let hidden: crate::KeyChord = "Alt+.".parse().expect("parses");
         let sort: crate::KeyChord = "Alt+O".parse().expect("parses");
         let filter: crate::KeyChord = "Ctrl+G".parse().expect("parses");
+        let back: crate::KeyChord = "Alt+[".parse().expect("parses");
+        let forward: crate::KeyChord = "Alt+]".parse().expect("parses");
+        let favorites: crate::KeyChord = "Alt+J".parse().expect("parses");
+        let info: crate::KeyChord = "Alt+U".parse().expect("parses");
         let old_palette: crate::KeyChord = "Ctrl+P".parse().expect("parses");
 
         assert_eq!(
@@ -740,7 +885,69 @@ mod tests {
         );
         assert_eq!(keymap.action_for(&sort), Some(crate::Action::CycleSort));
         assert_eq!(keymap.action_for(&filter), Some(crate::Action::QuickFilter));
+        assert_eq!(keymap.action_for(&back), Some(crate::Action::HistoryBack));
+        assert_eq!(
+            keymap.action_for(&forward),
+            Some(crate::Action::HistoryForward)
+        );
+        assert_eq!(
+            keymap.action_for(&favorites),
+            Some(crate::Action::ShowFavorites)
+        );
+        assert_eq!(keymap.action_for(&info), Some(crate::Action::FileInfo));
         assert_eq!(keymap.action_for(&old_palette), None);
+    }
+
+    #[test]
+    fn favorites_reject_empty_names_and_relative_paths() {
+        let empty_name =
+            parse_error("[favorites]\nentries = [{ name = \" \", path = \"/tmp\" }]\n");
+        assert!(
+            empty_name.contains("favorites.entries[0].name"),
+            "message: {empty_name}"
+        );
+
+        let relative = parse_error("[favorites]\nentries = [{ name = \"Tmp\", path = \"tmp\" }]\n");
+        assert!(
+            relative.contains("favorites.entries[0].path"),
+            "message: {relative}"
+        );
+        assert!(relative.contains("absolute path"), "message: {relative}");
+    }
+
+    #[test]
+    fn favorites_reject_duplicate_names_and_empty_paths() {
+        let duplicate = parse_error(
+            "[favorites]\nentries = [{ name = \"A\", path = \"/tmp\" }, { name = \"A\", path = \"/var\" }]\n",
+        );
+        assert!(
+            duplicate.contains("duplicate favorite"),
+            "message: {duplicate}"
+        );
+
+        let empty_path = parse_error("[favorites]\nentries = [{ name = \"A\", path = \"\" }]\n");
+        assert!(
+            empty_path.contains("favorites.entries[0].path"),
+            "message: {empty_path}"
+        );
+        assert!(
+            empty_path.contains("must not be empty"),
+            "message: {empty_path}"
+        );
+    }
+
+    #[test]
+    fn favorites_reject_control_characters_and_nul_paths() {
+        let control_name =
+            parse_error("[favorites]\nentries = [{ name = \"A\\u0001B\", path = \"/tmp\" }]\n");
+        assert!(
+            control_name.contains("control characters"),
+            "message: {control_name}"
+        );
+
+        let nul_path =
+            parse_error("[favorites]\nentries = [{ name = \"A\", path = \"/tmp/\\u0000x\" }]\n");
+        assert!(nul_path.contains("NUL"), "message: {nul_path}");
     }
 
     #[test]

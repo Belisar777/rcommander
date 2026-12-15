@@ -5,10 +5,12 @@
 //! layout code. Geometry comes from [`crate::geometry`] so mouse hit testing
 //! and drawing agree.
 
+use std::path::Path;
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use rcommander_config::Column;
 
 use crate::app::App;
@@ -16,6 +18,11 @@ use crate::columns::{self, ColumnSlot};
 use crate::geometry;
 use crate::panel::{Panel, PanelEntry, PanelId};
 use crate::theme::Theme;
+
+const FAVORITES_WIDTH: u16 = 56;
+const FAVORITES_HEIGHT: u16 = 10;
+const INFO_WIDTH: u16 = 48;
+const INFO_HEIGHT: u16 = 9;
 
 /// Draws the whole interface into the frame.
 pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
@@ -31,6 +38,119 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
     if let Some(status) = status_area {
         frame.render_widget(status_line(app, theme), status);
     }
+
+    if app.favorites_open() {
+        render_favorites_dialog(frame, app, theme);
+    } else if app.info_open() {
+        render_info_dialog(frame, app, theme);
+    }
+}
+
+fn render_favorites_dialog(frame: &mut Frame<'_>, app: &App, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), FAVORITES_WIDTH, FAVORITES_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Favorites (Enter open, Esc close) ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let favorites = app.favorites();
+    if favorites.is_empty() {
+        frame.render_widget(Paragraph::new("No favorite directories configured."), inner);
+        return;
+    }
+
+    let rows = usize::from(inner.height);
+    let cursor = app.favorites_cursor().min(favorites.len() - 1);
+    let start = if cursor >= rows {
+        cursor.saturating_add(1).saturating_sub(rows)
+    } else {
+        0
+    };
+    let end = start.saturating_add(rows).min(favorites.len());
+
+    let items: Vec<ListItem<'_>> = favorites[start..end]
+        .iter()
+        .map(|favorite| {
+            let line = format!("{}  {}", favorite.name, display_path(&favorite.path));
+            ListItem::new(columns::fit(&line, inner.width))
+        })
+        .collect();
+
+    let mut state = ListState::default();
+    state.select(Some(cursor.saturating_sub(start)));
+    let list = List::new(items).highlight_style(theme.cursor_style());
+    frame.render_stateful_widget(list, inner, &mut state);
+}
+
+fn render_info_dialog(frame: &mut Frame<'_>, app: &App, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), INFO_WIDTH, INFO_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" File info (Esc close) ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let Some(info) = app.file_info() else {
+        frame.render_widget(Paragraph::new("No entry selected."), inner);
+        return;
+    };
+
+    let label_width = 10usize;
+    let value_width = inner
+        .width
+        .saturating_sub(u16::try_from(label_width + 1).unwrap_or(u16::MAX));
+    let lines: Vec<Line<'_>> = info
+        .details()
+        .into_iter()
+        .map(|(label, value)| {
+            Line::from(vec![
+                Span::styled(
+                    format!("{label:<label_width$} "),
+                    theme.panel_title_style(true),
+                ),
+                Span::raw(columns::fit(&value, value_width)),
+            ])
+        })
+        .collect();
+
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn display_path(path: &Path) -> String {
+    path.display()
+        .to_string()
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                '?'
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 fn render_panel(frame: &mut Frame<'_>, area: Rect, id: PanelId, app: &App, theme: Theme) {
@@ -203,6 +323,10 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
         spans.push(Span::raw(format!(" · filter \"{}\"", panel.filter())));
     }
 
+    if let Some(path) = panel.current_directory() {
+        spans.push(Span::raw(format!(" · {}", display_path(path))));
+    }
+
     if let Some(notice) = app.notice() {
         spans.push(Span::styled(format!("  {notice}"), theme.notice_style()));
     } else {
@@ -214,6 +338,8 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -221,7 +347,7 @@ mod tests {
     use rcommander_config::Action;
 
     use super::*;
-    use crate::app::ShellOptions;
+    use crate::app::{FavoriteDirectory, ShellOptions};
     use crate::input::FilterInput;
     use crate::panel::PanelEntry;
     use crate::theme::EntryKind;
@@ -635,6 +761,124 @@ mod tests {
             text(&buffer).contains("No entries match the filter."),
             "buffer: {}",
             text(&buffer)
+        );
+    }
+
+    #[test]
+    fn status_line_shows_the_current_directory() {
+        let mut app = app_with(&["one"]);
+        app.panel_mut(PanelId::Left).visit_directory("/tmp/work");
+
+        let buffer = draw(&app, Theme::new(true));
+
+        assert!(
+            row_text(&buffer, STATUS_ROW).contains("/tmp/work"),
+            "status: {}",
+            row_text(&buffer, STATUS_ROW)
+        );
+    }
+
+    #[test]
+    fn favorites_overlay_lists_labels_and_paths() {
+        let mut app = App::with_options(ShellOptions {
+            favorites: vec![
+                FavoriteDirectory {
+                    name: "Projects".to_owned(),
+                    path: PathBuf::from("/tmp/projects"),
+                },
+                FavoriteDirectory {
+                    name: "Logs".to_owned(),
+                    path: PathBuf::from("/var/log"),
+                },
+            ],
+            ..ShellOptions::default()
+        });
+        app.handle_action(Action::ShowFavorites);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("Favorites (Enter open, Esc close)"));
+        assert!(rendered.contains("Projects"), "buffer: {rendered}");
+        assert!(rendered.contains("/tmp/projects"), "buffer: {rendered}");
+        assert!(rendered.contains("Logs"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn favorites_overlay_moves_the_highlight_and_closes_after_choice() {
+        let mut app = App::with_options(ShellOptions {
+            favorites: vec![
+                FavoriteDirectory {
+                    name: "Projects".to_owned(),
+                    path: PathBuf::from("/tmp/projects"),
+                },
+                FavoriteDirectory {
+                    name: "Logs".to_owned(),
+                    path: PathBuf::from("/var/log"),
+                },
+            ],
+            ..ShellOptions::default()
+        });
+        app.handle_action(Action::ShowFavorites);
+        app.handle_action(Action::MoveDown);
+
+        let buffer = draw(&app, Theme::new(true));
+        let (log_x, log_y) = position_of(&buffer, "Logs");
+        assert!(
+            buffer[(log_x, log_y)].modifier.contains(Modifier::REVERSED),
+            "selected favorite must be highlighted"
+        );
+
+        app.handle_action(Action::Open);
+        let buffer = draw(&app, Theme::new(true));
+
+        assert!(!text(&buffer).contains("Favorites (Enter open"));
+        assert!(row_text(&buffer, STATUS_ROW).contains("/var/log"));
+    }
+
+    #[test]
+    fn file_info_overlay_shows_metadata_and_closes_on_cancel() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).visit_directory("/tmp");
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            PanelEntry::new("report.txt", EntryKind::Regular)
+                .with_size(1536)
+                .with_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_709_210_040),
+                ),
+        ]);
+        app.handle_action(Action::FileInfo);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("File info (Esc close)"));
+        assert!(rendered.contains("report.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("regular file"), "buffer: {rendered}");
+        assert!(rendered.contains("1.5 KiB"), "buffer: {rendered}");
+        assert!(rendered.contains("2024-02-29 12:34"), "buffer: {rendered}");
+        assert!(rendered.contains("txt"), "buffer: {rendered}");
+        assert!(rendered.contains("/tmp"), "buffer: {rendered}");
+
+        app.handle_action(Action::Cancel);
+        let buffer = draw(&app, Theme::new(true));
+
+        assert!(!text(&buffer).contains("File info (Esc close)"));
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn file_info_on_empty_panel_leaves_an_honest_notice() {
+        let mut app = App::new();
+        app.handle_action(Action::FileInfo);
+
+        let buffer = draw(&app, Theme::new(true));
+
+        assert!(!text(&buffer).contains("File info (Esc close)"));
+        assert!(
+            row_text(&buffer, STATUS_ROW).contains("No entry selected"),
+            "status: {}",
+            row_text(&buffer, STATUS_ROW)
         );
     }
 }

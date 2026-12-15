@@ -293,6 +293,14 @@ pub enum Action {
     CycleSort,
     /// Start the quick filter for the active panel (feature 009).
     QuickFilter,
+    /// Go back in the active panel's directory history (feature 012).
+    HistoryBack,
+    /// Go forward in the active panel's directory history (feature 012).
+    HistoryForward,
+    /// Show the list of favorite directories (feature 013).
+    ShowFavorites,
+    /// Show information about the selected entry (feature 016).
+    FileInfo,
     /// Open the command palette (feature 003).
     CommandPalette,
     /// Create an empty file (feature 027).
@@ -317,6 +325,10 @@ impl fmt::Display for Action {
             Self::ToggleHidden => "toggle hidden files",
             Self::CycleSort => "cycle sort",
             Self::QuickFilter => "quick filter",
+            Self::HistoryBack => "history back",
+            Self::HistoryForward => "history forward",
+            Self::ShowFavorites => "favorite directories",
+            Self::FileInfo => "file info",
             Self::CommandPalette => "command palette",
             Self::CreateFile => "create file",
             Self::Cancel => "cancel",
@@ -445,6 +457,22 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('f')),
                 action: Action::QuickFilter,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Left),
+                action: Action::HistoryBack,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Right),
+                action: Action::HistoryForward,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('b')),
+                action: Action::ShowFavorites,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('i')),
+                action: Action::FileInfo,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('p')),
@@ -770,6 +798,19 @@ mod tests {
             keymap.action_for(&chord("Ctrl+F")),
             Some(Action::QuickFilter)
         );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+Left")),
+            Some(Action::HistoryBack)
+        );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+Right")),
+            Some(Action::HistoryForward)
+        );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+B")),
+            Some(Action::ShowFavorites)
+        );
+        assert_eq!(keymap.action_for(&chord("Alt+I")), Some(Action::FileInfo));
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
@@ -822,7 +863,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 16);
+        assert_eq!(keymap.bindings().len(), 20);
     }
 
     #[test]

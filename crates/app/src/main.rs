@@ -7,8 +7,10 @@
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
+use std::path::PathBuf;
+
 use rcommander_config::{Config, ConfigSource, ConfigStore, Keymap};
-use rcommander_tui::{ShellOptions, Theme};
+use rcommander_tui::{FavoriteDirectory, ShellOptions, Theme};
 use tracing_subscriber::util::SubscriberInitExt;
 
 mod cli;
@@ -98,6 +100,15 @@ fn run_interactive(config: &Config) -> ExitCode {
         show_hidden: config.general.show_hidden,
         sort_by: config.panels.sort_by,
         columns: config.panels.columns.clone(),
+        favorites: config
+            .favorites
+            .entries
+            .iter()
+            .map(|favorite| FavoriteDirectory {
+                name: favorite.name.clone(),
+                path: PathBuf::from(&favorite.path),
+            })
+            .collect(),
     };
 
     match rcommander_tui::run(keymap, theme, options) {

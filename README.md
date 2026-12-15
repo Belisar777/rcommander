@@ -21,12 +21,18 @@ Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 existuje
 - řazení, vlastní sloupce a rychlé filtrování (funkce 007, 008, 009):
   `Alt+S` cyklí řazení aktivního panelu (název/velikost/datum/přípona),
   `panels.columns` volí sloupce `name`/`size`/`date`, `Ctrl+F` otevře
-  rychlý filtr názvů.
+  rychlý filtr názvů;
+- historie, oblíbené adresáře a informace o souboru (funkce 012, 013, 016):
+  `Alt+Left`/`Alt+Right` prochází historii aktivního panelu, `Alt+B` otevře
+  seznam oblíbených adresářů z `[favorites]`, `Alt+I` zobrazí metadata
+  aktuální položky.
 
 Co zatím **není** implementované: výpis adresářů, vstup do adresářů,
 příkazová paleta, dialogy a jakékoli souborové operace. Panely proto zatím
-zobrazují poctivý placeholder. Při piping výstupu se TUI vůbec nespustí a
-binárka vypíše oznámení bez escape sekvencí.
+zobrazují poctivý placeholder; metadata pro sloupce, řazení i informace o
+souboru jsou jen volitelné hodnoty view modelu, které naplní backend v etapě 2.
+Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
+sekvencí.
 
 Co v projektu existuje:
 
@@ -36,8 +42,8 @@ Co v projektu existuje:
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001, 002, 004, 005, 006, 007, 008, 009,
-  010, 022) s testy vykreslení přes `TestBackend` a korektním obnovením
-  terminálu;
+  010, 012, 013, 016, 022) s testy vykreslení přes `TestBackend` a korektním
+  obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
@@ -85,8 +91,9 @@ Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
 včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty
 s názvem pole a neplatné hodnoty vypíšou povolené varianty. Binárka načítá
 `config.toml` z XDG cesty při startu; chybějící soubor znamená výchozí
-hodnoty a chybný obsah se ohlásí na stderr bez pádu. API pro bezpečný reload
-(`ConfigStore::reload`) existuje a je testované; TUI zatím změny souboru
+hodnoty a chybný obsah se ohlásí na stderr bez pádu. Sekce `[favorites]`
+definuje oblíbené adresáře s absolutními cestami (funkce 013). API pro bezpečný
+reload (`ConfigStore::reload`) existuje a je testované; TUI zatím změny souboru
 automaticky nesleduje.
 
 ## Dokumentace
