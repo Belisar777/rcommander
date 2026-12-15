@@ -317,7 +317,237 @@ označená jako **Neimplementovat** (ADR-022).
 Všechny úkoly etapy 1 (E1-T01…E1-T09) jsou **DONE**; etapa 1 je uzavřená.
 Etapa 2 nezačíná bez dalšího pokynu uživatele.
 
-## Etapy 2–9
+## Etapa 2 — Lokální soubory
 
-Zatím nerozčleněné na úkoly; čekají na dokončení a schválení etapy 1.
+Rozsah dle `SPEC.md` §8: 023–027, 030, 032–044, 049–050, 132, 202. Etapa
+začíná backendem a výpisem adresáře, teprve potom přibývají zápisy. Každá
+operace se soubory musí mít test běžného průchodu, chybového stavu a izolaci
+přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
+
+### E2-T01 — Rozhraní backendu, výpis a metadata lokálního adresáře
+
+- Funkce: průřezové (data pro 007, 008, 016; základ 023–044, 049).
+- Cíl: stabilizovat `FileBackend` v jádru a implementovat bezpečný read-only
+  výpis a `stat` pro lokální souborový systém včetně symlinků a non-UTF-8
+  názvů.
+- Soubory: `crates/core/src/{lib,backend,error}.rs`,
+  `crates/fs-local/src/{lib,backend}.rs`, `crates/fs-local/Cargo.toml`,
+  `docs/architecture.md`, `docs/decisions.md`.
+- Akceptace:
+  - `FileEntry` nese přesný `PathBuf` a `OsString` název; zobrazení může být
+    lossy, operace nikdy;
+  - `FileMetadata` nese typ, velikost, čas změny, režimová práva, uid/gid,
+    cíl symlinku a příznak „cíl je adresář“; chybějící metadata jsou
+    `Option`, ne vymyšlené hodnoty;
+  - `LocalBackend::list` vrací i skryté položky, ne `.`/`..`, a nikdy
+    nezahrne cestu mimo uvedený adresář;
+  - symlink na adresář je rozpoznán pro navigaci, přerušený symlink zůstane
+    zobrazen s neznámým cílem;
+  - adresář bez oprávnění, neexistující cesta a soubor místo adresáře vrátí
+    `CoreError` s cestou a příčinou;
+  - `Capabilities` poctivě deklarují jen implementované schopnosti;
+  - testy pokryjí běžný soubor, adresář, spustitelný soubor, skrytý soubor,
+    symlink, přerušený symlink, non-UTF-8 název a chybové stavy.
+- Stav: **DONE**.
+
+### E2-T02 — Výpis adresáře v panelech, Enter a nadřazený adresář
+
+- Funkce: 001, 002, 006, 012, 013 (reálná data), průřezově 007, 008, 016.
+- Cíl: naplnit oba panely skutečným výpisem, navigovat Enterem do adresáře
+  a `Backspace` do nadřazeného adresáře, bez blokování a bez falešných dat.
+- Soubory: `crates/tui/src/{app,panel,lib,ui}.rs`, `crates/app/src/main.rs`,
+  `crates/tui/Cargo.toml`, `crates/tui/src/theme.rs`.
+- Akceptace:
+  - start načte aktuální adresář do obou panelů; chyba výpisu zobrazí
+    srozumitelné oznámení a prázdný panel, nikdy pád;
+  - `Enter` na adresáři nebo symlinku na adresář vstoupí dovnitř, na souboru
+    zobrazí poctivé oznámení (otevření přes GIO je E2-T13);
+  - `Backspace` přejde do nadřazeného adresáře, v kořeni zobrazí oznámení;
+  - výpis se načítá přes `FileBackend`, zastaralý výsledek se zahodí podle
+    cesty, historie a oblíbené adresáře výpis obnoví;
+  - metadata se promítnou do sloupců velikosti/data, řazení a informací
+    o souboru; non-UTF-8 název se zobrazí lossy, ale cesta zůstane přesná;
+  - přesun kurzoru, značky, filtr a scroll zůstávají funkční;
+  - testy s `tempfile` ověří načtení, vstup/výstup, chybu oprávnění
+    a nezobrazení zastaralého výpisu; vykreslení přes `TestBackend`.
+- Stav: **TODO**.
+
+### E2-T03 — Výběr podle masky, regexu a inverze
+
+- Funkce: 033, 034, 035, 036.
+- Cíl: rozšířit označování z `Space` na dávkový výběr bez zásahu do souborů.
+- Soubory: `crates/tui/src/{selection,app,input,ui}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
+- Akceptace:
+  - maska podporuje `*`, `?` a je case-insensitive podle názvu, ne cesty;
+  - regex je validován před aplikací, neplatný vzor zobrazí chybu a výběr
+    nezmění;
+  - inverze přepne jen viditelné položky podle aktuálního filtru a skrytých
+    souborů; prázdný panel nic nemění;
+  - nové akce jsou v keymapě a paletě, bez F1–F10 a s detekcí konfliktů;
+  - testy pokryjí masky, neplatný regex, inverzi, skryté položky a filtry.
+- Stav: **TODO**.
+
+### E2-T04 — Vytvoření adresáře a prázdného souboru
+
+- Funkce: 026, 027.
+- Cíl: bezpečně vytvořit adresář nebo prázdný soubor v aktivním panelu.
+- Soubory: `crates/core/src/backend.rs`, `crates/fs-local/src/backend.rs`,
+  `crates/tui/src/{dialog,app,input,ui}.rs`.
+- Akceptace:
+  - vstupní dialog ověří prázdný název, `/`, NUL a existující cíl; chyba
+    zůstane v dialogu a nic se nevytvoří;
+  - vytvoření používá `create_dir`/`OpenOptions::create_new`, nikdy tiše
+    nepřepíše existující soubor;
+  - po úspěchu se panel obnoví a kurzor zůstane na vzniklé položce, pokud
+    ji filtr nevyřadí;
+  - testy pokryjí úspěch, existující cíl, neplatný název, chybějící práva
+    a refresh panelu.
+- Stav: **TODO**.
+
+### E2-T05 — Přejmenování s kontrolou kolizí
+
+- Funkce: 025, 049 (bezpečná náhrada).
+- Cíl: přejmenovat jednu položku včetně potvrzení nahrazení a bez ztráty dat.
+- Soubory: `crates/core/src/backend.rs`, `crates/fs-local/src/backend.rs`,
+  `crates/tui/src/{dialog,app,input,ui}.rs`.
+- Akceptace:
+  - nový název nesmí obsahovat `/` ani NUL a nesmí být prázdný;
+  - existující cíl vyžádá potvrzení s přesnou cestou; odmítnutí nic nezmění;
+  - přejmenování v rámci stejného adresáře je atomické, selhání zachová zdroj;
+  - testy pokryjí úspěch, kolizi, odmítnutí, neplatný název a chybu oprávnění.
+- Stav: **TODO**.
+
+### E2-T06 — Kopírování souborů a adresářů
+
+- Funkce: 023, 049 (dočasný soubor a atomická náhrada), 041 (zachování
+  symlinků při kopii).
+- Cíl: kopírovat soubory i rekurzivně adresáře s průběhem a bez poškození
+  cíle při chybě.
+- Soubory: `crates/core/src/{backend,operation}.rs`,
+  `crates/fs-local/src/{backend,copy}.rs`, `crates/tui/src/{app,ui}.rs`.
+- Akceptace:
+  - soubor se zapisuje do dočasného souboru ve stejné cílové složce a po
+    úspěšném dokončení se atomicky přejmenuje; při chybě zůstane původní cíl
+    nedotčen a dočasný soubor se uklidí;
+  - rekurzivní kopie zachová strukturu, práva a časy; symlink se kopíruje
+    jako symlink, ne jako jeho cíl;
+  - kopie do sebe sama (`dir` → `dir/sub`) je odmítnuta před zápisem;
+  - kolize se řeší potvrzením/odmítnutím, nikdy tichým přepsáním;
+  - testy pokryjí soubor, adresář, symlink, kolizi, chybu uprostřed kopie,
+    neexistující zdroj a zákaz rekurze do sebe.
+- Stav: **TODO**.
+
+### E2-T07 — Přesun souborů a adresářů
+
+- Funkce: 024, 049.
+- Cíl: přesunout položku atomicky v rámci systému a bezpečně mezi systémy.
+- Soubory: `crates/core/src/{backend,operation}.rs`,
+  `crates/fs-local/src/backend.rs`, `crates/tui/src/app.rs`.
+- Akceptace:
+  - stejný souborový systém použije `rename`; selhání zachová zdroj;
+  - mezi systémy se nejprve ověří dokončená kopie, teprve potom se odstraní
+    zdroj; selhání kopie zdroj neodstraní;
+  - kolize a přesun adresáře do sebe sama jsou odmítnuty před zápisem;
+  - testy pokryjí oba režimy, kolizi, chybu kopie a refresh obou panelů.
+- Stav: **TODO**.
+
+### E2-T08 — Trvalé mazání s potvrzením
+
+- Funkce: 030, 032.
+- Cíl: mazat jednotlivé i označené položky trvale, s přesným potvrzením
+  a bez Undo.
+- Soubory: `crates/core/src/{backend,operation}.rs`,
+  `crates/fs-local/src/backend.rs`, `crates/tui/src/{dialog,app,ui}.rs`.
+- Akceptace:
+  - potvrzení vypíše počet položek a přesný cíl; rekurzivní mazání je
+    výslovně zvýrazněno;
+  - odmítnutí, `Esc` i `Ctrl+C` nic nesmažou;
+  - mazání je trvalé, nikdy nepoužívá koš a nenabízí Undo;
+  - selhání uprostřed vrátí chybu s cestou a nesmaže další položky bez
+    vědomí uživatele;
+  - testy pokryjí soubor, neprázdný adresář, označené položky, odmítnutí,
+    chybu oprávnění a prázdný výběr.
+- Stav: **TODO**.
+
+### E2-T09 — Symbolické a pevné odkazy
+
+- Funkce: 041, 042.
+- Cíl: vytvořit symlink a hardlink s ověřením cíle a bez tichého přepsání.
+- Soubory: `crates/core/src/backend.rs`, `crates/fs-local/src/backend.rs`,
+  `crates/tui/src/{dialog,app,ui}.rs`.
+- Akceptace:
+  - symlink může být relativní i absolutní a nesmí přepsat existující cestu;
+  - hardlink odmítne adresář a nepřekročí souborový systém bez jasné chyby;
+  - přerušený symlink lze vytvořit jen po výslovném potvrzení;
+  - testy pokryjí oba typy, existující cíl, adresář u hardlinku a chybu
+    oprávnění.
+- Stav: **TODO**.
+
+### E2-T10 — chmod a chown
+
+- Funkce: 043, 044.
+- Cíl: změnit režimová práva a vlastníka s validací a bez tichého selhání.
+- Soubory: `crates/core/src/backend.rs`, `crates/fs-local/src/backend.rs`,
+  `crates/tui/src/{dialog,app,ui}.rs`.
+- Akceptace:
+  - chmod přijímá osmičkový režim 0–7777, zobrazí výsledná práva;
+  - chown přijímá číselné uid/gid a chybu oprávnění hlásí s cestou;
+  - operace respektuje symlink (mění cíl, ne odkaz, pokud to odpovídá akci);
+  - testy pokryjí platný režim, neplatný zápis, neexistující cestu a chybu
+    oprávnění.
+- Stav: **TODO**.
+
+### E2-T11 — Kopírování názvů a cest do schránky
+
+- Funkce: 037, 038, 040.
+- Cíl: zkopírovat název, absolutní cestu a názvy označených položek.
+- Soubory: `crates/tui/src/{clipboard,app,ui}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
+- Akceptace:
+  - používá se OSC 52 bez nové systémové závislosti; nepodporující terminál
+    dostane poctivé oznámení;
+  - název je přesný `OsString` převedený lossy jen pro přenos, absolutní
+    cesta je `PathBuf` bez `.`/`..`;
+  - výběr označených je seřazený a oddělený novým řádkem;
+  - testy ověří kódování OSC 52, prázdný výběr a non-UTF-8 název.
+- Stav: **TODO**.
+
+### E2-T12 — Undo poslední vratné operace
+
+- Funkce: 050.
+- Cíl: vrátit poslední přejmenování nebo kopii; mazání Undo nemá.
+- Soubory: `crates/core/src/journal.rs`, `crates/tui/src/{app,ui}.rs`.
+- Akceptace:
+  - journal drží jen poslední operaci a jen vratné typy;
+  - Undo přejmenování vrátí původní názvy, Undo kopie odstraní vytvořené
+    položky a nikdy nesáhne na původní zdroj;
+  - po trvalém mazání je Undo nedostupné s poctivým oznámením;
+  - testy pokryjí úspěch, konflikt při návratu, prázdný journal a mazání.
+- Stav: **TODO**.
+
+### E2-T13 — Otevření přes GIO a externí editor
+
+- Funkce: 132, 202.
+- Cíl: otevřít soubor v systémové asociaci přes `gio open` a spustit
+  nakonfigurovaný externí editor bez shellu.
+- Soubory: `crates/app/src/{launch,main}.rs`, `crates/config/src/model.rs`,
+  `crates/tui/src/{app,ui}.rs`, `docs/security.md`.
+- Akceptace:
+  - `gio open` se spouští jako program + argument, bez shellu a interpolace;
+  - spustitelný soubor se Enterem nespustí automaticky, explicitní akce
+    Spustit je oddělená a potvrzená;
+  - externí editor nahradí `{path}` přesně jednou a chybějící program
+    zobrazí chybu, ne pád;
+  - testy s falešným `gio`/editorem v izolovaném `PATH` ověří argumenty,
+    nenulový exit kód a odmítnutí nebezpečné cesty.
+- Stav: **TODO**.
+
+Po dokončení E2-T13 proběhne regresní ověření etap 0–2, aktualizace
+`PROGRESS.md`, `docs/architecture.md` a release build. Etapa 3 nezačne bez
+výslovného schválení.
+
+## Etapy 3–9
+
+Zatím nerozčleněné na úkoly; čekají na dokončení a schválení etapy 2.
 Rozsah a pořadí určuje `SPEC.md` kapitola 8.

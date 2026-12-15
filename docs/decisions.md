@@ -569,3 +569,34 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `cargo check --workspace --all-targets`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace` (305 testů)
   a `cargo build --release`.
+
+## ADR-023 — Read-only rozhraní `FileBackend` a metadata lokálního backendu
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** Etapa 2 potřebuje jediné místo, kde vzniká výpis adresáře
+  a metadata, aby TUI neopisovalo klasifikaci souborů a aby šlo později
+  přidat vzdálené backendy a archivy bez změny volajících. Zároveň platí
+  požadavek na přesné cesty včetně non-UTF-8 názvů a zákaz vymýšlet chybějící
+  metadata. Zápisové operace ještě nejsou implementované, takže je nežádoucí
+  je už deklarovat v rozhraní.
+- **Rozhodnutí:** `rcommander-core` definuje `FileBackend` pouze s
+  `capabilities`, `list` a `stat`; zápisové metody přibudou v úkolech, které
+  je skutečně implementují. `FileEntry` drží přesný `OsString` název a
+  `PathBuf` cestu, metadata jsou `Option<FileMetadata>`. `LocalBackend`
+  klasifikuje podle `symlink_metadata` (finální symlink se nenásleduje),
+  u symlinku ukládá surový cíl a příznak, zda cíl je adresář. Přerušený
+  symlink zůstává ve výpisu. Když metadata jedné položky nelze přečíst,
+  položka se neztratí, `metadata` je `None` a důvod se zaloguje; chyba výpisu
+  celého adresáře se vrací jako `CoreError::Io` s cestou.
+- **Důvod:** Rozhraní je malé, testovatelné bez terminálu a poctivé: co není
+  implementované, není v traitě ani v `Capabilities`. Přesné cesty umožní
+  pozdější operace i pro názvy, které nelze převést na `String`.
+- **Důsledky:** TUI smí název zobrazit lossy, ale operace musí používat
+  `PathBuf`/`OsString`. `Capabilities` se musí aktualizovat současně
+  s implementací (resume zůstává `false` do etapy 7). Synchronní `list`/`stat`
+  stačí pro výpis; dlouhé přenosy budou v etapě 7 v samostatné frontě.
+- **Ověření:** Testy `rcommander-core` (pomocné typy) a
+  `rcommander-fs-local` (běžný, skrytý a spustitelný soubor, adresář, symlink
+  na adresář, přerušený symlink, non-UTF-8 název, chybějící cesta, soubor
+  místo adresáře, adresář bez oprávnění).

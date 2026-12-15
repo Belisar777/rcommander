@@ -443,6 +443,11 @@ dependencies = [
 [[package]]
 name = "rcommander-fs-local"
 version = "0.1.0"
+dependencies = [
+ "rcommander-core",
+ "tempfile",
+ "tracing",
+]
 
 [[package]]
 name = "rcommander-fs-remote"

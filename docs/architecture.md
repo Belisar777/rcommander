@@ -34,20 +34,28 @@ Pravidla:
   dlouhé operace patří do fronty a běží mimo render smyčku.
 - `app` skládá vrstvy dohromady a vlastní procesní exit kódy a logování.
 
-## Plánované rozhraní `FileBackend`
+## Rozhraní `FileBackend`
 
-Stabilizuje se v etapě 2 (`fs-local`) a rozšíří v etapě 6 (`fs-remote`).
-V etapě 0 **není** implementované ani definované, aby nevzniklo falešné API.
+Read-only část je stabilizovaná v etapě 2 (`core::backend` + `fs-local`);
+zápisové metody přibývají průběžně s úkoly, které je implementují, a rozšíření
+pro vzdálené backends přinese etapa 6.
 
-- Operace: `list`, `stat`, `read`, `write`, `create_dir`, `rename`, `remove`.
-- Deklarované schopnosti (`Capabilities`): atomický rename, chmod, chown,
-  symlinky, hardlinky, resume, streamování.
+- Implementované operace: `list`, `stat`; `Capabilities` deklarují jen
+  skutečně hotové schopnosti (lokálně atomic rename, chmod, chown, symlinky,
+  hardlinky a streamování; resume až v etapě 7).
+- `FileEntry` drží přesný `OsString` název a `PathBuf` cestu, metadata jsou
+  `Option<FileMetadata>`; chybějící hodnota se nikdy nenahrazuje nulou.
+- `LocalBackend` klasifikuje podle `symlink_metadata`, takže symlink zůstává
+  symlinkem, přerušený odkaz zůstává viditelný a cíl odkazu nese příznak
+  „adresář“ pro navigaci.
+- Zápisové operace (kopírování, přesun, mazání, odkazy, práva) přidají metody
+  do traitu až ve chvíli, kdy jsou implementované a testované; UI u chybějící
+  schopnosti uvede důvod, ne ji tiše obejde.
 - Vzdálený backend nemusí umět atomický rename, chmod, symlinky ani resume.
-  UI musí u nedostupné operace uvést důvod, ne ji tiše obejít.
 - Přesun mezi backendy = nejprve úspěšné kopírování a ověření, potom odstranění
   zdroje.
 - Zápis: dočasný soubor ve stejné cílové složce, poté atomické přejmenování;
-  při chybě zůstává původní cíl nedotčen.
+  při chybě zůstává původní cíl nedotčen. Podrobnosti: ADR-023.
 
 ## Plánované stavy operací
 

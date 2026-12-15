@@ -1,5 +1,10 @@
-//! Local filesystem backend.
+//! Local filesystem backend for rcommander.
 //!
-//! Stage 0 skeleton: no operations are implemented yet. Listing, metadata,
-//! symlinks, permissions and safe copy/move arrive in stage 2 together with
-//! features 023–027, 030, 032–044, 049–050, 132 and 202.
+//! Stage 2 starts with safe read-only access: directory listing and metadata.
+//! Mutation operations are added by the tasks that implement them, so this
+//! crate never advertises a write it cannot perform. All paths stay exact
+//! `PathBuf`/`OsString` values, including names that are not valid UTF-8.
+
+pub mod backend;
+
+pub use backend::LocalBackend;

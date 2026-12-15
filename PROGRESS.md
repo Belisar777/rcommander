@@ -2,17 +2,18 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 1 — TUI + konfigurace (**DONE**, uzavřeno po rozhodnutí
-  vypustit funkci 158; čeká na schválení zahájení etapy 2).
-- **Poslední dokončený úkol:** E1-T09 — TUI dialog konfigurace (funkce 164).
-- **Další úkol:** žádný rozpracovaný; etapa 2 (lokální soubory) nezačíná bez
-  výslovného pokynu uživatele.
-- **Stav etapy:** konfigurační vrstva, TUI shell, navigace, řazení, sloupce,
-  filtr, historie, oblíbené, informace o souboru, paleta, kontextová nabídka
-  a dialog konfigurace jsou hotové (E1-T01…T09); výpis adresářů a souborové
-  operace patří do etapy 2. Funkce 158 „Konfigurace příkazů“ byla rozhodnutím
-  uživatele vypuštěna a v `SPEC.md` je označená jako **Neimplementovat**
-  (ADR-022).
+- **Etapa:** 2 — Lokální soubory (zahájena po schválení pokračování;
+  rozpracované úkoly níže).
+- **Poslední dokončený úkol:** E2-T01 — rozhraní backendu a read-only výpis
+  lokálního adresáře (průřezové funkce pro 007, 008, 016 a základ 023–044,
+  049).
+- **Další úkol:** E2-T02 — výpis adresáře v panelech, Enter a nadřazený
+  adresář.
+- **Stav etapy:** jádro má stabilizované read-only `FileBackend` rozhraní
+  a `LocalBackend` umí bezpečně vypsat adresář a přečíst metadata včetně
+  symlinků a non-UTF-8 názvů. TUI panely zatím stále zobrazují placeholder;
+  jejich napojení na backend je E2-T02. Etapa 1 zůstává uzavřená, funkce 158
+  je **Neimplementovat** (ADR-022).
 
 ## 2. Dokončeno
 
@@ -41,6 +42,12 @@
 | E1-T08 | Příkazová paleta a kontextová nabídka (funkce 003, 020): model `CommandPalette`/`ContextMenu` nad akcemi keymapy s živými zkratkami, fuzzy případově necitlivá podsekvence s preferencí souvislých shod a začátků slov, `Ctrl+P` modální paleta s dotazem a navigací (`Enter` spustí akci, `Esc` zavře), pravé tlačítko myši otevře kontextovou nabídku položky/panelu ukotvenou u ukazatele a přizpůsobenou okrajům terminálu, ovládání `Up`/`Down`/`Home`/`End`/`Enter`/`Esc`, levý klik zavírá, modální overlaye pohlcují myš. |
 | E1-T09 | TUI dialog konfigurace (funkce 164): `ConfigDialog` nad pracovní kopií `Config` nabízí skryté soubory, potvrzení mazání, řazení, sloupce `size`/`date` a profil kláves, každou změnu validuje přes `Config::validate()` a při chybě zachová předchozí hodnotu; výchozí vazba `Alt+C` otevírá modální dialog s `Up`/`Down`/`Home`/`End`, `Left`/`Right`/`Space`, `Enter` aplikací na běžící relaci (skryté soubory, řazení obou panelů, sloupce, oblíbené, keymapa) a `Esc` zrušením; `config.toml` se nikdy nemění a overlay pohlcuje akce i myš. |
 
+### Etapa 2 — Lokální soubory
+
+| Úkol | Výstup |
+|---|---|
+| E2-T01 | Read-only backend (průřezové funkce pro 007, 008, 016 a základ 023–044, 049): `FileBackend` s `capabilities`, `list` a `stat`, `FileEntry` s přesným `OsString` názvem, `PathBuf` cestou a volitelnými metadaty, `LocalBackend` bez následování finálního symlinku, s viditelným přerušeným odkazem, příznakem „cíl je adresář“ a chybami s cestou. |
+
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
 E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
@@ -48,8 +55,8 @@ E1-T08 `3254cfb`, E1-T09 `4f6d9e9`.
 
 ## 3. Rozpracováno
 
-Nic. Etapa 1 je uzavřená (E1-T01…E1-T09 hotové; funkce 158 vypuštěna
-rozhodnutím uživatele, ADR-022). Etapa 2 nezačíná bez dalšího pokynu.
+E2-T01 je hotový; navazuje E2-T02 (napojení panelů na `FileBackend`).
+Žádný jiný úkol není rozpracovaný.
 
 ## 4. Výsledky posledních testů
 
@@ -64,8 +71,19 @@ toolchain s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **305 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **319 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
+
+Nové testy E2-T01:
+
+- `crates/core/src/backend.rs`: spustitelnost jen u běžného souboru s execute
+  bitem, lossy zobrazení při zachování přesné cesty, výchozí `Capabilities`
+  všechny `false`;
+- `crates/fs-local/src/backend.rs`: prázdný adresář bez `.`/`..`, skryté
+  a spustitelné soubory, adresář s příznakem navigace, symlink na adresář,
+  přerušený symlink, non-UTF-8 název, `stat` symlinku se surovým cílem,
+  chybějící cesta, soubor místo adresáře, adresář bez oprávnění (s korektním
+  přeskočením při běhu s `CAP_DAC_OVERRIDE`).
 
 Nové testy E1-T09:
 
@@ -183,12 +201,16 @@ Viz `docs/decisions.md`: ADR-001…ADR-022. Nová v této etapě:
   zrušením, aplikace na živý shell včetně obou panelů a keymapy, session-only
   bez zápisu `config.toml`, render s patičkou nebo validační chybou;
 - ADR-022 — vypuštění funkce 158 „Konfigurace příkazů“ rozhodnutím uživatele,
-  ID ponecháno a označeno **N**, odebráno z rozsahu etapy 1.
+  ID ponecháno a označeno **N**, odebráno z rozsahu etapy 1;
+- ADR-023 — read-only `FileBackend` (`capabilities`/`list`/`stat`), přesné
+  `OsString`/`PathBuf` cesty, `Option<FileMetadata>` bez vymyšlených hodnot,
+  klasifikace přes `symlink_metadata`, viditelný přerušený symlink a zápisové
+  metody až s jejich implementací.
 
 ## 7. Další konkrétní krok
 
-Po uzavření etapy 1 čekat na výslovné schválení zahájení **etapy 2 —
-Lokální soubory** (rozsah dle `SPEC.md` §8: 023–027, 030, 032–044, 049–050,
-132, 202). Před implementací etapu 2 rozdělit v `TASKS.md` na malé ověřitelné
-úkoly s akceptačními kritérii a nejprve stabilizovat `FileBackend` podle
-`docs/architecture.md`. Etapu 2 nezačínat bez pokynu.
+Pokračovat úkolem **E2-T02**: napojit oba panely na `FileBackend`
+(počáteční adresář, `Enter` do adresáře, `Backspace` do nadřazeného, obnova
+po historii/oblíbených, chybová oznámení) a doplnit testy s `tempfile`.
+Zápisové operace začínají až E2-T04; do té doby žádná akce nesmí předstírat
+změnu souborů.

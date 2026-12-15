@@ -1,0 +1,331 @@
+//! Read-only local filesystem backend.
+//!
+//! Listing never follows the final symlink when classifying an entry, so a
+//! link is shown as a link and a broken link stays visible. Symlinks that
+//! resolve to a directory are flagged for navigation. Errors always carry the
+//! path they happened on.
+
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+use rcommander_core::backend::{Capabilities, FileBackend, FileEntry, FileKind, FileMetadata};
+use rcommander_core::{CoreError, Result};
+
+/// Backend over the local filesystem.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LocalBackend;
+
+impl LocalBackend {
+    /// Creates the stateless local backend.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl FileBackend for LocalBackend {
+    fn capabilities(&self) -> Capabilities {
+        // Only features this crate actually implements are marked. Resume
+        // arrives with the transfer queue in stage 7.
+        Capabilities {
+            atomic_rename: true,
+            chmod: true,
+            chown: true,
+            symlink: true,
+            hardlink: true,
+            resume: false,
+            streaming: true,
+        }
+    }
+
+    fn list(&self, directory: &Path) -> Result<Vec<FileEntry>> {
+        let reader = fs::read_dir(directory).map_err(|error| CoreError::io(directory, error))?;
+        let mut entries = Vec::new();
+
+        for item in reader {
+            let item = item.map_err(|error| CoreError::io(directory, error))?;
+            let path = item.path();
+            let name = item.file_name();
+            let metadata = match read_metadata(&path) {
+                Ok(metadata) => Some(metadata),
+                Err(error) => {
+                    // The entry stays visible so the user can inspect or
+                    // remove it; the reason is logged instead of invented.
+                    tracing::warn!(
+                        path = %path.display(),
+                        %error,
+                        "directory entry metadata could not be read"
+                    );
+                    None
+                }
+            };
+            entries.push(FileEntry::new(name, path, metadata));
+        }
+
+        Ok(entries)
+    }
+
+    fn stat(&self, path: &Path) -> Result<FileEntry> {
+        let metadata = read_metadata(path).map_err(|error| CoreError::io(path, error))?;
+        let name = path.file_name().map_or_else(
+            || path.as_os_str().to_os_string(),
+            |name| name.to_os_string(),
+        );
+
+        Ok(FileEntry::new(name, path.to_path_buf(), Some(metadata)))
+    }
+}
+
+/// Reads metadata without following the final symbolic link.
+fn read_metadata(path: &Path) -> io::Result<FileMetadata> {
+    let link_metadata = fs::symlink_metadata(path)?;
+    let file_type = link_metadata.file_type();
+
+    let (kind, target_is_directory) = if file_type.is_symlink() {
+        let resolves_to_directory = fs::metadata(path).is_ok_and(|target| target.is_dir());
+        (FileKind::Symlink, resolves_to_directory)
+    } else if file_type.is_dir() {
+        (FileKind::Directory, true)
+    } else if file_type.is_file() {
+        (FileKind::Regular, false)
+    } else {
+        (FileKind::Other, false)
+    };
+
+    let link_target = if kind == FileKind::Symlink {
+        fs::read_link(path).ok()
+    } else {
+        None
+    };
+
+    Ok(FileMetadata {
+        kind,
+        size: link_metadata.len(),
+        modified: link_metadata.modified().ok(),
+        permissions: link_metadata.mode() & 0o7777,
+        uid: link_metadata.uid(),
+        gid: link_metadata.gid(),
+        link_target,
+        target_is_directory,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::fs::{self, File, Permissions};
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn backend() -> LocalBackend {
+        LocalBackend::new()
+    }
+
+    fn entry<'a>(entries: &'a [FileEntry], name: &str) -> &'a FileEntry {
+        entries
+            .iter()
+            .find(|entry| entry.name.as_os_str() == std::ffi::OsStr::new(name))
+            .unwrap_or_else(|| panic!("entry {name} not found"))
+    }
+
+    #[test]
+    fn capabilities_are_honest() {
+        let capabilities = backend().capabilities();
+
+        assert!(capabilities.atomic_rename);
+        assert!(capabilities.chmod);
+        assert!(capabilities.chown);
+        assert!(capabilities.symlink);
+        assert!(capabilities.hardlink);
+        assert!(!capabilities.resume);
+        assert!(capabilities.streaming);
+    }
+
+    #[test]
+    fn empty_directory_has_no_dot_entries() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let entries = backend().list(temp.path()).expect("listing");
+
+        assert!(entries.is_empty(), "entries: {entries:?}");
+    }
+
+    #[test]
+    fn list_reports_hidden_and_regular_files_with_metadata() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::write(temp.path().join("visible.txt"), b"hello").expect("visible");
+        fs::write(temp.path().join(".hidden"), b"hidden").expect("hidden");
+        let executable = temp.path().join("run.sh");
+        fs::write(&executable, b"#!/bin/sh\n").expect("executable");
+        fs::set_permissions(&executable, Permissions::from_mode(0o755)).expect("chmod");
+
+        let entries = backend().list(temp.path()).expect("listing");
+
+        assert_eq!(entries.len(), 3);
+        let visible = entry(&entries, "visible.txt");
+        assert_eq!(visible.kind(), Some(FileKind::Regular));
+        assert_eq!(visible.path, temp.path().join("visible.txt"));
+        assert_eq!(
+            visible.metadata.as_ref().expect("metadata").size,
+            5,
+            "size of visible.txt"
+        );
+        assert!(!visible.is_directory());
+        assert!(
+            visible
+                .metadata
+                .as_ref()
+                .expect("metadata")
+                .modified
+                .is_some()
+        );
+
+        let hidden = entry(&entries, ".hidden");
+        assert_eq!(hidden.kind(), Some(FileKind::Regular));
+
+        let executable = entry(&entries, "run.sh");
+        let metadata = executable.metadata.as_ref().expect("metadata");
+        assert!(metadata.is_executable());
+        assert_eq!(metadata.permissions, 0o755);
+    }
+
+    #[test]
+    fn directories_are_flagged_for_navigation() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::create_dir(temp.path().join("subdir")).expect("subdir");
+
+        let entries = backend().list(temp.path()).expect("listing");
+        let directory = entry(&entries, "subdir");
+
+        assert_eq!(directory.kind(), Some(FileKind::Directory));
+        assert!(directory.is_directory());
+        assert_eq!(
+            directory.metadata.as_ref().expect("metadata").permissions & 0o700,
+            0o700
+        );
+    }
+
+    #[test]
+    fn symlink_to_directory_is_a_link_that_can_be_entered() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::create_dir(temp.path().join("target")).expect("target");
+        symlink("target", temp.path().join("link")).expect("symlink");
+
+        let entries = backend().list(temp.path()).expect("listing");
+        let link = entry(&entries, "link");
+        let metadata = link.metadata.as_ref().expect("metadata");
+
+        assert_eq!(metadata.kind, FileKind::Symlink);
+        assert!(metadata.target_is_directory);
+        assert!(link.is_directory());
+        assert_eq!(metadata.link_target, Some(PathBuf::from("target")));
+        assert!(!metadata.is_executable());
+    }
+
+    #[test]
+    fn broken_symlink_stays_visible_without_a_target_type() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        symlink("missing", temp.path().join("broken")).expect("symlink");
+
+        let entries = backend().list(temp.path()).expect("listing");
+        let broken = entry(&entries, "broken");
+        let metadata = broken.metadata.as_ref().expect("metadata");
+
+        assert_eq!(metadata.kind, FileKind::Symlink);
+        assert!(!metadata.target_is_directory);
+        assert!(!broken.is_directory());
+        assert_eq!(metadata.link_target, Some(PathBuf::from("missing")));
+    }
+
+    #[test]
+    fn non_utf8_names_survive_listing() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let name = OsString::from_vec(b"data-\xff.bin".to_vec());
+        File::create(temp.path().join(&name)).expect("file");
+
+        let entries = backend().list(temp.path()).expect("listing");
+        let raw = entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .expect("raw entry");
+
+        assert_eq!(raw.path, temp.path().join(&name));
+        assert!(raw.display_name().starts_with("data-"));
+        assert_eq!(raw.kind(), Some(FileKind::Regular));
+    }
+
+    #[test]
+    fn stat_reads_a_single_entry_and_keeps_the_link_target() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::write(temp.path().join("file.txt"), b"abc").expect("file");
+        symlink("file.txt", temp.path().join("link")).expect("symlink");
+
+        let entry = backend().stat(&temp.path().join("link")).expect("stat");
+        let metadata = entry.metadata.as_ref().expect("metadata");
+
+        assert_eq!(entry.name, OsString::from("link"));
+        assert_eq!(metadata.kind, FileKind::Symlink);
+        assert_eq!(metadata.link_target, Some(PathBuf::from("file.txt")));
+        assert_eq!(metadata.size, "file.txt".len() as u64);
+    }
+
+    #[test]
+    fn missing_path_reports_the_path_and_cause() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let missing = temp.path().join("missing");
+
+        let error = backend().stat(&missing).expect_err("stat must fail");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn listing_a_file_reports_the_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("file.txt");
+        fs::write(&file, b"x").expect("file");
+
+        let error = backend().list(&file).expect_err("listing must fail");
+
+        match error {
+            CoreError::Io { path, .. } => assert_eq!(path, file),
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unreadable_directory_reports_the_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).expect("locked dir");
+        fs::set_permissions(&locked, Permissions::from_mode(0o000)).expect("chmod");
+
+        // Running with CAP_DAC_OVERRIDE (for example as root) bypasses the
+        // permission check; in that case the scenario cannot be simulated.
+        if fs::read_dir(&locked).is_ok() {
+            fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+            return;
+        }
+
+        let error = backend().list(&locked).expect_err("listing must fail");
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, locked);
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+}
