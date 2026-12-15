@@ -1,0 +1,66 @@
+//! End-to-end checks of the stage 0 binary interface.
+
+use std::process::{Command, Output};
+
+fn run(arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rcommander"))
+        .args(arguments)
+        .env("RUST_LOG", "off")
+        .output()
+        .expect("failed to spawn the rcommander binary")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn version_flag_prints_name_and_version() {
+    let output = run(&["--version"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output).trim(),
+        concat!("rcommander ", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
+fn help_flag_prints_usage() {
+    let output = run(&["--help"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("Usage: rcommander"), "stdout: {text}");
+    assert!(text.contains("--help"), "stdout: {text}");
+}
+
+#[test]
+fn bare_invocation_reports_the_skeleton_honestly() {
+    let output = run(&[]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("stage 0 skeleton"), "stdout: {text}");
+    assert!(
+        text.contains("not implemented yet"),
+        "the skeleton must not pretend features exist: {text}"
+    );
+}
+
+#[test]
+fn unknown_flag_fails_with_usage_exit_code() {
+    let output = run(&["--definitely-not-a-flag"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stdout(&output).is_empty());
+    assert!(
+        stderr(&output).contains("unrecognized argument"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}

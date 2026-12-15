@@ -1,0 +1,40 @@
+# Komentovaný příklad konfigurace rcommander.
+#
+# Cílové umístění: ${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml
+#
+# Poznámka k etapě 0: schéma se stabilizuje v etapě 1 (funkce 147–158, 162, 164).
+# Binárka z etapy 0 tento soubor zatím nenačítá; hodnoty níže odpovídají
+# návrhu v SPEC.md a nejsou zatím závazné.
+#
+# Zásady:
+# - žádná hesla ani tokeny v tomto souboru (řeší se přes systémovou klíčenku);
+# - příkazy se ukládají jako program + pole argumentů, nikoli jako `sh -c`;
+# - `{path}` se předává jako samostatný argument, nikdy jako shellový řetězec.
+
+[general]
+# Zobrazovat soubory a adresáře začínající tečkou.
+show_hidden = true
+# Vyžadovat potvrzení před trvalým smazáním (mazání nemá koš ani Undo).
+confirm_delete = true
+
+[panels]
+# Zatím jediný podporovaný layout: dva panely vedle sebe.
+layout = "dual"
+# Řazení: name | size | date | extension.
+sort_by = "name"
+
+[keybindings]
+# Profil kláves: default | mc (profil mc smí používat F1–F10).
+profile = "default"
+# Akce příkazové palety; výchozí ovládání nesmí záviset na F1–F10.
+command_palette = "Ctrl+P"
+# Příklad další vazby; konflikty hlásí validace konfigurace.
+create_file = "Ctrl+N"
+
+[external]
+# Externí editor pro explicitní akci Upravit (program + argumenty).
+editor = ["nano", "{path}"]
+
+[transfers]
+# Maximální počet souběžných přenosů v etapě 7.
+concurrency = 2

@@ -1,0 +1,91 @@
+# TASKS.md
+
+Etapy a pořadí odpovídají `SPEC.md` kapitole 8. Úkol je `DONE` jen tehdy, když
+prošla jeho akceptační kritéria a testy. Funkce označené ve `SPEC.md` jako **N**
+se neimplementují.
+
+## Etapa 0 — Kostra (DONE)
+
+Brána: kompilovatelná binárka, `cargo fmt --check`, `cargo check`, `cargo clippy
+-D warnings`, `cargo test --workspace`, `cargo build --release`.
+
+### E0-T01 — Workspace a vrstvy
+
+- Funkce: průřezové (architektura dle `SPEC.md` §4).
+- Cíl: založit Rust workspace s crates `core`, `fs-local`, `fs-remote`,
+  `archive`, `rename`, `search`, `config`, `tui`, `app`.
+- Soubory: `Cargo.toml`, `crates/*/Cargo.toml`, `crates/*/src/lib.rs`.
+- Akceptace: `cargo check --workspace --all-targets` projde; každá vrstva má
+  vlastní balíček `rcommander-*`.
+- Stav: **DONE**.
+
+### E0-T02 — Typované chyby jádra
+
+- Funkce: průřezové (základ pro 023–050, 197).
+- Cíl: `CoreError` s kontextem cesty a příčiny, alias `Result<T>`.
+- Soubory: `crates/core/src/error.rs`, `crates/core/src/lib.rs`.
+- Akceptace: testy ověří text chyby, `source()` u I/O chyby a typy variant;
+  žádné `unwrap()` v produkční cestě.
+- Stav: **DONE**.
+
+### E0-T03 — Minimální binárka a logování
+
+- Funkce: průřezové (základ pro etapu 1; žádná uživatelská funkce).
+- Cíl: spustitelná binárka `rcommander` s `--help`, `--version` a poctivým
+  oznámením, že funkce nejsou hotové; logování do stderr přes `tracing`
+  s `RUST_LOG`.
+- Soubory: `crates/app/src/main.rs`, `crates/app/src/cli.rs`,
+  `crates/app/tests/cli.rs`.
+- Akceptace: `--version` vypíše název a verzi; neznámý argument skončí kódem 2
+  s chybou na stderr; ne-UTF8 argument nepanikaří; testy nekryjí fiktivní
+  funkce.
+- Stav: **DONE**.
+
+### E0-T04 — Repozitářová hygiena a dokumentace
+
+- Funkce: průřezové.
+- Cíl: `.gitignore`, `README.md`, `config.example.toml`, `TASKS.md`,
+  `PROGRESS.md`, `docs/architecture.md`, `docs/decisions.md`.
+- Akceptace: dokumenty odpovídají `SPEC.md`, neobsahují tajné údaje ani tvrzení
+  o nehotových funkcích.
+- Stav: **DONE**.
+
+### E0-T05 — Test fixtures a izolace testů
+
+- Funkce: průřezové (základ pro bezpečné testy etap 2–7).
+- Cíl: `tests/fixtures/` s dokumentací a test, který fixture kopíruje do
+  `tempfile` adresáře; test chybového stavu pro chybějící fixture.
+- Soubory: `tests/fixtures/*`, `crates/core/tests/fixtures.rs`.
+- Akceptace: testy projdou offline a nezapisují mimo dočasný adresář.
+- Stav: **DONE**.
+
+### E0-T06 — CI
+
+- Funkce: průřezové (akceptační scénář 10).
+- Cíl: CI workflow spouštějící fmt, check, clippy `-D warnings`, test a release
+  build.
+- Soubory: `.github/workflows/ci.yml`.
+- Akceptace: workflow odpovídá lokálně spouštěným příkazům z `AGENTS.md` §6.
+- Stav: **DONE**.
+
+## Etapa 1 — TUI + konfigurace (TODO)
+
+Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158, 162,
+164. Níže uvedené úkoly jsou návrh členění, ne schválený závazek.
+
+| ID | Funkce | Cíl | Stav |
+|---|---|---|---|
+| E1-T01 | 147, 148, 156–158 | Schéma TOML, výchozí hodnoty, komentovaný příklad | TODO |
+| E1-T02 | 147, 148, 162 | Načtení, validace a reload konfigurace s diagnostikou | TODO |
+| E1-T03 | 003, 150–154 | Keymap, profily `default`/`mc`, detekce konfliktů | TODO |
+| E1-T04 | 001, 002, 010, 022 | Dva panely, render, barvy z terminálu, `NO_COLOR` | TODO |
+| E1-T05 | 002, 004, 005, 006 | Navigace, Tab, Enter, Backspace, Space, myš, stavový řádek | TODO |
+| E1-T06 | 007, 008, 009 | Řazení, vlastní sloupce, rychlé filtrování | TODO |
+| E1-T07 | 012, 013, 016 | Historie, oblíbené adresáře, informace o souboru | TODO |
+| E1-T08 | 003, 020 | Příkazová paleta s fuzzy hledáním, kontextová nabídka | TODO |
+| E1-T09 | 164 | TUI dialog konfigurace | TODO |
+
+## Etapy 2–9
+
+Zatím nerozčleněné na úkoly; čekají na dokončení a schválení etapy 1.
+Rozsah a pořadí určuje `SPEC.md` kapitola 8.

@@ -1,0 +1,9 @@
+[package]
+name = "rcommander-rename"
+description = "Batch rename engine with preview, collision checks and undo."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

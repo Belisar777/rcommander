@@ -1,0 +1,117 @@
+# Rozhodnutí
+
+Záznam technických rozhodnutí. Drobná bezpečná rozhodnutí se zapisují sem;
+změny chování, rozsahu nebo rizikových operací vyžadují schválení uživatele.
+
+## ADR-001 — Workspace a názvy balíčků
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** `SPEC.md` §4 předepisuje devět vrstev.
+- **Rozhodnutí:** jeden workspace, adresáře `crates/<vrstva>`, balíčky
+  `rcommander-<vrstva>`; binárka `rcommander` v `crates/app`.
+- **Důvod:** názvy adresářů odpovídají specifikaci, prefix balíčků zabraňuje
+  kolizím na crates.io a v `use` cestách.
+- **Důsledky:** nové vrstvy vyžadují změnu `SPEC.md`.
+
+## ADR-002 — Edition 2024, resolver 3, MSRV 1.85
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** vývoj probíhá na Rustu 1.93; edition 2024 je stabilní od 1.85.
+- **Rozhodnutí:** `edition = "2024"`, `resolver = "3"`, `rust-version = "1.85"`.
+- **Důvod:** aktuální jazykové a lint vlastnosti bez zbytečně vysokého MSRV.
+- **Důsledky:** CI používá stabilní toolchain; starší distribuce s Rustem < 1.85
+  nejsou podporované.
+
+## ADR-003 — Minimální závislosti v etapě 0
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** `AGENTS.md` §3 vyžaduje konkrétní důvod pro každou novou crate.
+- **Rozhodnutí:**
+  - `thiserror` — typované chyby s `source()` bez ručního boilerplate (core);
+  - `tracing` + `tracing-subscriber` (`env-filter`, `fmt`) — logování do stderr
+    s `RUST_LOG`, doporučeno ve `SPEC.md` §4;
+  - `tempfile` — pouze dev-dependency pro izolované testy.
+- **Odmítnuto v etapě 0:** `clap` (vlastní parser stačí pro `--help`/`--version`),
+  `tokio` (asynchronní běh potřebuje až fronta přenosů, etapa 6–7),
+  `ratatui`/`crossterm` a `serde`/`toml` (etapa 1, až bude co zobrazovat a
+  načítat), `unicode-normalization` (etapa 3, odstranění diakritiky).
+- **Důsledky:** každou další závislost je nutné zapsat sem s důvodem, licencí a
+  kontrolou údržby.
+
+## ADR-004 — Vlastní CLI parser
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato (přehodnotit v etapě 8)
+- **Kontext:** etapa 0 potřebuje jen `-h/--help` a `-V/--version`.
+- **Rozhodnutí:** ruční parser v `crates/app/src/cli.rs`, argumenty jako
+  `OsString`, neznámý argument = exit kód 2 a chyba na stderr.
+- **Důvod:** žádná závislost a plná kontrola nad ne-UTF8 argumenty.
+- **Důsledky:** až CLI získá profily připojení a více přepínačů (etapa 6–8),
+  znovu posoudit `clap` a zapsat rozhodnutí.
+
+## ADR-005 — Logování
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Rozhodnutí:** `tracing` do stderr, filtr z `RUST_LOG`, výchozí úroveň
+  `info`. Log nikdy neobsahuje hesla, tokeny ani obsah souborů (funkce 197).
+- **Důvod:** stdout zůstává volný pro výstup CLI; tajné údaje nesmí uniknout.
+- **Důsledky:** logovací cíle a úrovně se musí otestovat u síťových operací
+  v etapě 6.
+
+## ADR-006 — Jazyk kódu a dokumentace
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Rozhodnutí:** identifikátory, komentáře a chybové zprávy v kódu anglicky;
+  projektová dokumentace (`README.md`, `docs/`, `TASKS.md`, `PROGRESS.md`)
+  česky, protože zadání a `SPEC.md` jsou v češtině.
+- **Důvod:** čitelnost pro uživatele zadání i běžné Rust nástroje.
+
+## ADR-007 — Lint politika
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Rozhodnutí:** workspace lints: `unsafe_code = "forbid"`,
+  `missing_docs`/`missing_debug_implementations` = warn, Clippy `all` + `dbg_macro`
+  + `todo`. CI spouští Clippy s `-D warnings`.
+- **Důvod:** chyby se mají řešit, ne umlčovat; `unsafe` nemá v projektu místo.
+- **Důsledky:** veřejné položky musí mít dokumentaci; dočasná výjimka vyžaduje
+  komentář s odůvodněním.
+
+## ADR-008 — Chování skeleton binárky
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** hrozí, že kostra bude vypadat jako hotový produkt.
+- **Rozhodnutí:** spuštění bez argumentů vypíše název, verzi a explicitní
+  upozornění, že panely, klávesy, konfigurace a operace nejsou implementované;
+  proces skončí kódem 0. Neznámý argument = kód 2.
+- **Důvod:** požadavek `AGENTS.md` „nepředstírej dokončení“.
+- **Důsledky:** text se v etapě 1 nahradí skutečným TUI; test na „not implemented“
+  se tehdy odstraní spolu s ním.
+
+## ADR-009 — Test fixtures a izolace
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Rozhodnutí:** fixtures v `tests/fixtures/`, dokumentované v
+  `tests/fixtures/README.md`; mutující testy nejprve kopírují do `tempfile`.
+  Nikdy se nepoužívají reálná uživatelská data ani produkční servery.
+- **Důvod:** `AGENTS.md` §5 a §6.
+- **Důsledky:** nová fixture vyžaduje řádek v tabulce a mající etapu.
+
+## ADR-010 — Práce s ne-UTF8 cestami a argumenty
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Rozhodnutí:** cesty a argumenty se zpracovávají jako `PathBuf`/`OsString`;
+  převod na `String` jen pro zobrazení přes `to_string_lossy`, nikdy pro
+  rozhodování o operaci.
+- **Důvod:** Linux nevyžaduje UTF-8 názvy; ztráta dat nesmí vzniknout kvůli
+  kódování (funkce 199).
+- **Důsledky:** chybové zprávy používají lossy převod; testy musí zahrnout
+  ne-UTF8 argument.

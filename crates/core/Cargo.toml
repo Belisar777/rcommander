@@ -1,0 +1,15 @@
+[package]
+name = "rcommander-core"
+description = "Domain types, operations, scheduler, results and errors for rcommander."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

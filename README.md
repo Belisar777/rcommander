@@ -1,0 +1,68 @@
+# rcommander
+
+Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnight
+Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
+vývoje popisuje [`AGENTS.md`](AGENTS.md).
+
+## Stav: etapa 0 — kostra
+
+Tento build obsahuje **pouze kostru workspace**. Binárka se spustí, umí
+`--help` a `--version` a výslovně oznamuje, že panely, klávesy, konfigurace ani
+souborové operace ještě nejsou implementované. Žádná funkce není předstíraná.
+
+Co v etapě 0 existuje:
+
+- Rust workspace s vrstvami podle `SPEC.md` (jádro, backendy, archivy,
+  přejmenování, hledání, konfigurace, TUI, aplikace);
+- typované chyby v `rcommander-core` (`thiserror`) s testy;
+- minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
+- testovací fixtures v `tests/fixtures/` a integrační testy binárky;
+- dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
+  `PROGRESS.md`, `config.example.toml`;
+- CI workflow (fmt, check, clippy, test, release build).
+
+## Požadavky
+
+- Linux (primárně Ubuntu), terminál;
+- Rust 1.85 nebo novější (edition 2024).
+
+## Sestavení a spuštění
+
+```bash
+cargo build --release
+./target/release/rcommander --version
+./target/release/rcommander --help
+```
+
+## Testy
+
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+```
+
+Všechny testy v etapě 0 běží offline a nepoužívají skutečné uživatelské
+adresáře; mutující testy pracují v `tempfile` adresáři.
+
+## Konfigurace
+
+Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
+Komentovaný příklad je [`config.example.toml`](config.example.toml). Schéma se
+stabilizuje v etapě 1; binárka z etapy 0 konfiguraci zatím nenačítá.
+
+## Dokumentace
+
+- [`SPEC.md`](SPEC.md) — schválený rozsah funkcí a etap;
+- [`docs/architecture.md`](docs/architecture.md) — vrstvy a rozhraní;
+- [`docs/decisions.md`](docs/decisions.md) — technická rozhodnutí;
+- [`TASKS.md`](TASKS.md) — etapy, úkoly a stav;
+- [`PROGRESS.md`](PROGRESS.md) — aktuální stav a výsledky testů.
+
+## Mimo rozsah
+
+Projekt záměrně neobsahuje interní editor ani prohlížeč, PDF/obrázkové náhledy,
+strom adresářů, více záložek, koš, DEB balíček, vlastní barevná témata ani Nerd
+Fonts ikony. Podrobný seznam je v `SPEC.md` (položky označené **N**).

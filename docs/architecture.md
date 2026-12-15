@@ -1,0 +1,97 @@
+# Architektura
+
+Dokument popisuje vrstvy, závislosti a plánovaná rozhraní. Zdroj pravdy pro
+rozsah funkcí je `SPEC.md`; tento dokument nevymýšlí nové funkce.
+
+## Vrstvy a balíčky
+
+| Crate | Odpovědnost | Etapa |
+|---|---|---|
+| `rcommander-core` | Doménové typy, operace, plánovač, výsledky, chyby, bezpečnostní validace | 0 (chyby), 2–3, 7 |
+| `rcommander-fs-local` | Lokální soubory, metadata, odkazy, oprávnění | 2 |
+| `rcommander-fs-remote` | FTP/FTPS, SFTP, SMB adaptéry | 6 |
+| `rcommander-archive` | Read-only strom archivu, explicitní zápisové operace | 5 |
+| `rcommander-rename` | Čistý transformační engine, preview, transakční plán | 3 |
+| `rcommander-search` | Vyhledávání, filtry, duplicity, velikosti adresářů | 4 |
+| `rcommander-config` | TOML, keymap, validace, reload | 1 |
+| `rcommander-tui` | Ratatui/Crossterm, panely, dialogy, paleta | 1 |
+| `rcommander-app` | CLI entry point a orchestrace | 0 |
+
+## Směr závislostí
+
+```
+app ──> tui ──> config
+ │       │        │
+ │       └──> core <── fs-local, fs-remote, archive, rename, search
+ └──> core
+```
+
+Pravidla:
+
+- `core` nezávisí na terminálu, síti ani TUI; jeho testy běží offline.
+- Backendy závisí na `core`, nikdy naopak.
+- `tui` nesmí blokovat při kopírování, přenosech, hledání ani výpočtu velikostí;
+  dlouhé operace patří do fronty a běží mimo render smyčku.
+- `app` skládá vrstvy dohromady a vlastní procesní exit kódy a logování.
+
+## Plánované rozhraní `FileBackend`
+
+Stabilizuje se v etapě 2 (`fs-local`) a rozšíří v etapě 6 (`fs-remote`).
+V etapě 0 **není** implementované ani definované, aby nevzniklo falešné API.
+
+- Operace: `list`, `stat`, `read`, `write`, `create_dir`, `rename`, `remove`.
+- Deklarované schopnosti (`Capabilities`): atomický rename, chmod, chown,
+  symlinky, hardlinky, resume, streamování.
+- Vzdálený backend nemusí umět atomický rename, chmod, symlinky ani resume.
+  UI musí u nedostupné operace uvést důvod, ne ji tiše obejít.
+- Přesun mezi backendy = nejprve úspěšné kopírování a ověření, potom odstranění
+  zdroje.
+- Zápis: dočasný soubor ve stejné cílové složce, poté atomické přejmenování;
+  při chybě zůstává původní cíl nedotčen.
+
+## Plánované stavy operací
+
+Fronta operací (etapa 7) používá stavy:
+
+```
+Queued -> Running -> Completed
+             |  \-> Failed
+             |  \-> Cancelled
+             \-> Paused -> Running
+```
+
+- `Paused`/`Running` musí být dosažitelné z UI bez blokování render smyčky.
+- Undo journal existuje jen pro vratné operace (přejmenování, kopírování);
+  trvalé mazání Undo nemá (funkce 050).
+- Read-only režim (198) blokuje zápisy ve všech vrstvách včetně archivů a akcí
+  spouštěných aplikací; omezení externího shellu pouze oznámí.
+
+## Klávesy a UI
+
+Výchozí ovládání nepoužívá F1–F10. Závazné minimum (`SPEC.md` §5): Tab, šipky,
+PageUp/PageDown, Home/End, Enter, Backspace, Space, Ctrl+P, Esc. Všechny akce
+musí být dostupné z příkazové palety; MC profil je volitelný. Barvy pocházejí
+z terminálu, `NO_COLOR` se respektuje.
+
+## Bezpečnostní hranice
+
+- Mazání je trvalé, vždy s potvrzením počtu položek a cíle.
+- Archivy: blokovat `../`, absolutní cesty, nebezpečné odkazy a expanzní bomby;
+  limity rozbalení jsou konfigurovatelné.
+- Síť: ověřovat TLS certifikáty a SSH host keys; žádná hesla v TOML ani logu.
+- Externí programy se spouštějí jako program + argumenty bez implicitního shellu.
+
+## Testovací strategie
+
+- Unit testy jádra bez terminálu a sítě.
+- Integrační testy v `crates/*/tests/` s `tempfile`; vstupní data z
+  `tests/fixtures/` se nikdy nemodifikují.
+- Síťové integrační testy (etapa 6) oddělené od rychlých offline testů, proti
+  izolovaným lokálním službám.
+- Akceptační scénáře ze `SPEC.md` §7 se promítají do regresních testů etap.
+
+## Co etapa 0 neobsahuje
+
+Binárka z etapy 0 neotevírá terminálové UI, nenačítá konfiguraci, nečte
+adresáře a neprovádí žádné souborové operace. To je záměr: kostra nesmí
+předstírat hotové funkce.

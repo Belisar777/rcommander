@@ -1,0 +1,9 @@
+[package]
+name = "rcommander-archive"
+description = "Archive browsing and safe extraction for rcommander."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

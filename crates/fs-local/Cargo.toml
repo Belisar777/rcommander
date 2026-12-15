@@ -1,0 +1,9 @@
+[package]
+name = "rcommander-fs-local"
+description = "Local filesystem backend for rcommander."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

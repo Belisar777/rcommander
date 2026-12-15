@@ -1,0 +1,9 @@
+[package]
+name = "rcommander-config"
+description = "TOML configuration, keymaps and validation for rcommander."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

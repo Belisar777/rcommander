@@ -1,0 +1,9 @@
+[package]
+name = "rcommander-fs-remote"
+description = "FTP, FTPS, SFTP and SMB backends for rcommander."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
