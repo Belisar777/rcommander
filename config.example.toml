@@ -2,9 +2,10 @@
 #
 # Cílové umístění: ${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml
 #
-# Poznámka k etapě 1: schéma odpovídá implementaci v crates/config (E1-T01).
-# Načtení tohoto souboru z XDG cesty a reload za běhu přijdou v E1-T02,
-# takže binárka soubor zatím nečte. Neznámé klíče jsou odmítnuty s chybou.
+# Poznámka k etapě 1: schéma, načtení z XDG cesty i bezpečný reload odpovídají
+# implementaci v crates/config (E1-T01, E1-T02). Binárka tento soubor načítá
+# při startu; chybný obsah ohlásí na stderr a použije výchozí hodnoty.
+# Neznámé klíče jsou odmítnuty s chybou.
 #
 # Zásady:
 # - žádná hesla ani tokeny v tomto souboru (řeší se přes systémovou klíčenku);
@@ -32,6 +33,8 @@ command_palette = "Ctrl+P"
 # Příklad další vazby; konflikt s jinou akcí nebo nedoručitelná zkratka
 # (F1–F10 mimo profil mc) je chyba s vysvětlením, ne tichý pád.
 create_file = "Ctrl+N"
+# Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
+toggle_hidden = "Alt+H"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).

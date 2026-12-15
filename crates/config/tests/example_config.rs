@@ -47,6 +47,7 @@ fn example_config_parses_and_validates() {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
             create_file: "Ctrl+N".to_owned(),
+            toggle_hidden: "Alt+H".to_owned(),
         }
     );
     assert_eq!(
@@ -66,6 +67,7 @@ fn example_config_never_uses_function_keys() {
     for chord in [
         &config.keybindings.command_palette,
         &config.keybindings.create_file,
+        &config.keybindings.toggle_hidden,
     ] {
         assert!(
             !chord.starts_with('F'),

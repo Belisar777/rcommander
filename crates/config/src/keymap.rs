@@ -287,6 +287,8 @@ pub enum Action {
     ParentDirectory,
     /// Mark or unmark the selected entry.
     ToggleSelection,
+    /// Show or hide entries whose name starts with a dot (feature 006).
+    ToggleHidden,
     /// Open the command palette (feature 003).
     CommandPalette,
     /// Create an empty file (feature 027).
@@ -308,6 +310,7 @@ impl fmt::Display for Action {
             Self::Open => "open",
             Self::ParentDirectory => "parent directory",
             Self::ToggleSelection => "toggle selection",
+            Self::ToggleHidden => "toggle hidden files",
             Self::CommandPalette => "command palette",
             Self::CreateFile => "create file",
             Self::Cancel => "cancel",
@@ -424,6 +427,10 @@ impl Keymap {
             Binding {
                 chord: KeyChord::plain(Key::Space),
                 action: Action::ToggleSelection,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('h')),
+                action: Action::ToggleHidden,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('p')),
@@ -740,6 +747,10 @@ mod tests {
             keymap.action_for(&chord("Ctrl+P")),
             Some(Action::CommandPalette)
         );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+H")),
+            Some(Action::ToggleHidden)
+        );
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
@@ -792,7 +803,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 13);
+        assert_eq!(keymap.bindings().len(), 14);
     }
 
     #[test]

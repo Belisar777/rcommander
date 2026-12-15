@@ -85,20 +85,33 @@ jsou normalizované, viz ADR-015.
 `rcommander-tui` je v etapě 1 závislý na `rcommander-config` (keymapa) a
 `ratatui` 0.29 s crossterm backendem. Vrstvy:
 
-- `app.rs` — čistý stav (`App`): dva panely, aktivní panel, příznak ukončení;
-  akce z keymapy (`SwitchPanel`, `Cancel`) mění stav bez terminálu;
-- `panel.rs` — `PanelId` a view model `Panel`/`PanelEntry`; výpis adresáře
-  doplní `fs-local` v etapě 2;
+- `app.rs` — čistý stav (`App`): dva panely, aktivní panel, přepínač skrytých
+  souborů, příznak ukončení a oznámení; akce z keymapy a události myši mění
+  stav bez terminálu;
+- `panel.rs` — `PanelId` a view model `Panel`/`PanelEntry` s kurzorem,
+  scrollem a značkami; výpis adresáře doplní `fs-local` v etapě 2;
+- `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
+  vnitřní oblast, mapování řádku na index položky);
 - `theme.rs` — `Theme` s pojmenovanými ANSI barvami a `NO_COLOR`; `EntryKind`
   je view typ, mapování metadat patří backendu;
-- `input.rs` — jediné místo překladu crossterm `KeyEvent` na `KeyChord`;
-- `ui.rs` — čistá render funkce (dva panely, aktivní ohraničení, seznam);
-- `lib.rs` — životní cyklus terminálu (`try_init`/`restore`, panic hook) a
-  smyčka událostí.
+- `input.rs` — jediné místo překladu crossterm `KeyEvent` na `KeyChord`
+  a `MouseEvent` na `PointerEvent`;
+- `ui.rs` — čistá render funkce (dva panely, aktivní ohraničení, seznam,
+  kurzor, značky, spodní řádek);
+- `lib.rs` — životní cyklus terminálu (`try_init`/`restore`, panic hook),
+  zapnutí/vypnutí myši a smyčka událostí.
+
+Navigace je čistě stavová: `Up`/`Down`/`PageUp`/`PageDown`/`Home`/`End` hýbou
+kurzorem aktivního panelu v mezích viditelných položek, scroll drží kurzor
+viditelný. `Space` označuje podle jména, takže výběr přežije změnu viditelnosti.
+`Alt+H` přepíná skryté soubory v obou panelech; skrytý je název s tečkou na
+začátku kromě `.` a `..`. Levé tlačítko myši aktivuje panel a vybere kliknutý
+řádek, kolečko posouvá panel pod ukazatelem. Spodní řádek zobrazuje aktivní
+panel, pozici, značky a nápovědu; zadávání příkazů je funkce 165 (etapa 8).
 
 TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
 sekvencí. `Esc` ukončuje aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončuje
-vždy. Podrobnosti a důvody: ADR-016.
+vždy. Podrobnosti a důvody: ADR-016 a ADR-017.
 
 ## Konfigurace a reload
 

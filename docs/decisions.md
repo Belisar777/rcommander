@@ -263,3 +263,53 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Testy:** `crates/tui/src/{theme,panel,app,input,ui,lib}.rs` (42 testů,
   včetně `TestBackend` vykreslení a stylů) a end-to-end test, že piping
   neobsahuje escape sekvence.
+
+## ADR-017 — Navigace, skryté soubory, myš a stavový řádek
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 002, 004, 005 a 006 potřebují ovladatelný shell ještě
+  před výpisem adresáře (etapa 2). Kurzor, označování a myš musí fungovat bez
+  souborového I/O, být testovatelné bez terminálu a nesmí rozejít to, co je
+  vidět, s tím, na co kliknutí dopadne.
+- **Rozhodnutí:**
+  - `Panel` je čistý view model: seznam `PanelEntry`, kurzor, scroll, značky
+    a výška viewportu. Nezná filesystem; naplní ho `fs-local` v etapě 2.
+  - skrytý soubor je název začínající tečkou kromě `.` a `..`, protože ty jsou
+    navigační položky. Filtr je jen v panelu, zdrojová data zůstávají celá;
+  - skryté soubory přepíná akce `ToggleHidden`, výchozí `Alt+H`
+    (`keybindings.toggle_hidden`). Výchozí profil používá `Alt+H`, protože
+    `Ctrl+H` je v terminálu `Backspace` (ADR-015); volba platí pro oba panely;
+  - pohyb je `Motion` (`Up`, `Down`, `PageUp`, `PageDown`, `Home`, `End`);
+    stránka je výška vnitřní oblasti panelu. Kurzor se po každé změně zarovná
+    (`reconcile`), takže zmenšení seznamu, přepnutí viditelnosti ani resize
+    nenechají kurzor mimo data;
+  - značky se ukládají podle jména, nikoli indexu. Skrytí souborů tak
+    nezahodí výběr a po opětovném zobrazení zůstane;
+  - geometrie je v `geometry.rs` a používají ji jak render, tak hit-test:
+    spodní řádek zabírá poslední řádek, panely se dělí na polovinu (lichá šířka
+    jde vpravo), vnitřek panelu je o okraj menší. Klik tak vždy míří na řádek,
+    který uživatel vidí, včetně scrollu;
+  - myš: levé tlačítko aktivuje panel a vybere kliknutou viditelnou položku;
+    kolečko posouvá panel pod ukazatelem bez změny aktivního panelu. Pravé
+    tlačítko, tažení a pohyb se ignorují, dokud kontextová nabídka (020)
+    nevznikne v E1-T08. Zachycení myši se při ukončení i panice vypíná;
+  - spodní řádek je stavový/ příkazový pruh: aktivní panel, pozice, počet
+    značek, indikátor skrytých souborů, nápověda nebo oznámení. Zadávání
+    a spouštění příkazů je funkce 165 etapy 8; tato etapa dodává pouze
+    vykreslenou základnu, aby se 005 nepředstírala jako hotová nad rámec.
+  - neimplementované akce (`Open`, `ParentDirectory`, `CommandPalette`,
+    `CreateFile`) vypíšou poctivé oznámení ve spodním řádku místo tichého
+    nicnedělání.
+- **Důvod:** minimální, testovatelné chování bez souborového I/O; společná
+  geometrie odstraňuje typickou chybu „klik o řádek vedle“.
+- **Důsledky / omezení:** kurzor je index do viditelných položek, nikoli
+  stabilní identita souboru; po skutečném výpisu adresáře (etapa 2) se stav
+  po reloadu zarovná podle jména. Enter/Backspace zatím jen oznámí, že
+  navigace adresářů přijde s backendem. myš vyžaduje terminál s reportingem
+  pohybu; při selhání zapnutí se aplikace rozjede bez myši a zapíše varování.
+- **Testy:** `crates/tui/src/panel.rs` (pohyb, hranice, scroll, značky,
+  viditelnost), `geometry.rs` (dělení, klikací mapa, scroll offset),
+  `app.rs` (akce, myš, hranice), `input.rs` (překlad kláves a myši),
+  `ui.rs` (`TestBackend`: kurzor, značky, skryté položky, stavový řádek)
+  a konfigurační testy `toggle_hidden`.

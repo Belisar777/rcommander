@@ -94,7 +94,7 @@ fn run_interactive(config: &Config) -> ExitCode {
         "starting terminal user interface"
     );
 
-    match rcommander_tui::run(keymap, theme) {
+    match rcommander_tui::run(keymap, theme, config.general.show_hidden) {
         Ok(()) => ExitCode::SUCCESS,
         Err(rcommander_tui::TuiError::NotATerminal) => print_stdout(&non_interactive_notice()),
         Err(error) => {

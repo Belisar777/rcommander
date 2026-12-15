@@ -14,9 +14,12 @@ Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 existuje
 - klávesové zkratky s profily `default`/`mc` a detekcí konfliktů;
 - dvoupanelový terminálový shell (funkce 001, 002, 010, 022): ohraničené
   panely s aktivním panelem, `Tab` přepíná panely, `Esc` ukončí aplikaci,
-  `Ctrl+C` ukončí vždy; barvy se berou z terminálu a `NO_COLOR` je respektován.
+  `Ctrl+C` ukončí vždy; barvy se berou z terminálu a `NO_COLOR` je respektován;
+- navigace a práce s panelem (funkce 002, 004, 005, 006): šipky,
+  PageUp/PageDown, Home/End, `Space` pro označení, `Alt+H` pro skryté
+  soubory, myš (klik a kolečko) a spodní stavový řádek s pozicí a nápovědou.
 
-Co zatím **není** implementované: výpis adresářů, navigace v souborech,
+Co zatím **není** implementované: výpis adresářů, vstup do adresářů,
 příkazová paleta, dialogy a jakékoli souborové operace. Panely proto zatím
 zobrazují poctivý placeholder. Při piping výstupu se TUI vůbec nespustí a
 binárka vypíše oznámení bez escape sekvencí.
@@ -28,8 +31,8 @@ Co v projektu existuje:
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
-- TUI v `rcommander-tui` (funkce 001, 002, 010, 022) s testy vykreslení přes
-  `TestBackend` a korektním obnovením terminálu;
+- TUI v `rcommander-tui` (funkce 001, 002, 004, 005, 006, 010, 022) s testy
+  vykreslení přes `TestBackend` a korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
@@ -73,10 +76,13 @@ testuje přes `ratatui::backend::TestBackend`, bez skutečného terminálu.
 Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
 Komentovaný příklad je [`config.example.toml`](config.example.toml).
 
-Schéma je implementované v `crates/config` (etapa 1, úkol E1-T01) včetně
-výchozích hodnot a validace: neznámé klíče jsou odmítnuty s názvem pole a
-neplatné hodnoty vypíšou povolené varianty. Načtení souboru z XDG cesty a
-reload za běhu přijdou v E1-T02, takže binárka tento soubor zatím nečte.
+Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
+včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty
+s názvem pole a neplatné hodnoty vypíšou povolené varianty. Binárka načítá
+`config.toml` z XDG cesty při startu; chybějící soubor znamená výchozí
+hodnoty a chybný obsah se ohlásí na stderr bez pádu. API pro bezpečný reload
+(`ConfigStore::reload`) existuje a je testované; TUI zatím změny souboru
+automaticky nesleduje.
 
 ## Dokumentace
 

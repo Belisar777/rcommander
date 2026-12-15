@@ -165,11 +165,42 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
   - prázdné panely zobrazují poctivý placeholder, žádná falešná data.
 - Stav: **DONE**.
 
+### E1-T05 — Navigace, myš, skryté soubory a spodní řádek
+
+- Funkce: 002, 004, 005, 006 (základ pro 033 bez nároku na její dokončení).
+- Cíl: ovladatelný dvoupanelový shell bez výpisu adresáře — pohyb kurzoru,
+  označování, přepínač skrytých souborů, myš a spodní stavový/ příkazový
+  řádek.
+- Soubory: `crates/tui/src/{panel,geometry,app,input,ui,theme,lib}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `config.example.toml`,
+  `crates/app/src/main.rs`.
+- Akceptace:
+  - `Up`/`Down`/`PageUp`/`PageDown`/`Home`/`End` hýbou kurzorem aktivního
+    panelu; pohyb se zastaví na hranicích a prázdný panel nic nedělá;
+  - každý panel má vlastní kurzor, označení i scroll;
+  - scroll následuje kurzor, takže vybraná položka zůstává vidět;
+  - `Space` označí/odznačí položku pod kurzorem, značky se drží podle jména
+    a přežijí skrytí i zobrazení souborů;
+  - `Alt+H` (konfigurovatelné `keybindings.toggle_hidden`) přepíná skryté
+    soubory v obou panelech; skrytý je název s tečkou na začátku kromě `.`
+    a `..`; konflikt vazby je chyba s názvem pole;
+  - levé tlačítko myši aktivuje panel a vybere kliknutou viditelnou položku;
+    klik na okraj, stavový řádek nebo pod poslední položku kurzor nemění;
+  - kolečko myši posouvá panel pod ukazatelem a nemění aktivní panel;
+  - myš se zapíná při startu a vypíná při každém ukončení i panice;
+  - spodní řádek zobrazuje aktivní panel, pozici (`2/3`), počet označených,
+    indikátor skrytých souborů a nápovědu nebo poctivé oznámení;
+  - zadávání a spouštění příkazů ve spodním řádku je funkce 165 etapy 8;
+    tento úkol dodává jen jeho vykreslenou základnu;
+  - vykreslení i hit-test používají stejnou geometrii (`geometry.rs`);
+  - žádné souborové I/O, žádná falešná data; prázdný panel dál zobrazuje
+    placeholder.
+- Stav: **DONE**.
+
 Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T05 | 002, 004, 005, 006 | Navigace, Tab, Enter, Backspace, Space, myš, stavový řádek | TODO |
 | E1-T06 | 007, 008, 009 | Řazení, vlastní sloupce, rychlé filtrování | TODO |
 | E1-T07 | 012, 013, 016 | Historie, oblíbené adresáře, informace o souboru | TODO |
 | E1-T08 | 003, 020 | Příkazová paleta s fuzzy hledáním, kontextová nabídka | TODO |

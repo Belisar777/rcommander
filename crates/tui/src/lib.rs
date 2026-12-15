@@ -1,30 +1,38 @@
 //! Terminal user interface for rcommander.
 //!
-//! Stage 1 provides the two-panel shell (features 001, 002, 010 and 022):
-//! terminal initialization with guaranteed restoration, a pure render function,
-//! terminal-derived colors honoring `NO_COLOR`, and keymap-driven panel
-//! switching. Directory listings, navigation and file operations arrive in
-//! later stages.
+//! Stage 1 provides the two-panel shell (features 001, 002, 005, 006, 010 and
+//! 022): terminal initialization with guaranteed restoration, a pure render
+//! function, terminal-derived colors honoring `NO_COLOR`, keyboard navigation,
+//! marking, a status line, mouse clicks and wheel scrolling, and a hidden-file
+//! toggle. Directory listings, file operations and the command palette arrive
+//! in later stages.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
-//! caller can print an honest notice instead. See ADR-016.
+//! caller can print an honest notice instead. See ADR-016 and ADR-017.
 
 use std::io::IsTerminal;
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers,
+};
+use ratatui::crossterm::execute;
+use ratatui::layout::Rect;
 use rcommander_config::Keymap;
 use thiserror::Error;
 
 pub mod app;
+pub mod geometry;
 pub mod input;
 pub mod panel;
 pub mod theme;
 pub mod ui;
 
 pub use app::App;
-pub use panel::{Panel, PanelEntry, PanelId};
+pub use input::{PointerEvent, PointerKind};
+pub use panel::{Motion, Panel, PanelEntry, PanelId};
 pub use theme::{EntryKind, Theme};
 
 /// Crossterm types re-exported for callers that build key events.
@@ -55,14 +63,28 @@ impl From<std::io::Error> for TuiError {
 /// Runs the interactive interface until the user quits.
 ///
 /// The terminal is restored on normal return, on I/O errors and through the
-/// panic hook installed by `ratatui::try_init`.
-pub fn run(keymap: Keymap, theme: Theme) -> Result<(), TuiError> {
+/// panic hook installed by `ratatui::try_init`. Mouse capture is disabled on
+/// every exit path as well.
+pub fn run(keymap: Keymap, theme: Theme, show_hidden: bool) -> Result<(), TuiError> {
     if !std::io::stdout().is_terminal() {
         return Err(TuiError::NotATerminal);
     }
 
     let mut terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
-    let result = event_loop(&mut terminal, &keymap, theme);
+    let mouse_enabled = match enable_mouse() {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "mouse capture could not be enabled; continuing without mouse");
+            false
+        }
+    };
+    install_panic_hook(mouse_enabled);
+
+    let result = event_loop(&mut terminal, &keymap, theme, show_hidden);
+
+    if mouse_enabled {
+        disable_mouse();
+    }
     ratatui::restore();
     result
 }
@@ -71,31 +93,44 @@ fn event_loop(
     terminal: &mut DefaultTerminal,
     keymap: &Keymap,
     theme: Theme,
+    show_hidden: bool,
 ) -> Result<(), TuiError> {
-    let mut app = App::new();
+    let mut app = App::with_hidden_files(show_hidden);
 
     loop {
+        app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
 
         if app.is_quitting() {
             return Ok(());
         }
 
-        let Event::Key(key) = event::read()? else {
-            continue;
-        };
+        match event::read()? {
+            Event::Key(key) => {
+                if is_force_quit(&key) {
+                    app.quit();
+                    continue;
+                }
 
-        if is_force_quit(&key) {
-            app.quit();
-            continue;
-        }
-
-        if let Some(chord) = input::chord_for(key) {
-            if let Some(action) = keymap.action_for(&chord) {
-                app.handle_action(action);
+                if let Some(chord) = input::chord_for(key) {
+                    if let Some(action) = keymap.action_for(&chord) {
+                        app.handle_action(action);
+                    }
+                }
             }
+            Event::Mouse(mouse) => {
+                if let Some(pointer) = input::pointer_event(mouse) {
+                    app.handle_pointer(pointer, viewport(terminal)?);
+                }
+            }
+            _ => {}
         }
     }
+}
+
+fn viewport(terminal: &DefaultTerminal) -> Result<Rect, TuiError> {
+    let size = terminal.size()?;
+    Ok(Rect::new(0, 0, size.width, size.height))
 }
 
 /// `Ctrl+C` always quits, even if the user remapped every other key.
@@ -106,6 +141,29 @@ fn is_force_quit(key: &KeyEvent) -> bool {
     key.kind == KeyEventKind::Press
         && key.code == KeyCode::Char('c')
         && key.modifiers.contains(KeyModifiers::CONTROL)
+}
+
+fn enable_mouse() -> std::io::Result<()> {
+    execute!(std::io::stdout(), EnableMouseCapture)
+}
+
+/// Best-effort mouse release; failure while cleaning up must not mask the
+/// original error, so it is deliberately ignored here.
+fn disable_mouse() {
+    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+}
+
+/// Wraps the panic hook installed by `ratatui::try_init`, so a panic releases
+/// mouse capture before the terminal itself is restored.
+fn install_panic_hook(mouse_enabled: bool) {
+    let previous = std::panic::take_hook();
+
+    std::panic::set_hook(Box::new(move |info| {
+        if mouse_enabled {
+            disable_mouse();
+        }
+        previous(info);
+    }));
 }
 
 #[cfg(test)]

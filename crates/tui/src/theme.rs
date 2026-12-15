@@ -107,6 +107,32 @@ impl Theme {
             Style::new()
         }
     }
+
+    /// Style of the cursor row; reverse video works with any terminal palette.
+    #[must_use]
+    pub fn cursor_style(self) -> Style {
+        Style::new().add_modifier(Modifier::REVERSED)
+    }
+
+    /// Style of the mark indicator in front of a marked entry.
+    #[must_use]
+    pub fn mark_style(self) -> Style {
+        if self.colors_enabled {
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Style of temporary feedback shown in the status line.
+    #[must_use]
+    pub fn notice_style(self) -> Style {
+        if self.colors_enabled {
+            Style::new().fg(Color::Yellow)
+        } else {
+            Style::new()
+        }
+    }
 }
 
 impl Default for Theme {
@@ -234,5 +260,39 @@ mod tests {
     fn kind_display_is_human_readable() {
         assert_eq!(EntryKind::Directory.to_string(), "directory");
         assert_eq!(EntryKind::Symlink.to_string(), "symbolic link");
+    }
+
+    #[test]
+    fn cursor_uses_reverse_video() {
+        assert!(
+            Theme::new(true)
+                .cursor_style()
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        );
+        assert!(
+            Theme::new(false)
+                .cursor_style()
+                .add_modifier
+                .contains(Modifier::REVERSED),
+            "reverse video is not a color and must survive NO_COLOR"
+        );
+    }
+
+    #[test]
+    fn marks_are_yellow_with_colors_and_bold_without() {
+        let colored = Theme::new(true).mark_style();
+        assert_eq!(colored.fg, Some(Color::Yellow));
+        assert!(colored.add_modifier.contains(Modifier::BOLD));
+
+        let plain = Theme::new(false).mark_style();
+        assert_eq!(plain.fg, None);
+        assert!(plain.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn notices_are_yellow_only_with_colors() {
+        assert_eq!(Theme::new(true).notice_style().fg, Some(Color::Yellow));
+        assert_eq!(Theme::new(false).notice_style().fg, None);
     }
 }

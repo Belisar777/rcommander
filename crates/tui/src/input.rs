@@ -4,8 +4,52 @@
 //! layer uses [`KeyChord`]. This module is the single place where the two meet,
 //! so the mapping can be tested without a terminal.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use rcommander_config::{Key, KeyChord, Modifiers};
+
+/// What the pointer did, independent of the terminal library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PointerEvent {
+    /// Terminal column of the event.
+    pub column: u16,
+    /// Terminal row of the event.
+    pub row: u16,
+    /// Kind of pointer action.
+    pub kind: PointerKind,
+}
+
+/// Pointer actions the shell understands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerKind {
+    /// Left button pressed.
+    Click,
+    /// Wheel scrolled up.
+    ScrollUp,
+    /// Wheel scrolled down.
+    ScrollDown,
+}
+
+/// Converts a crossterm mouse event to a pointer event.
+///
+/// Other buttons, drags and moves are ignored; the context menu arrives in a
+/// later stage and must opt in explicitly.
+#[must_use]
+pub fn pointer_event(event: MouseEvent) -> Option<PointerEvent> {
+    let kind = match event.kind {
+        MouseEventKind::Down(MouseButton::Left) => PointerKind::Click,
+        MouseEventKind::ScrollUp => PointerKind::ScrollUp,
+        MouseEventKind::ScrollDown => PointerKind::ScrollDown,
+        _ => return None,
+    };
+
+    Some(PointerEvent {
+        column: event.column,
+        row: event.row,
+        kind,
+    })
+}
 
 /// Converts a key press to the equivalent configured chord.
 ///
@@ -169,5 +213,53 @@ mod tests {
         assert_eq!(keymap.action_for(&palette), Some(Action::CommandPalette));
         assert_eq!(keymap.action_for(&switch), Some(Action::SwitchPanel));
         assert_eq!(keymap.action_for(&cancel), Some(Action::Cancel));
+    }
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn left_click_becomes_a_pointer_click() {
+        let event = pointer_event(mouse(MouseEventKind::Down(MouseButton::Left), 12, 4));
+
+        assert_eq!(
+            event,
+            Some(PointerEvent {
+                column: 12,
+                row: 4,
+                kind: PointerKind::Click,
+            })
+        );
+    }
+
+    #[test]
+    fn wheel_events_become_scrolls() {
+        assert_eq!(
+            pointer_event(mouse(MouseEventKind::ScrollUp, 1, 2)).map(|event| event.kind),
+            Some(PointerKind::ScrollUp)
+        );
+        assert_eq!(
+            pointer_event(mouse(MouseEventKind::ScrollDown, 1, 2)).map(|event| event.kind),
+            Some(PointerKind::ScrollDown)
+        );
+    }
+
+    #[test]
+    fn other_buttons_and_moves_are_ignored() {
+        for kind in [
+            MouseEventKind::Down(MouseButton::Right),
+            MouseEventKind::Down(MouseButton::Middle),
+            MouseEventKind::Moved,
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            assert_eq!(pointer_event(mouse(kind, 1, 1)), None, "kind {kind:?}");
+        }
     }
 }

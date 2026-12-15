@@ -1,28 +1,43 @@
-//! Application state for the two-panel shell (features 001, 002).
+//! Application state for the two-panel shell (features 001, 002, 004, 006).
+//!
+//! State is kept independent of the terminal so navigation, marking, panel
+//! switching and mouse handling can be tested without a real terminal and
+//! without blocking I/O.
 
+use ratatui::layout::Rect;
 use rcommander_config::Action;
 
-use crate::panel::{Panel, PanelId};
+use crate::geometry;
+use crate::input::{PointerEvent, PointerKind};
+use crate::panel::{Motion, Panel, PanelId};
 
 /// Interactive state independent of the terminal backend.
-///
-/// Keeping this separate makes panel switching testable without a real
-/// terminal and without blocking I/O.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     panels: [Panel; 2],
     active_panel: PanelId,
+    show_hidden: bool,
     quitting: bool,
+    notice: Option<String>,
 }
 
 impl App {
-    /// Creates the shell with the left panel active and no entries.
+    /// Creates the shell with the left panel active, no entries and hidden
+    /// files filtered out.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_hidden_files(false)
+    }
+
+    /// Creates the shell with an explicit hidden-file setting.
+    #[must_use]
+    pub fn with_hidden_files(show_hidden: bool) -> Self {
         Self {
             panels: [Panel::new(), Panel::new()],
             active_panel: PanelId::Left,
+            show_hidden,
             quitting: false,
+            notice: None,
         }
     }
 
@@ -30,6 +45,18 @@ impl App {
     #[must_use]
     pub fn active_panel(&self) -> PanelId {
         self.active_panel
+    }
+
+    /// True when dotfiles are shown.
+    #[must_use]
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+
+    /// Recent feedback shown in the status line.
+    #[must_use]
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     /// Reads a panel.
@@ -46,11 +73,27 @@ impl App {
     /// Makes the other panel active (feature 002).
     pub fn switch_panel(&mut self) {
         self.active_panel = self.active_panel.other();
+        self.notice = None;
     }
 
     /// Activates a specific panel.
     pub fn set_active_panel(&mut self, id: PanelId) {
         self.active_panel = id;
+    }
+
+    /// Updates panel heights after a resize or at startup.
+    ///
+    /// The renderer and the mouse hit test both use the same geometry, so
+    /// clicks always land on the row the user sees.
+    pub fn set_viewport(&mut self, area: Rect) {
+        let (panels, _) = geometry::split(area);
+        let areas = geometry::panel_areas(panels);
+
+        for (index, id) in PanelId::ALL.iter().enumerate() {
+            let rows = geometry::inner(areas[index]).height;
+            self.panels[id.index()].set_visible_rows(rows);
+            self.panels[id.index()].reconcile(self.show_hidden);
+        }
     }
 
     /// Requests shutdown.
@@ -66,15 +109,92 @@ impl App {
 
     /// Applies a configured action.
     ///
-    /// Only actions that exist in this stage are handled. `Cancel` ends the
+    /// Actions whose feature is not implemented yet leave an honest notice in
+    /// the status line instead of pretending to work. `Cancel` ends the
     /// application because no dialog can own it yet; once dialogs exist they
     /// consume `Cancel` before it reaches this method.
     pub fn handle_action(&mut self, action: Action) {
         match action {
             Action::SwitchPanel => self.switch_panel(),
+            Action::MoveUp => self.move_active(Motion::Up),
+            Action::MoveDown => self.move_active(Motion::Down),
+            Action::MovePageUp => self.move_active(Motion::PageUp),
+            Action::MovePageDown => self.move_active(Motion::PageDown),
+            Action::MoveHome => self.move_active(Motion::Home),
+            Action::MoveEnd => self.move_active(Motion::End),
+            Action::ToggleSelection => {
+                let show_hidden = self.show_hidden;
+                self.active_panel_mut().toggle_mark(show_hidden);
+                self.notice = None;
+            }
+            Action::ToggleHidden => self.toggle_hidden(),
+            Action::Open => self.set_notice("Opening entries arrives in stage 2."),
+            Action::ParentDirectory => {
+                self.set_notice("Parent directory navigation arrives in stage 2.")
+            }
+            Action::CommandPalette => {
+                self.set_notice("The command palette arrives in a later stage.")
+            }
+            Action::CreateFile => self.set_notice("Creating files arrives in a later stage."),
             Action::Cancel => self.quit(),
-            _ => {}
         }
+    }
+
+    /// Applies a pointer event from the terminal.
+    ///
+    /// A left click activates the panel and selects the clicked entry. The
+    /// wheel scrolls the panel under the pointer without changing which panel
+    /// is active.
+    pub fn handle_pointer(&mut self, pointer: PointerEvent, viewport: Rect) {
+        let (panels, _) = geometry::split(viewport);
+        let Some((id, area)) = geometry::panel_at(panels, pointer.column, pointer.row) else {
+            return;
+        };
+        let show_hidden = self.show_hidden;
+
+        match pointer.kind {
+            PointerKind::Click => {
+                self.set_active_panel(id);
+                let scroll = self.panel(id).scroll();
+                let inner = geometry::inner(area);
+
+                if let Some(index) = geometry::entry_index(inner, scroll, pointer.row) {
+                    if index < self.panel(id).visible_len(show_hidden) {
+                        self.panel_mut(id).set_cursor(index, show_hidden);
+                    }
+                }
+
+                self.notice = None;
+            }
+            PointerKind::ScrollUp => {
+                self.panel_mut(id).move_cursor(Motion::Up, show_hidden);
+            }
+            PointerKind::ScrollDown => {
+                self.panel_mut(id).move_cursor(Motion::Down, show_hidden);
+            }
+        }
+    }
+
+    fn active_panel_mut(&mut self) -> &mut Panel {
+        &mut self.panels[self.active_panel.index()]
+    }
+
+    fn move_active(&mut self, motion: Motion) {
+        let show_hidden = self.show_hidden;
+        self.active_panel_mut().move_cursor(motion, show_hidden);
+        self.notice = None;
+    }
+
+    fn toggle_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        for panel in &mut self.panels {
+            panel.reconcile(self.show_hidden);
+        }
+        self.notice = None;
+    }
+
+    fn set_notice(&mut self, message: &str) {
+        self.notice = Some(message.to_owned());
     }
 }
 
@@ -87,6 +207,23 @@ impl Default for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::PanelEntry;
+    use crate::theme::EntryKind;
+
+    fn viewport() -> Rect {
+        Rect::new(0, 0, 80, 24)
+    }
+
+    fn app_with(count: usize) -> App {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(
+            (0..count)
+                .map(|index| PanelEntry::new(format!("file{index}"), EntryKind::Regular))
+                .collect(),
+        );
+        app.set_viewport(viewport());
+        app
+    }
 
     #[test]
     fn left_panel_starts_active() {
@@ -94,8 +231,10 @@ mod tests {
 
         assert_eq!(app.active_panel(), PanelId::Left);
         assert!(!app.is_quitting());
-        assert!(app.panel(PanelId::Left).is_empty());
-        assert!(app.panel(PanelId::Right).is_empty());
+        assert!(!app.show_hidden());
+        assert!(app.notice().is_none());
+        assert!(app.panel(PanelId::Left).is_empty(false));
+        assert!(app.panel(PanelId::Right).is_empty(false));
     }
 
     #[test]
@@ -129,27 +268,220 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_actions_do_not_change_state() {
-        let mut app = App::new();
+    fn navigation_moves_only_the_active_panel() {
+        let mut app = app_with(5);
 
         app.handle_action(Action::MoveDown);
+        app.handle_action(Action::MoveDown);
+
+        assert_eq!(app.panel(PanelId::Left).cursor(), 2);
+        assert_eq!(app.panel(PanelId::Right).cursor(), 0);
+    }
+
+    #[test]
+    fn navigation_actions_cover_home_end_and_pages() {
+        let mut app = app_with(50);
+
+        app.handle_action(Action::MoveEnd);
+        assert_eq!(app.panel(PanelId::Left).cursor(), 49);
+
+        app.handle_action(Action::MoveHome);
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+
+        app.handle_action(Action::MovePageDown);
+        assert_eq!(
+            app.panel(PanelId::Left).cursor(),
+            21,
+            "the viewport has 21 inner rows"
+        );
+
+        app.handle_action(Action::MovePageUp);
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+    }
+
+    #[test]
+    fn each_panel_keeps_its_own_cursor() {
+        let mut app = app_with(5);
+        app.panel_mut(PanelId::Right).set_entries(vec![
+            PanelEntry::new("a", EntryKind::Regular),
+            PanelEntry::new("b", EntryKind::Regular),
+        ]);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::SwitchPanel);
+        app.handle_action(Action::MoveDown);
+
+        assert_eq!(app.panel(PanelId::Left).cursor(), 1);
+        assert_eq!(app.panel(PanelId::Right).cursor(), 1);
+    }
+
+    #[test]
+    fn space_marks_the_active_entry() {
+        let mut app = app_with(3);
+        app.handle_action(Action::MoveDown);
+
+        app.handle_action(Action::ToggleSelection);
+
+        assert!(app.panel(PanelId::Left).is_marked("file1"));
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 1);
+        assert!(!app.panel(PanelId::Right).is_marked("file1"));
+    }
+
+    #[test]
+    fn toggle_hidden_updates_both_panels_and_state() {
+        let mut app = App::new();
+        for id in PanelId::ALL {
+            app.panel_mut(id).set_entries(vec![
+                PanelEntry::new("visible", EntryKind::Regular),
+                PanelEntry::new(".hidden", EntryKind::Regular),
+            ]);
+        }
+        app.set_viewport(viewport());
+
+        assert_eq!(app.panel(PanelId::Left).visible_len(app.show_hidden()), 1);
+
+        app.handle_action(Action::ToggleHidden);
+
+        assert!(app.show_hidden());
+        assert_eq!(app.panel(PanelId::Left).visible_len(app.show_hidden()), 2);
+        assert_eq!(app.panel(PanelId::Right).visible_len(app.show_hidden()), 2);
+    }
+
+    #[test]
+    fn unimplemented_actions_report_an_honest_notice() {
+        let mut app = app_with(1);
+
+        app.handle_action(Action::Open);
+        assert!(
+            app.notice().is_some_and(|text| text.contains("stage 2")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        app.handle_action(Action::MoveDown);
+        assert!(app.notice().is_none(), "navigation clears the notice");
+
         app.handle_action(Action::CommandPalette);
-        app.handle_action(Action::CreateFile);
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("later stage")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn pointer_click_activates_the_panel_and_selects_the_row() {
+        let mut app = App::new();
+        for id in PanelId::ALL {
+            app.panel_mut(id).set_entries(
+                (0..5)
+                    .map(|index| PanelEntry::new(format!("file{index}"), EntryKind::Regular))
+                    .collect(),
+            );
+        }
+        app.set_viewport(viewport());
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 45,
+                row: 3,
+                kind: PointerKind::Click,
+            },
+            viewport(),
+        );
+
+        assert_eq!(app.active_panel(), PanelId::Right);
+        assert_eq!(app.panel(PanelId::Right).cursor(), 2);
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+    }
+
+    #[test]
+    fn clicking_a_border_activates_without_moving_the_cursor() {
+        let mut app = app_with(3);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 0,
+                row: 0,
+                kind: PointerKind::Click,
+            },
+            viewport(),
+        );
 
         assert_eq!(app.active_panel(), PanelId::Left);
-        assert!(!app.is_quitting());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+    }
+
+    #[test]
+    fn clicking_below_the_last_entry_does_not_move_the_cursor() {
+        let mut app = app_with(3);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 2,
+                row: 10,
+                kind: PointerKind::Click,
+            },
+            viewport(),
+        );
+
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+    }
+
+    #[test]
+    fn wheel_scrolls_the_panel_under_the_pointer_without_activating_it() {
+        let mut app = app_with(5);
+        app.set_active_panel(PanelId::Right);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 2,
+                row: 3,
+                kind: PointerKind::ScrollDown,
+            },
+            viewport(),
+        );
+
+        assert_eq!(app.panel(PanelId::Left).cursor(), 1);
+        assert_eq!(app.active_panel(), PanelId::Right);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 2,
+                row: 3,
+                kind: PointerKind::ScrollUp,
+            },
+            viewport(),
+        );
+
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+    }
+
+    #[test]
+    fn clicks_on_the_status_line_are_ignored() {
+        let mut app = app_with(3);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 10,
+                row: 23,
+                kind: PointerKind::Click,
+            },
+            viewport(),
+        );
+
+        assert_eq!(app.active_panel(), PanelId::Left);
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
     }
 
     #[test]
     fn panels_are_stored_separately() {
         let mut app = App::new();
         app.panel_mut(PanelId::Right)
-            .set_entries(vec![crate::panel::PanelEntry::new(
-                "only-right.txt",
-                crate::theme::EntryKind::Regular,
-            )]);
+            .set_entries(vec![PanelEntry::new("only-right.txt", EntryKind::Regular)]);
 
-        assert!(app.panel(PanelId::Left).is_empty());
-        assert_eq!(app.panel(PanelId::Right).len(), 1);
+        assert!(app.panel(PanelId::Left).is_empty(false));
+        assert_eq!(app.panel(PanelId::Right).visible_len(false), 1);
     }
 }

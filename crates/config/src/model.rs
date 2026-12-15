@@ -82,6 +82,13 @@ impl Config {
                 source,
             })?;
 
+        keymap
+            .bind_str(&self.keybindings.toggle_hidden, Action::ToggleHidden)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.toggle_hidden".to_owned(),
+                source,
+            })?;
+
         Ok(keymap)
     }
 }
@@ -157,6 +164,8 @@ pub struct Keybindings {
     pub command_palette: String,
     /// Key chord creating an empty file (feature 027).
     pub create_file: String,
+    /// Key chord toggling hidden files in panels (feature 006).
+    pub toggle_hidden: String,
 }
 
 impl Default for Keybindings {
@@ -166,6 +175,7 @@ impl Default for Keybindings {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
             create_file: "Ctrl+N".to_owned(),
+            toggle_hidden: "Alt+H".to_owned(),
         }
     }
 }
@@ -548,12 +558,14 @@ mod tests {
 
     #[test]
     fn configured_chords_override_the_defaults() {
-        let config =
-            parse("[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\n");
+        let config = parse(
+            "[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\ntoggle_hidden = \"Alt+.\"\n",
+        );
 
         let keymap = config.keymap().expect("valid keymap");
         let palette: crate::KeyChord = "Ctrl+K".parse().expect("parses");
         let create: crate::KeyChord = "Ctrl+O".parse().expect("parses");
+        let hidden: crate::KeyChord = "Alt+.".parse().expect("parses");
         let old_palette: crate::KeyChord = "Ctrl+P".parse().expect("parses");
 
         assert_eq!(
@@ -561,7 +573,23 @@ mod tests {
             Some(crate::Action::CommandPalette)
         );
         assert_eq!(keymap.action_for(&create), Some(crate::Action::CreateFile));
+        assert_eq!(
+            keymap.action_for(&hidden),
+            Some(crate::Action::ToggleHidden)
+        );
         assert_eq!(keymap.action_for(&old_palette), None);
+    }
+
+    #[test]
+    fn toggle_hidden_conflict_is_reported_with_its_field() {
+        let message = parse_error("[keybindings]\ntoggle_hidden = \"Space\"\n");
+
+        assert!(
+            message.contains("keybindings.toggle_hidden"),
+            "message: {message}"
+        );
+        assert!(message.contains("already bound"), "message: {message}");
+        assert!(message.contains("toggle selection"), "message: {message}");
     }
 
     #[test]
