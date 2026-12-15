@@ -17,7 +17,11 @@ Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 existuje
   `Ctrl+C` ukončí vždy; barvy se berou z terminálu a `NO_COLOR` je respektován;
 - navigace a práce s panelem (funkce 002, 004, 005, 006): šipky,
   PageUp/PageDown, Home/End, `Space` pro označení, `Alt+H` pro skryté
-  soubory, myš (klik a kolečko) a spodní stavový řádek s pozicí a nápovědou.
+  soubory, myš (klik a kolečko) a spodní stavový řádek s pozicí a nápovědou;
+- řazení, vlastní sloupce a rychlé filtrování (funkce 007, 008, 009):
+  `Alt+S` cyklí řazení aktivního panelu (název/velikost/datum/přípona),
+  `panels.columns` volí sloupce `name`/`size`/`date`, `Ctrl+F` otevře
+  rychlý filtr názvů.
 
 Co zatím **není** implementované: výpis adresářů, vstup do adresářů,
 příkazová paleta, dialogy a jakékoli souborové operace. Panely proto zatím
@@ -31,8 +35,9 @@ Co v projektu existuje:
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
-- TUI v `rcommander-tui` (funkce 001, 002, 004, 005, 006, 010, 022) s testy
-  vykreslení přes `TestBackend` a korektním obnovením terminálu;
+- TUI v `rcommander-tui` (funkce 001, 002, 004, 005, 006, 007, 008, 009,
+  010, 022) s testy vykreslení přes `TestBackend` a korektním obnovením
+  terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,

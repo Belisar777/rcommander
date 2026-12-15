@@ -51,6 +51,51 @@ pub fn pointer_event(event: MouseEvent) -> Option<PointerEvent> {
     })
 }
 
+/// One keystroke while the quick filter is being edited (feature 009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterInput {
+    /// Append a printable character.
+    Char(char),
+    /// Remove the last character.
+    Backspace,
+    /// Keep the filter and leave editing mode.
+    Confirm,
+    /// Clear the filter and leave editing mode.
+    Cancel,
+}
+
+/// Converts a key press to a quick-filter edit when the filter owns the
+/// keyboard.
+///
+/// Only printable characters without Ctrl/Alt/Super are text. Enter confirms,
+/// Esc cancels and Backspace edits; everything else is ignored so navigation
+/// keys cannot move the panel behind the prompt.
+#[must_use]
+pub fn filter_input(event: KeyEvent) -> Option<FilterInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Enter => Some(FilterInput::Confirm),
+        KeyCode::Esc => Some(FilterInput::Cancel),
+        KeyCode::Backspace => Some(FilterInput::Backspace),
+        KeyCode::Char(character)
+            if !character.is_control()
+                && !event.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::HYPER
+                        | KeyModifiers::META,
+                ) =>
+        {
+            Some(FilterInput::Char(character))
+        }
+        _ => None,
+    }
+}
+
 /// Converts a key press to the equivalent configured chord.
 ///
 /// Returns `None` for key releases, repeats, unknown keys and modifiers that
@@ -221,6 +266,43 @@ mod tests {
             column,
             row,
             modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn filter_input_accepts_text_and_editing_keys() {
+        assert_eq!(
+            filter_input(press(KeyCode::Char('a'), KeyModifiers::NONE)),
+            Some(FilterInput::Char('a'))
+        );
+        assert_eq!(
+            filter_input(press(KeyCode::Char(' '), KeyModifiers::NONE)),
+            Some(FilterInput::Char(' '))
+        );
+        assert_eq!(
+            filter_input(press(KeyCode::Backspace, KeyModifiers::NONE)),
+            Some(FilterInput::Backspace)
+        );
+        assert_eq!(
+            filter_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(FilterInput::Confirm)
+        );
+        assert_eq!(
+            filter_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(FilterInput::Cancel)
+        );
+    }
+
+    #[test]
+    fn filter_input_ignores_navigation_and_shortcuts() {
+        for event in [
+            press(KeyCode::Up, KeyModifiers::NONE),
+            press(KeyCode::Tab, KeyModifiers::NONE),
+            press(KeyCode::Char('f'), KeyModifiers::CONTROL),
+            press(KeyCode::Char('x'), KeyModifiers::ALT),
+            press(KeyCode::F(5), KeyModifiers::NONE),
+        ] {
+            assert_eq!(filter_input(event), None, "event {event:?}");
         }
     }
 

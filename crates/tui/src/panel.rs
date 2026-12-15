@@ -1,13 +1,17 @@
-//! Panel view model: entries, cursor, scrolling, marks and hidden files
-//! (features 001, 006).
+//! Panel view model: entries, sorting, filtering, cursor, scrolling, marks
+//! and hidden files (features 001, 006, 007, 008, 009).
 //!
 //! The TUI renders two panels side by side. This module only describes what a
-//! panel shows; loading directory contents is the local backend's job and
-//! arrives in stage 2. Hidden entries are filtered here so the view has a
-//! single, testable definition of "hidden" (a leading dot, except `.` and
-//! `..`). See ADR-017.
+//! panel shows; loading directory contents and metadata is the local backend's
+//! job and arrives in stage 2. Hidden entries and the quick filter are applied
+//! here so the view has a single, testable definition of what is visible.
+//! See ADR-017 and ADR-018.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::time::SystemTime;
+
+use rcommander_config::SortKey;
 
 use crate::theme::EntryKind;
 
@@ -77,16 +81,36 @@ pub struct PanelEntry {
     pub name: String,
     /// File type that drives the highlight color.
     pub kind: EntryKind,
+    /// Size in bytes when the backend knows it (feature 007).
+    pub size: Option<u64>,
+    /// Modification time when the backend knows it (feature 007).
+    pub modified: Option<SystemTime>,
 }
 
 impl PanelEntry {
-    /// Creates an entry.
+    /// Creates an entry without metadata.
     #[must_use]
     pub fn new(name: impl Into<String>, kind: EntryKind) -> Self {
         Self {
             name: name.into(),
             kind,
+            size: None,
+            modified: None,
         }
+    }
+
+    /// Adds a known size.
+    #[must_use]
+    pub fn with_size(mut self, size: u64) -> Self {
+        self.size = Some(size);
+        self
+    }
+
+    /// Adds a known modification time.
+    #[must_use]
+    pub fn with_modified(mut self, modified: SystemTime) -> Self {
+        self.modified = Some(modified);
+        self
     }
 
     /// True when the entry is hidden by convention.
@@ -95,6 +119,23 @@ impl PanelEntry {
     #[must_use]
     pub fn is_hidden(&self) -> bool {
         self.name.starts_with('.') && self.name != "." && self.name != ".."
+    }
+
+    /// Extension after the last dot, when it is a real extension.
+    ///
+    /// Dotfiles such as `.profile` have no extension, matching `ls` behaviour.
+    #[must_use]
+    pub fn extension(&self) -> Option<&str> {
+        if self.name == "." || self.name == ".." {
+            return None;
+        }
+
+        let (stem, extension) = self.name.rsplit_once('.')?;
+        if stem.is_empty() || extension.is_empty() {
+            None
+        } else {
+            Some(extension)
+        }
     }
 }
 
@@ -106,6 +147,8 @@ pub struct Panel {
     scroll: usize,
     marked: BTreeSet<String>,
     visible_rows: u16,
+    sort_key: SortKey,
+    filter: String,
 }
 
 impl Panel {
@@ -129,22 +172,70 @@ impl Panel {
         self.marked.clear();
     }
 
-    /// Entries visible under the current hidden-file setting.
+    /// Entries visible under the current hidden-file setting and filter,
+    /// sorted by the active sort key.
     #[must_use]
     pub fn visible_entries(&self, show_hidden: bool) -> Vec<&PanelEntry> {
-        self.entries
+        let filter = self.filter.to_lowercase();
+        let mut visible: Vec<&PanelEntry> = self
+            .entries
             .iter()
             .filter(|entry| show_hidden || !entry.is_hidden())
-            .collect()
+            .filter(|entry| filter.is_empty() || entry.name.to_lowercase().contains(&filter))
+            .collect();
+
+        visible.sort_by(|left, right| self.compare(left, right));
+        visible
     }
 
-    /// Number of entries visible under the current hidden-file setting.
+    /// Number of entries visible under the current hidden-file setting and
+    /// filter.
     #[must_use]
     pub fn visible_len(&self, show_hidden: bool) -> usize {
+        let filter = self.filter.to_lowercase();
+
         self.entries
             .iter()
             .filter(|entry| show_hidden || !entry.is_hidden())
+            .filter(|entry| filter.is_empty() || entry.name.to_lowercase().contains(&filter))
             .count()
+    }
+
+    /// Active sort key.
+    #[must_use]
+    pub fn sort_key(&self) -> SortKey {
+        self.sort_key
+    }
+
+    /// Current quick-filter text.
+    #[must_use]
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    /// Changes the sort key while keeping the current entry selected when it
+    /// is still visible.
+    pub fn set_sort_key(&mut self, sort_key: SortKey, show_hidden: bool) {
+        let current = self
+            .current_entry(show_hidden)
+            .map(|entry| entry.name.clone());
+        self.sort_key = sort_key;
+        self.restore_cursor(current, show_hidden);
+    }
+
+    /// Replaces the quick-filter text while keeping the current entry
+    /// selected when it still matches.
+    pub fn set_filter(&mut self, filter: impl Into<String>, show_hidden: bool) {
+        let current = self
+            .current_entry(show_hidden)
+            .map(|entry| entry.name.clone());
+        self.filter = filter.into();
+        self.restore_cursor(current, show_hidden);
+    }
+
+    /// Clears the quick filter.
+    pub fn clear_filter(&mut self, show_hidden: bool) {
+        self.set_filter(String::new(), show_hidden);
     }
 
     /// True when there is nothing visible.
@@ -248,6 +339,53 @@ impl Panel {
         self.adjust_scroll(len);
     }
 
+    fn restore_cursor(&mut self, previous: Option<String>, show_hidden: bool) {
+        self.reconcile(show_hidden);
+
+        let Some(name) = previous else {
+            return;
+        };
+
+        if let Some(index) = self
+            .visible_entries(show_hidden)
+            .iter()
+            .position(|entry| entry.name == name)
+        {
+            self.cursor = index;
+        } else {
+            self.cursor = self
+                .cursor
+                .min(self.visible_len(show_hidden).saturating_sub(1));
+        }
+
+        let len = self.visible_len(show_hidden);
+        if len > 0 {
+            self.adjust_scroll(len);
+        }
+    }
+
+    fn compare(&self, left: &PanelEntry, right: &PanelEntry) -> Ordering {
+        let left_dir = matches!(left.kind, EntryKind::Directory);
+        let right_dir = matches!(right.kind, EntryKind::Directory);
+
+        if left_dir != right_dir {
+            return if left_dir {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+
+        let primary = match self.sort_key {
+            SortKey::Name => Ordering::Equal,
+            SortKey::Size => compare_optional(left.size, right.size),
+            SortKey::Date => compare_optional(left.modified, right.modified),
+            SortKey::Extension => compare_extensions(left, right),
+        };
+
+        primary.then_with(|| compare_names(left, right))
+    }
+
     fn adjust_scroll(&mut self, len: usize) {
         let rows = usize::from(self.visible_rows.max(1));
         let last = len - 1;
@@ -261,6 +399,29 @@ impl Panel {
 
         self.scroll = self.scroll.min(len.saturating_sub(rows));
     }
+}
+
+fn compare_optional<T: Ord>(left: Option<T>, right: Option<T>) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+fn compare_extensions(left: &PanelEntry, right: &PanelEntry) -> Ordering {
+    let left = left.extension().map(str::to_lowercase);
+    let right = right.extension().map(str::to_lowercase);
+
+    compare_optional(left, right)
+}
+
+fn compare_names(left: &PanelEntry, right: &PanelEntry) -> Ordering {
+    left.name
+        .to_lowercase()
+        .cmp(&right.name.to_lowercase())
+        .then_with(|| left.name.cmp(&right.name))
 }
 
 #[cfg(test)]
@@ -481,5 +642,182 @@ mod tests {
         let item = PanelEntry::new("  spaced name.txt  ", EntryKind::Regular);
 
         assert_eq!(item.name, "  spaced name.txt  ");
+    }
+
+    #[test]
+    fn extensions_are_derived_from_the_last_dot() {
+        assert_eq!(entry("photo.tar.gz").extension(), Some("gz"));
+        assert_eq!(entry("notes.txt").extension(), Some("txt"));
+        assert_eq!(entry("README").extension(), None);
+        assert_eq!(entry(".profile").extension(), None);
+        assert_eq!(entry("trailing.").extension(), None);
+        assert_eq!(entry(".").extension(), None);
+        assert_eq!(entry("..").extension(), None);
+    }
+
+    #[test]
+    fn name_sort_is_case_insensitive_and_groups_directories_first() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![
+            entry("beta.txt"),
+            PanelEntry::new("zeta", EntryKind::Directory),
+            entry("Alpha.txt"),
+            entry("alpha.txt"),
+        ]);
+
+        let names: Vec<&str> = panel
+            .visible_entries(false)
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+
+        assert_eq!(names, vec!["zeta", "Alpha.txt", "alpha.txt", "beta.txt"]);
+    }
+
+    #[test]
+    fn size_sort_puts_known_sizes_first_and_missing_metadata_last() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![
+            entry("large").with_size(300),
+            entry("missing"),
+            entry("small").with_size(100),
+            entry("medium").with_size(200),
+        ]);
+        panel.set_sort_key(SortKey::Size, false);
+
+        let names: Vec<&str> = panel
+            .visible_entries(false)
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+
+        assert_eq!(names, vec!["small", "medium", "large", "missing"]);
+    }
+
+    #[test]
+    fn date_sort_uses_modification_time_and_missing_metadata_last() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![
+            entry("new").with_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3)),
+            entry("missing"),
+            entry("old").with_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1)),
+        ]);
+        panel.set_sort_key(SortKey::Date, false);
+
+        let names: Vec<&str> = panel
+            .visible_entries(false)
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+
+        assert_eq!(names, vec!["old", "new", "missing"]);
+    }
+
+    #[test]
+    fn extension_sort_is_case_insensitive_and_puts_missing_extensions_last() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![
+            entry("b.TXT"),
+            entry("plain"),
+            entry("a.md"),
+            entry(".hidden"),
+        ]);
+        panel.set_sort_key(SortKey::Extension, true);
+
+        let names: Vec<&str> = panel
+            .visible_entries(true)
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+
+        assert_eq!(names, vec!["a.md", "b.TXT", ".hidden", "plain"]);
+    }
+
+    #[test]
+    fn sort_keeps_the_current_entry_selected() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![
+            entry("b").with_size(300),
+            entry("a").with_size(100),
+            entry("c").with_size(200),
+        ]);
+        panel.move_cursor(Motion::Down, false);
+        assert_eq!(
+            panel.current_entry(false).map(|entry| entry.name.as_str()),
+            Some("b")
+        );
+
+        panel.set_sort_key(SortKey::Size, false);
+
+        assert_eq!(
+            panel.current_entry(false).map(|entry| entry.name.as_str()),
+            Some("b")
+        );
+        assert_eq!(panel.cursor(), 2);
+    }
+
+    #[test]
+    fn quick_filter_matches_names_case_insensitively() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![
+            entry("Alpha.txt"),
+            entry("beta.txt"),
+            entry("gamma.md"),
+        ]);
+
+        panel.set_filter("AL", false);
+        assert_eq!(panel.visible_len(false), 1);
+        assert_eq!(
+            panel.current_entry(false).map(|entry| entry.name.as_str()),
+            Some("Alpha.txt")
+        );
+
+        panel.set_filter("zzz", false);
+        assert_eq!(panel.visible_len(false), 0);
+
+        panel.clear_filter(false);
+        assert_eq!(panel.visible_len(false), 3);
+        assert_eq!(panel.filter(), "");
+    }
+
+    #[test]
+    fn quick_filter_keeps_the_current_entry_when_it_still_matches() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![entry("alpha"), entry("beta"), entry("gamma")]);
+        panel.move_cursor(Motion::Down, false);
+
+        panel.set_filter("beta", false);
+
+        assert_eq!(
+            panel.current_entry(false).map(|entry| entry.name.as_str()),
+            Some("beta")
+        );
+        assert_eq!(panel.cursor(), 0);
+    }
+
+    #[test]
+    fn quick_filter_is_applied_after_the_hidden_file_rule() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![entry(".hidden"), entry("visible")]);
+
+        panel.set_filter("hidden", false);
+        assert_eq!(panel.visible_len(false), 0);
+
+        panel.set_filter("hidden", true);
+        assert_eq!(panel.visible_len(true), 1);
+    }
+
+    #[test]
+    fn marks_survive_filtering_and_sorting() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![entry("b"), entry("a"), entry("c")]);
+        panel.move_cursor(Motion::Down, false);
+        panel.toggle_mark(false);
+
+        panel.set_filter("b", false);
+        panel.set_sort_key(SortKey::Size, false);
+
+        assert!(panel.is_marked("b"));
+        assert_eq!(panel.marked_count(), 1);
     }
 }

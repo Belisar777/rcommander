@@ -6,7 +6,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rcommander_config::{Config, External, KeyProfile, Keybindings, Layout, Panels, SortKey};
+use rcommander_config::{
+    Column, Config, External, KeyProfile, Keybindings, Layout, Panels, SortKey,
+};
 
 fn example_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -39,6 +41,7 @@ fn example_config_parses_and_validates() {
         Panels {
             layout: Layout::Dual,
             sort_by: SortKey::Name,
+            columns: vec![Column::Name, Column::Size, Column::Date],
         }
     );
     assert_eq!(
@@ -48,6 +51,8 @@ fn example_config_parses_and_validates() {
             command_palette: "Ctrl+P".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
+            cycle_sort: "Alt+S".to_owned(),
+            quick_filter: "Ctrl+F".to_owned(),
         }
     );
     assert_eq!(
@@ -68,6 +73,8 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.command_palette,
         &config.keybindings.create_file,
         &config.keybindings.toggle_hidden,
+        &config.keybindings.cycle_sort,
+        &config.keybindings.quick_filter,
     ] {
         assert!(
             !chord.starts_with('F'),

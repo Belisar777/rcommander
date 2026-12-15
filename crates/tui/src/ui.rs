@@ -9,10 +9,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use rcommander_config::Column;
 
 use crate::app::App;
+use crate::columns::{self, ColumnSlot};
 use crate::geometry;
-use crate::panel::{Panel, PanelId};
+use crate::panel::{Panel, PanelEntry, PanelId};
 use crate::theme::Theme;
 
 /// Draws the whole interface into the frame.
@@ -22,15 +24,7 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
 
     for (index, id) in PanelId::ALL.iter().enumerate() {
         if let Some(area) = areas.get(index) {
-            render_panel(
-                frame,
-                *area,
-                *id,
-                app.panel(*id),
-                *id == app.active_panel(),
-                app.show_hidden(),
-                theme,
-            );
+            render_panel(frame, *area, *id, app, theme);
         }
     }
 
@@ -39,15 +33,10 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
     }
 }
 
-fn render_panel(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    id: PanelId,
-    panel: &Panel,
-    active: bool,
-    show_hidden: bool,
-    theme: Theme,
-) {
+fn render_panel(frame: &mut Frame<'_>, area: Rect, id: PanelId, app: &App, theme: Theme) {
+    let panel = app.panel(id);
+    let active = id == app.active_panel();
+    let show_hidden = app.show_hidden();
     let block = Block::default()
         .borders(Borders::ALL)
         .title(format!(" {} ", id.title()))
@@ -73,19 +62,16 @@ fn render_panel(
         return;
     }
 
+    let slots = columns::layout(inner.width.saturating_sub(2), app.columns());
     let items: Vec<ListItem<'_>> = visible[start..end]
         .iter()
         .map(|entry| {
-            let mut spans = vec![if panel.is_marked(&entry.name) {
-                Span::styled("* ", theme.mark_style())
-            } else {
-                Span::raw("  ")
-            }];
-            spans.push(Span::styled(
-                entry.name.as_str(),
-                theme.entry_style(entry.kind),
-            ));
-            ListItem::new(Line::from(spans))
+            ListItem::new(entry_line(
+                entry,
+                panel.is_marked(&entry.name),
+                &slots,
+                theme,
+            ))
         })
         .collect();
 
@@ -101,6 +87,53 @@ fn render_panel(
     frame.render_stateful_widget(list, inner, &mut state);
 }
 
+fn entry_line(
+    entry: &PanelEntry,
+    marked: bool,
+    slots: &[ColumnSlot],
+    theme: Theme,
+) -> Line<'static> {
+    let mut spans = vec![if marked {
+        Span::styled("* ", theme.mark_style())
+    } else {
+        Span::raw("  ")
+    }];
+
+    let last = slots.len().saturating_sub(1);
+    for (index, slot) in slots.iter().enumerate() {
+        match slot.column {
+            Column::Name => spans.push(Span::styled(
+                columns::fit(&entry.name, slot.width),
+                theme.entry_style(entry.kind),
+            )),
+            Column::Size => {
+                let label = entry
+                    .size
+                    .map_or_else(|| "-".to_owned(), columns::size_label);
+                spans.push(Span::raw(format!(
+                    "{label:>width$}",
+                    width = usize::from(slot.width)
+                )));
+            }
+            Column::Date => {
+                let label = entry
+                    .modified
+                    .map_or_else(|| "-".to_owned(), columns::date_label);
+                spans.push(Span::raw(format!(
+                    "{label:<width$}",
+                    width = usize::from(slot.width)
+                )));
+            }
+        }
+
+        if index != last {
+            spans.push(Span::raw(" "));
+        }
+    }
+
+    Line::from(spans)
+}
+
 fn placeholder(panel: &Panel, show_hidden: bool) -> Paragraph<'static> {
     let lines = if panel.entries().is_empty() {
         vec![
@@ -108,14 +141,18 @@ fn placeholder(panel: &Panel, show_hidden: bool) -> Paragraph<'static> {
             Line::from("Directory loading arrives in stage 2."),
             Line::from("Tab switches panels; Esc quits."),
         ]
-    } else if panel.visible_len(show_hidden) == 0 {
+    } else if !show_hidden && panel.entries().iter().all(|entry| entry.is_hidden()) {
         vec![
             Line::from("All entries are hidden."),
             Line::from("Alt+H shows hidden files."),
             Line::from("Tab switches panels; Esc quits."),
         ]
     } else {
-        Vec::new()
+        vec![
+            Line::from("No entries match the filter."),
+            Line::from("Ctrl+F edits it; Esc in the prompt cancels."),
+            Line::from("Tab switches panels; Esc quits."),
+        ]
     };
 
     Paragraph::new(lines).wrap(Wrap { trim: true })
@@ -124,6 +161,22 @@ fn placeholder(panel: &Panel, show_hidden: bool) -> Paragraph<'static> {
 fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
     let id = app.active_panel();
     let panel = app.panel(id);
+
+    if app.filter_editing() {
+        let spans = vec![
+            Span::styled(format!(" {} ", id.title()), theme.panel_title_style(true)),
+            Span::styled(" Filter: ", theme.panel_title_style(true)),
+            Span::raw(panel.filter().to_owned()),
+            Span::raw("_"),
+            Span::raw(format!(
+                "  {} match · Enter apply · Esc cancel",
+                panel.visible_len(app.show_hidden())
+            )),
+        ];
+
+        return Paragraph::new(Line::from(spans));
+    }
+
     let visible = panel.visible_len(app.show_hidden());
     let position = if visible == 0 {
         "0/0".to_owned()
@@ -144,12 +197,16 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
         spans.push(Span::raw(" · hidden shown"));
     }
 
+    spans.push(Span::raw(format!(" · sort {}", panel.sort_key().label())));
+
+    if !panel.filter().is_empty() {
+        spans.push(Span::raw(format!(" · filter \"{}\"", panel.filter())));
+    }
+
     if let Some(notice) = app.notice() {
         spans.push(Span::styled(format!("  {notice}"), theme.notice_style()));
     } else {
-        spans.push(Span::raw(
-            "  Tab panel · Space mark · Alt+H hidden · Esc quit",
-        ));
+        spans.push(Span::raw("  Space mark · Alt+S sort · Ctrl+F filter"));
     }
 
     Paragraph::new(Line::from(spans))
@@ -164,6 +221,8 @@ mod tests {
     use rcommander_config::Action;
 
     use super::*;
+    use crate::app::ShellOptions;
+    use crate::input::FilterInput;
     use crate::panel::PanelEntry;
     use crate::theme::EntryKind;
 
@@ -172,7 +231,11 @@ mod tests {
     const STATUS_ROW: u16 = HEIGHT - 1;
 
     fn draw(app: &App, theme: Theme) -> Buffer {
-        let backend = TestBackend::new(WIDTH, HEIGHT);
+        draw_sized(app, theme, WIDTH, HEIGHT)
+    }
+
+    fn draw_sized(app: &App, theme: Theme, width: u16, height: u16) -> Buffer {
+        let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal
             .draw(|frame| render(frame, app, theme))
@@ -384,7 +447,8 @@ mod tests {
         assert!(status.contains("Left"), "status: {status}");
         assert!(status.contains("2/3"), "status: {status}");
         assert!(status.contains("1 marked"), "status: {status}");
-        assert!(status.contains("Alt+H hidden"), "status: {status}");
+        assert!(status.contains("sort name"), "status: {status}");
+        assert!(status.contains("Ctrl+F filter"), "status: {status}");
     }
 
     #[test]
@@ -422,5 +486,155 @@ mod tests {
         assert!(rendered.contains("file49"), "buffer: {rendered}");
         assert!(!rendered.contains("file00"), "buffer: {rendered}");
         assert!(row_text(&buffer, STATUS_ROW).contains("50/50"));
+    }
+
+    #[test]
+    fn entries_render_in_sorted_order_with_directories_first() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            PanelEntry::new("beta.txt", EntryKind::Regular),
+            PanelEntry::new("zdir", EntryKind::Directory),
+            PanelEntry::new("Alpha.txt", EntryKind::Regular),
+        ]);
+
+        let buffer = draw(&app, Theme::new(true));
+
+        let (_, dir_y) = position_of(&buffer, "zdir");
+        let (_, alpha_y) = position_of(&buffer, "Alpha.txt");
+        let (_, beta_y) = position_of(&buffer, "beta.txt");
+
+        assert!(dir_y < alpha_y, "directories belong first");
+        assert!(alpha_y < beta_y, "names are sorted case-insensitively");
+    }
+
+    #[test]
+    fn size_and_date_columns_render_known_metadata() {
+        let mut app = App::with_options(ShellOptions {
+            columns: vec![Column::Name, Column::Size, Column::Date],
+            ..ShellOptions::default()
+        });
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            PanelEntry::new("report", EntryKind::Regular)
+                .with_size(1536)
+                .with_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_709_210_040),
+                ),
+        ]);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("report"), "buffer: {rendered}");
+        assert!(rendered.contains("1.5 KiB"), "buffer: {rendered}");
+        assert!(rendered.contains("2024-02-29 12:34"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn missing_metadata_is_rendered_as_a_dash() {
+        let mut app = App::with_options(ShellOptions {
+            columns: vec![Column::Name, Column::Size, Column::Date],
+            ..ShellOptions::default()
+        });
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![PanelEntry::new("nodata", EntryKind::Regular)]);
+
+        let buffer = draw(&app, Theme::new(true));
+        let row = row_text(&buffer, 1);
+
+        assert!(row.contains("nodata"), "row: {row}");
+        assert!(row.matches('-').count() >= 2, "row: {row}");
+    }
+
+    #[test]
+    fn configuring_name_only_hides_metadata_columns() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            PanelEntry::new("report", EntryKind::Regular)
+                .with_size(1536)
+                .with_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_709_210_040),
+                ),
+        ]);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("report"), "buffer: {rendered}");
+        assert!(!rendered.contains("1.5 KiB"), "buffer: {rendered}");
+        assert!(!rendered.contains("2024-02-29"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn narrow_panels_drop_metadata_columns_before_the_name() {
+        let mut app = App::with_options(ShellOptions {
+            columns: vec![Column::Name, Column::Size, Column::Date],
+            ..ShellOptions::default()
+        });
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            PanelEntry::new("report", EntryKind::Regular).with_size(1536),
+        ]);
+
+        let buffer = draw_sized(&app, Theme::new(true), 30, 10);
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("report"), "buffer: {rendered}");
+        assert!(!rendered.contains("1.5 KiB"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn sort_indicator_reflects_the_cycle() {
+        let mut app = app_with(&["one"]);
+        app.handle_action(Action::CycleSort);
+
+        let buffer = draw(&app, Theme::new(true));
+
+        assert!(row_text(&buffer, STATUS_ROW).contains("sort size"));
+    }
+
+    #[test]
+    fn filter_prompt_replaces_the_status_line() {
+        let mut app = app_with(&["alpha", "beta"]);
+        app.handle_action(Action::QuickFilter);
+        app.handle_filter_input(FilterInput::Char('b'));
+
+        let buffer = draw(&app, Theme::new(true));
+        let status = row_text(&buffer, STATUS_ROW);
+
+        assert!(status.contains("Filter:"), "status: {status}");
+        assert!(status.contains("b_"), "status: {status}");
+        assert!(status.contains("1 match"), "status: {status}");
+        assert!(status.contains("Enter apply"), "status: {status}");
+    }
+
+    #[test]
+    fn applied_filter_limits_rows_and_is_shown_in_the_status_line() {
+        let mut app = app_with(&["alpha", "beta"]);
+        app.handle_action(Action::QuickFilter);
+        app.handle_filter_input(FilterInput::Char('b'));
+        app.handle_filter_input(FilterInput::Confirm);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+        let status = row_text(&buffer, STATUS_ROW);
+
+        assert!(rendered.contains("beta"), "buffer: {rendered}");
+        assert!(!rendered.contains("alpha"), "buffer: {rendered}");
+        assert!(status.contains("filter \"b\""), "status: {status}");
+    }
+
+    #[test]
+    fn filter_without_matches_explains_the_empty_panel() {
+        let mut app = app_with(&["alpha", "beta"]);
+        app.handle_action(Action::QuickFilter);
+        app.handle_filter_input(FilterInput::Char('z'));
+        app.handle_filter_input(FilterInput::Confirm);
+
+        let buffer = draw(&app, Theme::new(true));
+
+        assert!(
+            text(&buffer).contains("No entries match the filter."),
+            "buffer: {}",
+            text(&buffer)
+        );
     }
 }

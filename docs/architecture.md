@@ -86,10 +86,13 @@ jsou normalizované, viz ADR-015.
 `ratatui` 0.29 s crossterm backendem. Vrstvy:
 
 - `app.rs` — čistý stav (`App`): dva panely, aktivní panel, přepínač skrytých
-  souborů, příznak ukončení a oznámení; akce z keymapy a události myši mění
-  stav bez terminálu;
+  souborů, příznak ukončení, oznámení a režim úprav rychlého filtru; akce
+  z keymapy a události myši mění stav bez terminálu;
 - `panel.rs` — `PanelId` a view model `Panel`/`PanelEntry` s kurzorem,
-  scrollem a značkami; výpis adresáře doplní `fs-local` v etapě 2;
+  scrollem, značkami, řazením a filtrem; metadata jsou volitelná a výpis
+  adresáře je doplní `fs-local` v etapě 2;
+- `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
+  a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
   vnitřní oblast, mapování řádku na index položky);
 - `theme.rs` — `Theme` s pojmenovanými ANSI barvami a `NO_COLOR`; `EntryKind`
@@ -107,11 +110,19 @@ viditelný. `Space` označuje podle jména, takže výběr přežije změnu vidi
 `Alt+H` přepíná skryté soubory v obou panelech; skrytý je název s tečkou na
 začátku kromě `.` a `..`. Levé tlačítko myši aktivuje panel a vybere kliknutý
 řádek, kolečko posouvá panel pod ukazatelem. Spodní řádek zobrazuje aktivní
-panel, pozici, značky a nápovědu; zadávání příkazů je funkce 165 (etapa 8).
+panel, pozici, značky, řazení, filtr a nápovědu; zadávání příkazů je funkce 165
+(etapa 8).
+
+Řazení (`Alt+S`) cyklí aktivní panel mezi názvem, velikostí, datem a příponou;
+adresáře jsou vždy první a chybějící metadata na konci. `columns.rs` počítá
+sloupce podle `panels.columns` (`name` vždy, `size` a `date` volitelně) a při
+úzkém panelu volitelné sloupce od konce zahazuje. Rychlý filtr (`Ctrl+F`) je
+případově necitlivý podřetězec názvu a nemění zdrojová data; v režimu úprav
+`Enter` filtr ponechá, `Esc` vymaže a ukončí, `Ctrl+C` ukončí vždy.
 
 TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
 sekvencí. `Esc` ukončuje aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončuje
-vždy. Podrobnosti a důvody: ADR-016 a ADR-017.
+vždy. Podrobnosti a důvody: ADR-016, ADR-017 a ADR-018.
 
 ## Konfigurace a reload
 

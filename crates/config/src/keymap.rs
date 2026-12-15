@@ -289,6 +289,10 @@ pub enum Action {
     ToggleSelection,
     /// Show or hide entries whose name starts with a dot (feature 006).
     ToggleHidden,
+    /// Cycle the sort key of the active panel (feature 007).
+    CycleSort,
+    /// Start the quick filter for the active panel (feature 009).
+    QuickFilter,
     /// Open the command palette (feature 003).
     CommandPalette,
     /// Create an empty file (feature 027).
@@ -311,6 +315,8 @@ impl fmt::Display for Action {
             Self::ParentDirectory => "parent directory",
             Self::ToggleSelection => "toggle selection",
             Self::ToggleHidden => "toggle hidden files",
+            Self::CycleSort => "cycle sort",
+            Self::QuickFilter => "quick filter",
             Self::CommandPalette => "command palette",
             Self::CreateFile => "create file",
             Self::Cancel => "cancel",
@@ -431,6 +437,14 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('h')),
                 action: Action::ToggleHidden,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('s')),
+                action: Action::CycleSort,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::CTRL, Key::Char('f')),
+                action: Action::QuickFilter,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('p')),
@@ -751,6 +765,11 @@ mod tests {
             keymap.action_for(&chord("Alt+H")),
             Some(Action::ToggleHidden)
         );
+        assert_eq!(keymap.action_for(&chord("Alt+S")), Some(Action::CycleSort));
+        assert_eq!(
+            keymap.action_for(&chord("Ctrl+F")),
+            Some(Action::QuickFilter)
+        );
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
@@ -803,7 +822,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 14);
+        assert_eq!(keymap.bindings().len(), 16);
     }
 
     #[test]

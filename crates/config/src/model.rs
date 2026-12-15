@@ -55,6 +55,7 @@ impl Config {
 
     /// Checks semantic rules that TOML deserialization alone cannot enforce.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        self.panels.validate()?;
         self.external.validate()?;
         self.transfers.validate()?;
         self.keymap()?;
@@ -86,6 +87,20 @@ impl Config {
             .bind_str(&self.keybindings.toggle_hidden, Action::ToggleHidden)
             .map_err(|source| ConfigError::Keymap {
                 field: "keybindings.toggle_hidden".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.cycle_sort, Action::CycleSort)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.cycle_sort".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.quick_filter, Action::QuickFilter)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.quick_filter".to_owned(),
                 source,
             })?;
 
@@ -121,6 +136,36 @@ pub struct Panels {
     pub layout: Layout,
     /// Default sort order of both panels.
     pub sort_by: SortKey,
+    /// Columns shown in each panel, in display order (feature 008).
+    pub columns: Vec<Column>,
+}
+
+impl Panels {
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.columns.is_empty() {
+            return Err(ConfigError::invalid(
+                "panels.columns",
+                "must contain at least \"name\"",
+            ));
+        }
+
+        if !self.columns.contains(&Column::Name) {
+            return Err(ConfigError::invalid(
+                "panels.columns",
+                "must contain \"name\" so entries can be identified",
+            ));
+        }
+
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(duplicate) = self.columns.iter().find(|column| !seen.insert(**column)) {
+            return Err(ConfigError::invalid(
+                "panels.columns",
+                format!("duplicate column \"{duplicate}\""),
+            ));
+        }
+
+        Ok(())
+    }
 }
 
 impl Default for Panels {
@@ -128,6 +173,7 @@ impl Default for Panels {
         Self {
             layout: Layout::Dual,
             sort_by: SortKey::Name,
+            columns: vec![Column::Name],
         }
     }
 }
@@ -141,10 +187,11 @@ pub enum Layout {
 }
 
 /// Supported panel sort keys (feature 007).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortKey {
     /// Sort by file name.
+    #[default]
     Name,
     /// Sort by size.
     Size,
@@ -152,6 +199,53 @@ pub enum SortKey {
     Date,
     /// Sort by file extension.
     Extension,
+}
+
+impl SortKey {
+    /// Next sort key in the cycle offered by the interface.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Size,
+            Self::Size => Self::Date,
+            Self::Date => Self::Extension,
+            Self::Extension => Self::Name,
+        }
+    }
+
+    /// Lowercase label used in configuration and the status line.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Size => "size",
+            Self::Date => "date",
+            Self::Extension => "extension",
+        }
+    }
+}
+
+/// One column shown in a panel (feature 008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Column {
+    /// Entry name; every panel must show it.
+    Name,
+    /// Size in bytes, rendered human readable when metadata is available.
+    Size,
+    /// Modification time.
+    Date,
+}
+
+impl std::fmt::Display for Column {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Name => "name",
+            Self::Size => "size",
+            Self::Date => "date",
+        };
+        formatter.write_str(name)
+    }
 }
 
 /// Key bindings and profile selection (features 150–154).
@@ -166,6 +260,10 @@ pub struct Keybindings {
     pub create_file: String,
     /// Key chord toggling hidden files in panels (feature 006).
     pub toggle_hidden: String,
+    /// Key chord cycling the sort key of the active panel (feature 007).
+    pub cycle_sort: String,
+    /// Key chord starting the quick filter (feature 009).
+    pub quick_filter: String,
 }
 
 impl Default for Keybindings {
@@ -176,6 +274,8 @@ impl Default for Keybindings {
             command_palette: "Ctrl+P".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
+            cycle_sort: "Alt+S".to_owned(),
+            quick_filter: "Ctrl+F".to_owned(),
         }
     }
 }
@@ -312,7 +412,10 @@ mod tests {
         assert!(config.general.confirm_delete);
         assert_eq!(config.panels.layout, Layout::Dual);
         assert_eq!(config.panels.sort_by, SortKey::Name);
+        assert_eq!(config.panels.columns, vec![Column::Name]);
         assert_eq!(config.keybindings.profile, KeyProfile::Default);
+        assert_eq!(config.keybindings.cycle_sort, "Alt+S");
+        assert_eq!(config.keybindings.quick_filter, "Ctrl+F");
         assert_eq!(config.transfers.concurrency, 2);
         assert_eq!(
             config.external.editor,
@@ -346,11 +449,15 @@ mod tests {
             [panels]
             layout = "dual"
             sort_by = "extension"
+            columns = ["name", "size", "date"]
 
             [keybindings]
             profile = "mc"
             command_palette = "Ctrl+P"
             create_file = "Ctrl+N"
+            toggle_hidden = "Alt+H"
+            cycle_sort = "Alt+S"
+            quick_filter = "Ctrl+F"
 
             [external]
             editor = ["micro", "{path}"]
@@ -363,6 +470,10 @@ mod tests {
         assert!(config.general.show_hidden);
         assert!(!config.general.confirm_delete);
         assert_eq!(config.panels.sort_by, SortKey::Extension);
+        assert_eq!(
+            config.panels.columns,
+            vec![Column::Name, Column::Size, Column::Date]
+        );
         assert_eq!(config.keybindings.profile, KeyProfile::Mc);
         assert_eq!(config.external.editor, vec!["micro", "{path}"]);
         assert_eq!(config.transfers.concurrency, 4);
@@ -374,6 +485,54 @@ mod tests {
 
         assert!(message.contains("show_hiden"), "message: {message}");
         assert!(message.contains("unknown field"), "message: {message}");
+    }
+
+    #[test]
+    fn empty_columns_are_rejected() {
+        let message = parse_error("[panels]\ncolumns = []\n");
+
+        assert!(message.contains("panels.columns"), "message: {message}");
+        assert!(message.contains("name"), "message: {message}");
+    }
+
+    #[test]
+    fn columns_without_name_are_rejected() {
+        let message = parse_error("[panels]\ncolumns = [\"size\", \"date\"]\n");
+
+        assert!(message.contains("panels.columns"), "message: {message}");
+        assert!(message.contains("name"), "message: {message}");
+    }
+
+    #[test]
+    fn duplicate_columns_are_rejected() {
+        let message = parse_error("[panels]\ncolumns = [\"name\", \"size\", \"size\"]\n");
+
+        assert!(message.contains("panels.columns"), "message: {message}");
+        assert!(message.contains("duplicate column"), "message: {message}");
+    }
+
+    #[test]
+    fn unknown_column_is_rejected() {
+        let message = parse_error("[panels]\ncolumns = [\"name\", \"permissions\"]\n");
+
+        assert!(message.contains("permissions"), "message: {message}");
+        assert!(message.contains("unknown variant"), "message: {message}");
+    }
+
+    #[test]
+    fn sort_keys_cycle_through_all_four() {
+        let mut key = SortKey::Name;
+
+        for expected in [
+            SortKey::Size,
+            SortKey::Date,
+            SortKey::Extension,
+            SortKey::Name,
+        ] {
+            key = key.next();
+            assert_eq!(key, expected);
+            assert_eq!(key.label(), expected.label());
+        }
     }
 
     #[test]
@@ -559,13 +718,15 @@ mod tests {
     #[test]
     fn configured_chords_override_the_defaults() {
         let config = parse(
-            "[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\ntoggle_hidden = \"Alt+.\"\n",
+            "[keybindings]\ncommand_palette = \"Ctrl+K\"\ncreate_file = \"Ctrl+O\"\ntoggle_hidden = \"Alt+.\"\ncycle_sort = \"Alt+O\"\nquick_filter = \"Ctrl+G\"\n",
         );
 
         let keymap = config.keymap().expect("valid keymap");
         let palette: crate::KeyChord = "Ctrl+K".parse().expect("parses");
         let create: crate::KeyChord = "Ctrl+O".parse().expect("parses");
         let hidden: crate::KeyChord = "Alt+.".parse().expect("parses");
+        let sort: crate::KeyChord = "Alt+O".parse().expect("parses");
+        let filter: crate::KeyChord = "Ctrl+G".parse().expect("parses");
         let old_palette: crate::KeyChord = "Ctrl+P".parse().expect("parses");
 
         assert_eq!(
@@ -577,7 +738,21 @@ mod tests {
             keymap.action_for(&hidden),
             Some(crate::Action::ToggleHidden)
         );
+        assert_eq!(keymap.action_for(&sort), Some(crate::Action::CycleSort));
+        assert_eq!(keymap.action_for(&filter), Some(crate::Action::QuickFilter));
         assert_eq!(keymap.action_for(&old_palette), None);
+    }
+
+    #[test]
+    fn quick_filter_conflict_is_reported_with_its_field() {
+        let message = parse_error("[keybindings]\nquick_filter = \"Tab\"\n");
+
+        assert!(
+            message.contains("keybindings.quick_filter"),
+            "message: {message}"
+        );
+        assert!(message.contains("already bound"), "message: {message}");
+        assert!(message.contains("switch panel"), "message: {message}");
     }
 
     #[test]

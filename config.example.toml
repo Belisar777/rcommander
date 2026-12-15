@@ -23,6 +23,9 @@ confirm_delete = true
 layout = "dual"
 # Řazení: name | size | date | extension.
 sort_by = "name"
+# Sloupce panelu v pořadí zobrazení (funkce 008). "name" musí být vždy
+# přítomné; "size" a "date" se zobrazí, jen když se do šířky panelu vejdou.
+columns = ["name", "size", "date"]
 
 [keybindings]
 # Profil kláves: default | mc (profil mc smí používat F1–F10).
@@ -35,6 +38,10 @@ command_palette = "Ctrl+P"
 create_file = "Ctrl+N"
 # Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
 toggle_hidden = "Alt+H"
+# Cyklení řazení aktivního panelu: name → size → date → extension.
+cycle_sort = "Alt+S"
+# Rychlé filtrování podle podřetězce názvu (Ctrl+F).
+quick_filter = "Ctrl+F"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).

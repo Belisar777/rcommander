@@ -20,6 +20,6 @@ pub use load::{
     default_config_path,
 };
 pub use model::{
-    Config, External, General, KeyProfile, Keybindings, Layout, MAX_CONCURRENCY, PATH_PLACEHOLDER,
-    Panels, SortKey, Transfers,
+    Column, Config, External, General, KeyProfile, Keybindings, Layout, MAX_CONCURRENCY,
+    PATH_PLACEHOLDER, Panels, SortKey, Transfers,
 };

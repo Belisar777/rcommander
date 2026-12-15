@@ -1,15 +1,37 @@
-//! Application state for the two-panel shell (features 001, 002, 004, 006).
+//! Application state for the two-panel shell (features 001, 002, 004, 006,
+//! 007, 008, 009).
 //!
-//! State is kept independent of the terminal so navigation, marking, panel
-//! switching and mouse handling can be tested without a real terminal and
-//! without blocking I/O.
+//! State is kept independent of the terminal so navigation, marking, sorting,
+//! quick filtering, panel switching and mouse handling can be tested without a
+//! real terminal and without blocking I/O.
 
 use ratatui::layout::Rect;
-use rcommander_config::Action;
+use rcommander_config::{Action, Column, SortKey};
 
 use crate::geometry;
-use crate::input::{PointerEvent, PointerKind};
+use crate::input::{FilterInput, PointerEvent, PointerKind};
 use crate::panel::{Motion, Panel, PanelId};
+
+/// Startup options derived from the configuration file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellOptions {
+    /// Show entries whose name starts with a dot.
+    pub show_hidden: bool,
+    /// Initial sort key for both panels (feature 007).
+    pub sort_by: SortKey,
+    /// Columns shown in both panels (feature 008).
+    pub columns: Vec<Column>,
+}
+
+impl Default for ShellOptions {
+    fn default() -> Self {
+        Self {
+            show_hidden: false,
+            sort_by: SortKey::Name,
+            columns: vec![Column::Name],
+        }
+    }
+}
 
 /// Interactive state independent of the terminal backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +39,8 @@ pub struct App {
     panels: [Panel; 2],
     active_panel: PanelId,
     show_hidden: bool,
+    columns: Vec<Column>,
+    filter_editing: bool,
     quitting: bool,
     notice: Option<String>,
 }
@@ -26,16 +50,37 @@ impl App {
     /// files filtered out.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_hidden_files(false)
+        Self::with_options(ShellOptions::default())
     }
 
     /// Creates the shell with an explicit hidden-file setting.
     #[must_use]
     pub fn with_hidden_files(show_hidden: bool) -> Self {
-        Self {
-            panels: [Panel::new(), Panel::new()],
-            active_panel: PanelId::Left,
+        Self::with_options(ShellOptions {
             show_hidden,
+            ..ShellOptions::default()
+        })
+    }
+
+    /// Creates the shell from validated startup options.
+    #[must_use]
+    pub fn with_options(options: ShellOptions) -> Self {
+        let mut columns = options.columns;
+        if !columns.contains(&Column::Name) {
+            columns.insert(0, Column::Name);
+        }
+
+        let mut panels = [Panel::new(), Panel::new()];
+        for panel in &mut panels {
+            panel.set_sort_key(options.sort_by, options.show_hidden);
+        }
+
+        Self {
+            panels,
+            active_panel: PanelId::Left,
+            show_hidden: options.show_hidden,
+            columns,
+            filter_editing: false,
             quitting: false,
             notice: None,
         }
@@ -57,6 +102,18 @@ impl App {
     #[must_use]
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// Columns shown in both panels (feature 008).
+    #[must_use]
+    pub fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
+    /// True while the user is typing into the quick filter (feature 009).
+    #[must_use]
+    pub fn filter_editing(&self) -> bool {
+        self.filter_editing
     }
 
     /// Reads a panel.
@@ -128,6 +185,8 @@ impl App {
                 self.notice = None;
             }
             Action::ToggleHidden => self.toggle_hidden(),
+            Action::CycleSort => self.cycle_sort(),
+            Action::QuickFilter => self.start_filter(),
             Action::Open => self.set_notice("Opening entries arrives in stage 2."),
             Action::ParentDirectory => {
                 self.set_notice("Parent directory navigation arrives in stage 2.")
@@ -138,6 +197,44 @@ impl App {
             Action::CreateFile => self.set_notice("Creating files arrives in a later stage."),
             Action::Cancel => self.quit(),
         }
+    }
+
+    /// Starts typing into the quick filter of the active panel.
+    pub fn start_filter(&mut self) {
+        self.filter_editing = true;
+        self.notice = None;
+    }
+
+    /// Applies one quick-filter keystroke.
+    ///
+    /// Returns false when the filter is not being edited, so the caller can
+    /// fall back to the configured keymap.
+    pub fn handle_filter_input(&mut self, input: FilterInput) -> bool {
+        if !self.filter_editing {
+            return false;
+        }
+
+        let show_hidden = self.show_hidden;
+
+        match input {
+            FilterInput::Char(character) => {
+                let mut filter = self.panel(self.active_panel).filter().to_owned();
+                filter.push(character);
+                self.active_panel_mut().set_filter(filter, show_hidden);
+            }
+            FilterInput::Backspace => {
+                let mut filter = self.panel(self.active_panel).filter().to_owned();
+                filter.pop();
+                self.active_panel_mut().set_filter(filter, show_hidden);
+            }
+            FilterInput::Confirm => self.filter_editing = false,
+            FilterInput::Cancel => {
+                self.filter_editing = false;
+                self.active_panel_mut().clear_filter(show_hidden);
+            }
+        }
+
+        true
     }
 
     /// Applies a pointer event from the terminal.
@@ -190,6 +287,13 @@ impl App {
         for panel in &mut self.panels {
             panel.reconcile(self.show_hidden);
         }
+        self.notice = None;
+    }
+
+    fn cycle_sort(&mut self) {
+        let show_hidden = self.show_hidden;
+        let next = self.active_panel_mut().sort_key().next();
+        self.active_panel_mut().set_sort_key(next, show_hidden);
         self.notice = None;
     }
 
@@ -483,5 +587,108 @@ mod tests {
 
         assert!(app.panel(PanelId::Left).is_empty(false));
         assert_eq!(app.panel(PanelId::Right).visible_len(false), 1);
+    }
+
+    #[test]
+    fn options_configure_sorting_columns_and_hidden_files() {
+        let app = App::with_options(ShellOptions {
+            show_hidden: true,
+            sort_by: SortKey::Size,
+            columns: vec![Column::Size, Column::Name],
+        });
+
+        assert!(app.show_hidden());
+        assert_eq!(app.columns(), &[Column::Size, Column::Name]);
+        assert_eq!(app.panel(PanelId::Left).sort_key(), SortKey::Size);
+        assert_eq!(app.panel(PanelId::Right).sort_key(), SortKey::Size);
+    }
+
+    #[test]
+    fn name_column_is_always_available_even_from_partial_options() {
+        let app = App::with_options(ShellOptions {
+            columns: vec![Column::Size],
+            ..ShellOptions::default()
+        });
+
+        assert_eq!(app.columns(), &[Column::Name, Column::Size]);
+    }
+
+    #[test]
+    fn cycle_sort_changes_only_the_active_panel() {
+        let mut app = app_with(3);
+
+        app.handle_action(Action::CycleSort);
+
+        assert_eq!(app.panel(PanelId::Left).sort_key(), SortKey::Size);
+        assert_eq!(app.panel(PanelId::Right).sort_key(), SortKey::Name);
+
+        app.handle_action(Action::SwitchPanel);
+        app.handle_action(Action::CycleSort);
+
+        assert_eq!(app.panel(PanelId::Left).sort_key(), SortKey::Size);
+        assert_eq!(app.panel(PanelId::Right).sort_key(), SortKey::Size);
+    }
+
+    #[test]
+    fn quick_filter_edits_then_keeps_the_filter() {
+        let mut app = app_with(3);
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            PanelEntry::new("alpha", EntryKind::Regular),
+            PanelEntry::new("beta", EntryKind::Regular),
+            PanelEntry::new("gamma", EntryKind::Regular),
+        ]);
+
+        app.handle_action(Action::QuickFilter);
+        assert!(app.filter_editing());
+
+        assert!(app.handle_filter_input(FilterInput::Char('a')));
+        assert!(app.handle_filter_input(FilterInput::Char('m')));
+        assert_eq!(app.panel(PanelId::Left).filter(), "am");
+
+        assert!(app.handle_filter_input(FilterInput::Backspace));
+        assert_eq!(app.panel(PanelId::Left).filter(), "a");
+        assert_eq!(app.panel(PanelId::Left).visible_len(app.show_hidden()), 3);
+
+        assert!(app.handle_filter_input(FilterInput::Confirm));
+        assert!(!app.filter_editing());
+        assert_eq!(app.panel(PanelId::Left).filter(), "a");
+    }
+
+    #[test]
+    fn cancelling_the_filter_clears_it_without_quitting() {
+        let mut app = app_with(3);
+        app.handle_action(Action::QuickFilter);
+        app.handle_filter_input(FilterInput::Char('x'));
+
+        assert!(app.handle_filter_input(FilterInput::Cancel));
+
+        assert!(!app.filter_editing());
+        assert_eq!(app.panel(PanelId::Left).filter(), "");
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn quick_filter_only_affects_the_active_panel() {
+        let mut app = App::new();
+        for id in PanelId::ALL {
+            app.panel_mut(id).set_entries(vec![
+                PanelEntry::new("alpha", EntryKind::Regular),
+                PanelEntry::new("beta", EntryKind::Regular),
+            ]);
+        }
+
+        app.handle_action(Action::QuickFilter);
+        app.handle_filter_input(FilterInput::Char('b'));
+
+        assert_eq!(app.panel(PanelId::Left).visible_len(false), 1);
+        assert_eq!(app.panel(PanelId::Right).visible_len(false), 2);
+    }
+
+    #[test]
+    fn filter_input_is_ignored_when_not_editing() {
+        let mut app = app_with(1);
+
+        assert!(!app.handle_filter_input(FilterInput::Char('x')));
+        assert_eq!(app.panel(PanelId::Left).filter(), "");
     }
 }

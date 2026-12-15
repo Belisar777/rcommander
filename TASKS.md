@@ -197,11 +197,37 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
     placeholder.
 - Stav: **DONE**.
 
+### E1-T06 — Řazení, vlastní sloupce a rychlé filtrování
+
+- Funkce: 007, 008, 009.
+- Cíl: řadit položky view modelu panelu, zobrazovat konfigurovatelné sloupce
+  s metadaty a filtrovat viditelné položky bez zásahu do zdrojových dat.
+- Soubory: `crates/tui/src/{panel,columns,app,input,ui,lib}.rs`,
+  `crates/config/src/{keymap,model,lib}.rs`, `config.example.toml`,
+  `crates/config/tests/example_config.rs`, `crates/app/src/main.rs`.
+- Akceptace:
+  - klíče řazení `name`, `size`, `date`, `extension`; adresáře první, názvy
+    case-insensitive se stabilním pořadím při shodě, chybějící metadata na konci;
+  - `Alt+S` (`keybindings.cycle_sort`) cyklí řazení aktivního panelu a stavový
+    řádek ukazuje zvolený klíč;
+  - `panels.columns` obsahuje `name` právě jednou, žádné duplicity; výchozí
+    `[name]`; volitelné sloupce `size` a `date` se při úzkém panelu zahazují
+    od konce;
+  - velikost se formátuje binárně (`1.5 KiB`), datum UTC `YYYY-MM-DD HH:MM`,
+    chybějící hodnota `-`, ořez názvu respektuje Unicode šířku;
+  - rychlé filtrování `Ctrl+F` (`keybindings.quick_filter`) je case-insensitive
+    podřetězec názvu nad filtrem skrytých souborů; nemění `entries()`;
+  - režim úprav filtru: znaky/`Backspace` editují, `Enter` ponechá, `Esc`
+    vymaže a ukončí, `Ctrl+C` ukončí vždy; prázdný filtr nic nefiltruje;
+  - vykreslení přes `TestBackend` ověří pořadí, sloupce, úzký panel, prompt,
+    aktivní filtr, hlášku bez shod a indikátor řazení;
+  - bez souborového I/O a bez nových závislostí.
+- Stav: **DONE**.
+
 Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T06 | 007, 008, 009 | Řazení, vlastní sloupce, rychlé filtrování | TODO |
 | E1-T07 | 012, 013, 016 | Historie, oblíbené adresáře, informace o souboru | TODO |
 | E1-T08 | 003, 020 | Příkazová paleta s fuzzy hledáním, kontextová nabídka | TODO |
 | E1-T09 | 164 | TUI dialog konfigurace | TODO |

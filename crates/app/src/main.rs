@@ -8,7 +8,7 @@ use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 use rcommander_config::{Config, ConfigSource, ConfigStore, Keymap};
-use rcommander_tui::Theme;
+use rcommander_tui::{ShellOptions, Theme};
 use tracing_subscriber::util::SubscriberInitExt;
 
 mod cli;
@@ -94,7 +94,13 @@ fn run_interactive(config: &Config) -> ExitCode {
         "starting terminal user interface"
     );
 
-    match rcommander_tui::run(keymap, theme, config.general.show_hidden) {
+    let options = ShellOptions {
+        show_hidden: config.general.show_hidden,
+        sort_by: config.panels.sort_by,
+        columns: config.panels.columns.clone(),
+    };
+
+    match rcommander_tui::run(keymap, theme, options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(rcommander_tui::TuiError::NotATerminal) => print_stdout(&non_interactive_notice()),
         Err(error) => {

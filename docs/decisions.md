@@ -313,3 +313,54 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `app.rs` (akce, myš, hranice), `input.rs` (překlad kláves a myši),
   `ui.rs` (`TestBackend`: kurzor, značky, skryté položky, stavový řádek)
   a konfigurační testy `toggle_hidden`.
+
+## ADR-018 — Řazení, sloupce a rychlé filtrování
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 007, 008 a 009 potřebují řadit položky panelu, zobrazovat
+  metadata ve sloupcích a filtrovat seznam bez zásahu do zdrojových dat. Skutečná
+  metadata dodá `fs-local` až v etapě 2, takže řešení musí být čistě view model
+  testovatelný bez souborového I/O.
+- **Rozhodnutí:**
+  - řazení řeší `Panel::visible_entries(show_hidden)` nad uloženými
+    `PanelEntry`; akce `CycleSort` (`Alt+S`, `keybindings.cycle_sort`) cyklí
+    aktivní panel `Name → Size → Date → Extension`. Adresáře jsou vždy první,
+    názvy se porovnávají bez ohledu na velikost písmen s vazbou podle přesného
+    názvu, chybějící metadata jsou za známými hodnotami (velikost/datum vzestupně
+    podle hodnoty, `None` na konec). Při shodě rozhoduje původní pořadí, takže
+    řazení je stabilní;
+  - sloupce se konfigurují v `panels.columns` (`Column`: `name`, `size`, `date`;
+    výchozí `[name]`). `name` musí být přítomné právě jednou a žádný sloupec se
+    nesmí opakovat. Šířka názvu dostane zbytek, velikost 10 buněk, datum 16 buněk.
+    Při úzkém panelu se volitelné sloupce zahazují od konce, název zůstává.
+    Velikost se formátuje v binárních jednotkách (`1.5 KiB`), datum jako UTC
+    `YYYY-MM-DD HH:MM` ručním převodem bez nové závislosti; chybějící hodnota se
+    zobrazí jako `-`. Ořez názvu respektuje Unicode šířku;
+  - rychlé filtrování (`quick_filter`, výchozí `Ctrl+F`) je případově necitlivé
+    hledání podřetězce v názvu po aplikaci filtru skrytých souborů. Filtr je
+    uložený v panelu a nemění `entries()`; prázdný filtr nic nefiltruje.
+    Režim úprav filtru pohlcuje klávesy: znaky a `Backspace` upravují text,
+    `Enter` filtr ponechá a režim ukončí, `Esc` filtr vymaže a režim ukončí.
+    `Ctrl+C` ukončí aplikaci vždy, i v režimu filtru. Po každé změně se kurzor
+    zarovná na viditelné položky podle jména, pokud existují;
+  - výchozí vazby `cycle_sort = "Alt+S"` a `quick_filter = "Ctrl+F"` jsou
+    součástí keymapy a konflikt vazeb je chyba s názvem pole. Řazení platí jen
+    pro aktivní panel; stavový řádek ukazuje klíč řazení, aktivní filtr a v režimu
+    úprav prompt `Filter: …` s počtem shod;
+  - prázdný panel po filtru zobrazí poctivou hlášku „No entries match the
+    filter.“, nikoli falešná data.
+- **Důvod:** panely zůstávají čistým, testovatelným view modelem; řazení,
+  sloupce ani filtr nemění data a nevyžadují novou závislost.
+- **Důsledky / omezení:** metadata (`size`, `modified`, `kind`) jsou zatím jen
+  volitelné hodnoty view modelu, skutečné je naplní `fs-local` v etapě 2. Řazení
+  aktuálně neukládá volbu do konfigurace (pouze výchozí `sort_by` při startu).
+  Datum je zobrazeno v UTC, protože lokální časová zóna by vyžadovala další
+  závislost; formát se může v pozdější etapě změnit. Klávesy v režimu filtru jsou
+  pohlceny, takže přepínání panelů je nutné provést až po ukončení úprav filtru.
+- **Testy:** `crates/config` (validace sloupců, výchozí vazby, počet vazeb),
+  `crates/tui/src/panel.rs` (každý klíč, stabilita, chybějící metadata, filtr,
+  Unicode), `columns.rs` (šířky, ořez, formát velikosti a data), `input.rs`
+  (překlad filtrů), `app.rs` (cyklus řazení, úpravy filtru, kurzor),
+  `ui.rs` (`TestBackend`: pořadí, sloupce, úzký panel, prompt, filtr, indikátor
+  řazení).

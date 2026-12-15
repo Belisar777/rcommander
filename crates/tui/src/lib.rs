@@ -1,11 +1,12 @@
 //! Terminal user interface for rcommander.
 //!
-//! Stage 1 provides the two-panel shell (features 001, 002, 005, 006, 010 and
-//! 022): terminal initialization with guaranteed restoration, a pure render
-//! function, terminal-derived colors honoring `NO_COLOR`, keyboard navigation,
-//! marking, a status line, mouse clicks and wheel scrolling, and a hidden-file
-//! toggle. Directory listings, file operations and the command palette arrive
-//! in later stages.
+//! Stage 1 provides the two-panel shell (features 001, 002, 005, 006, 007,
+//! 008, 009, 010 and 022): terminal initialization with guaranteed
+//! restoration, a pure render function, terminal-derived colors honoring
+//! `NO_COLOR`, keyboard navigation, marking, a status line, mouse clicks and
+//! wheel scrolling, a hidden-file toggle, sorting, configurable columns and a
+//! quick filter. Directory listings, file operations and the command palette
+//! arrive in later stages.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
@@ -24,14 +25,15 @@ use rcommander_config::Keymap;
 use thiserror::Error;
 
 pub mod app;
+pub mod columns;
 pub mod geometry;
 pub mod input;
 pub mod panel;
 pub mod theme;
 pub mod ui;
 
-pub use app::App;
-pub use input::{PointerEvent, PointerKind};
+pub use app::{App, ShellOptions};
+pub use input::{FilterInput, PointerEvent, PointerKind};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
 pub use theme::{EntryKind, Theme};
 
@@ -65,7 +67,7 @@ impl From<std::io::Error> for TuiError {
 /// The terminal is restored on normal return, on I/O errors and through the
 /// panic hook installed by `ratatui::try_init`. Mouse capture is disabled on
 /// every exit path as well.
-pub fn run(keymap: Keymap, theme: Theme, show_hidden: bool) -> Result<(), TuiError> {
+pub fn run(keymap: Keymap, theme: Theme, options: ShellOptions) -> Result<(), TuiError> {
     if !std::io::stdout().is_terminal() {
         return Err(TuiError::NotATerminal);
     }
@@ -80,7 +82,7 @@ pub fn run(keymap: Keymap, theme: Theme, show_hidden: bool) -> Result<(), TuiErr
     };
     install_panic_hook(mouse_enabled);
 
-    let result = event_loop(&mut terminal, &keymap, theme, show_hidden);
+    let result = event_loop(&mut terminal, &keymap, theme, options);
 
     if mouse_enabled {
         disable_mouse();
@@ -93,9 +95,9 @@ fn event_loop(
     terminal: &mut DefaultTerminal,
     keymap: &Keymap,
     theme: Theme,
-    show_hidden: bool,
+    options: ShellOptions,
 ) -> Result<(), TuiError> {
-    let mut app = App::with_hidden_files(show_hidden);
+    let mut app = App::with_options(options);
 
     loop {
         app.set_viewport(viewport(terminal)?);
@@ -109,6 +111,13 @@ fn event_loop(
             Event::Key(key) => {
                 if is_force_quit(&key) {
                     app.quit();
+                    continue;
+                }
+
+                if app.filter_editing() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_filter_input(input);
+                    }
                     continue;
                 }
 
