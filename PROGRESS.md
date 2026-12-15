@@ -2,79 +2,89 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 0 — Kostra (**DONE**, čeká na schválení pokračování).
-- **Poslední dokončený úkol:** E0-T06 (CI) a ověřovací brána E0.
-- **Etapa 1 zatím nezačata** — podle `AGENTS.md` §11/§12 vyžaduje schválení.
+- **Etapa:** 1 — TUI + konfigurace (**IN_PROGRESS**).
+- **Poslední dokončený úkol:** E1-T01 — schéma TOML, výchozí hodnoty a validace.
+- **Další úkol:** E1-T02 — načtení konfigurace z XDG cesty, diagnostika a reload.
+- **Stav etapy:** rozpracovaná; TUI, keymap a paleta zatím neexistují.
 
 ## 2. Dokončeno
 
+### Etapa 0 — Kostra
+
 | Úkol | Výstup |
 |---|---|
-| E0-T01 | Workspace `Cargo.toml` s resolverem 3, edition 2024, MSRV 1.85 a devíti crates: `core`, `fs-local`, `fs-remote`, `archive`, `rename`, `search`, `config`, `tui`, `app`. |
-| E0-T02 | `rcommander-core`: `CoreError` (I/O s cestou a `source()`, `Unsupported`, `Config`, `Refused`), alias `Result<T>`, 4 unit testy. |
-| E0-T03 | Binárka `rcommander`: `--help`, `--version`, poctivé oznámení skeletonu, exit 2 pro neznámý argument, ne-UTF8 argument bez paniky; logování `tracing` do stderr s `RUST_LOG`; 8 unit + 4 integrační testy. |
-| E0-T04 | `.gitignore`, `README.md`, `config.example.toml`, `TASKS.md`, `PROGRESS.md`, `docs/architecture.md`, `docs/decisions.md` (ADR-001…ADR-010). |
-| E0-T05 | `tests/fixtures/sample.txt` + `README.md` s pravidly; 4 testy ověřující existenci, obsah, kopii do `tempfile` a chybový stav chybějící fixture. |
-| E0-T06 | `.github/workflows/ci.yml`: fmt, check, clippy `-D warnings`, test, release build. |
+| E0-T01 | Workspace s devíti crates odpovídajícími `SPEC.md` §4. |
+| E0-T02 | `CoreError` s kontextem cesty a `source()`, alias `Result<T>`. |
+| E0-T03 | Binárka `rcommander`: `--help`, `--version`, poctivé oznámení skeletonu, exit 2 pro neznámý argument, logování `tracing`. |
+| E0-T04 | `.gitignore`, `README.md`, `config.example.toml`, `TASKS.md`, `PROGRESS.md`, `docs/architecture.md`, `docs/decisions.md`. |
+| E0-T05 | Fixtures `tests/fixtures/` s dokumentací, testy izolace přes `tempfile`. |
+| E0-T06 | CI workflow: fmt, check, clippy `-D warnings`, test, release build. |
 
-Bez implementovaných uživatelských funkcí: žádná z položek 001–202 není
-označena jako hotová. Crate `fs-local`, `fs-remote`, `archive`, `rename`,
-`search`, `config`, `tui` obsahují jen dokumentaci svého budoucího rozsahu.
+### Etapa 1 — TUI + konfigurace
 
-Počáteční commit: `cecb683` — `chore(workspace): add stage 0 skeleton`.
+| Úkol | Výstup |
+|---|---|
+| E1-T01 | Schéma konfigurace v `rcommander-config` (funkce 147, 148, 156, 157): `Config`, `General`, `Panels` (`Layout`, `SortKey`), `Keybindings` (`KeyProfile`), `External`, `Transfers`; výchozí hodnoty, strict schéma (`deny_unknown_fields`), validace (`concurrency` 1–16, editor s `{path}` a bez NUL, neprázdné zkratky bez řídicích znaků), `ConfigError` s poli a srozumitelnými zprávami, serializace zpět do TOML. Testy: 23 (20 unit + 3 integrační nad `config.example.toml`). |
+
+Etapa 0: počáteční commit `cecb683`, evidence v `8d98fe9`.
 
 ## 3. Rozpracováno
 
-Nic. Práce je ukončena na hranici etapy 0.
+Nic. E1-T02 dosud nezačatý (čeká na pokyn k pokračování v rámci etapy 1).
 
 ## 4. Výsledky posledních testů
 
 Prostředí: Ubuntu 26.04, `rustc 1.93.1`, `cargo 1.93.1`. Systém nemá
-nainstalovaný `rustfmt` ani `clippy` a není dostupné `sudo`; oba nástroje byly
-spuštěny z balíčků Ubuntu 1.93 (`rustfmt 1.8.0`, `clippy 0.1.93`) rozbalených
-do `/tmp/opencode/rust-tools` a přidaných do `PATH`. CI používá standardní
+nainstalovaný `rustfmt` ani `clippy` a není dostupné `sudo`; oba nástroje se
+spouštějí z balíčků Ubuntu 1.93 rozbalených do `/tmp/opencode/rust-tools`
+(`rustfmt 1.8.0`, `clippy 0.1.93`) přidaných do `PATH`. CI používá standardní
 toolchain s komponentami `rustfmt` a `clippy`.
 
 | Příkaz | Výsledek |
 |---|---|
-| `cargo fmt --all -- --check` | OK (bez změn) |
+| `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, 20 testů prošlo (core 4+4, app 8+4), 0 selhalo |
+| `cargo test --workspace` | OK, **43 testů** prošlo, 0 selhalo |
+| `cargo test -p rcommander-config` | OK, 20 unit + 3 integrační |
 | `cargo build --release` | OK, `target/release/rcommander` |
 
-Manuální ověření binárky:
+Nálezy opravené v příčině (ne obcházením testů):
 
-- `rcommander --version` → `rcommander 0.1.0`, exit 0;
-- `rcommander` → oznámení „stage 0 skeleton … not implemented yet“, exit 0;
-- `rcommander --bogus` → chyba na stderr, exit 2.
-
-Cestou opravené nálezy (ne obcházení testů):
-
-- `clippy::never_loop` v `cli::parse` → parser přepsán na explicitní zpracování
-  jednoho argumentu s odmítnutím dalších;
-- `dead_code` u `CliError::argument` → nepotřebný accessor odstraněn, test
-  ověřuje `Display`.
+- `clippy::derivable_impls` u `Config::default` → použito `derive(Default)`;
+- chybová zpráva u `transfers.concurrency` neuváděla skutečnou hodnotu →
+  doplněno „(got N)“ a test ověřuje konkrétní číslo;
+- chybně vložený blok ADR-010 do pořadí rozhodnutí → přesunut zpět před ADR-011.
 
 ## 5. Známé chyby a blokery
 
-- Žádná chyba bránící etapě 0.
+- Žádná chyba bránící E1-T01.
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
+- Vědomá omezení etapy 1: konfigurace se zatím nenačítá ze souboru (E1-T02),
+  klávesové zkratky se jen hrubě validují (E1-T03), TUI neexistuje (E1-T04…).
+- `config.example.toml` deklaruje záměr, ne aktuální chování: binárka jej
+  zatím nečte.
 
 ## 6. Technická rozhodnutí
 
-Viz `docs/decisions.md`: ADR-001 workspace a názvy, ADR-002 edition/MSRV,
-ADR-003 minimální závislosti, ADR-004 vlastní CLI parser, ADR-005 logování,
-ADR-006 jazyk kódu a dokumentace, ADR-007 lint politika, ADR-008 chování
-skeleton binárky, ADR-009 fixtures a izolace, ADR-010 ne-UTF8 cesty.
+Viz `docs/decisions.md`: ADR-001…ADR-013. Nová v této etapě:
 
-Použité závislosti: `thiserror` (core), `tracing` + `tracing-subscriber`
-(app), `tempfile` (dev). Nic dalšího.
+- ADR-011 — `serde` 1.0 + `toml` 1.2 (licence MIT OR Apache-2.0, MSRV 1.85);
+- ADR-012 — striktní schéma, neznámé klíče jsou chyba;
+- ADR-013 — výchozí hodnoty a meze (`concurrency` 1–16, editor s `{path}`,
+  skryté soubory vypnuté, mazání s potvrzením).
 
 ## 7. Další konkrétní krok
 
-Po schválení pokračování začít etapou 1 úkolem **E1-T01**: návrh schématu TOML,
-výchozí hodnoty a validace pro funkce 147, 148, 156–158, s testy chybných voleb.
-Předtím znovu ověřit `cargo fmt`/`clippy`/`test` a připravit commit
-`chore(workspace): add stage 0 skeleton`.
+**E1-T02**: načtení konfigurace z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`:
+
+- chybějící soubor = výchozí hodnoty bez chyby (a jasné oznámení v logu);
+- nečitelný soubor nebo neplatný TOML = srozumitelná chyba s cestou, žádný pád;
+- reload za běhu (funkce 162) s testy, že neplatná změna nechá běžet původní
+  konfiguraci;
+- testy s `tempfile` a izolovaným `XDG_CONFIG_HOME`, žádný skutečný domovský
+  adresář;
+- před commitem znovu fmt, check, clippy `-D warnings`, test a release build.
+
+Navržená zpráva commitu: `feat(config): add TOML schema, defaults and validation [147,148,156,157,158]`.

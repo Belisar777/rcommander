@@ -115,3 +115,49 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   kódování (funkce 199).
 - **Důsledky:** chybové zprávy používají lossy převod; testy musí zahrnout
   ne-UTF8 argument.
+
+## ADR-011 — Závislosti `serde` a `toml` (etapa 1)
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** E1-T01 potřebuje deklarativní schéma konfigurace a čtení TOML
+  (funkce 147, 148); ruční parser by byl zbytečný a rizikový.
+- **Rozhodnutí:** `serde` 1.0 (MIT OR Apache-2.0) s `derive` a `toml` 1.2
+  (MIT OR Apache-2.0, MSRV 1.85, výchozí featury `std, serde, parse, display`).
+  Ověřeno `cargo info`: obě crate aktivně udržované, licence kompatibilní,
+  `toml` vyžaduje stejné MSRV jako projekt.
+- **Důvod:** `SPEC.md` §4 doporučuje `serde`/`toml`; shoda verzí s MSRV.
+- **Důsledky:** konfigurační schéma musí zůstat kompatibilní s `toml` 1.x;
+  nové verze se neuvolňují bez testů (`crates/config/tests/example_config.rs`).
+
+## ADR-012 — Striktní schéma: neznámé klíče jsou chyba
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** `SPEC.md` požaduje validaci a diagnostiku chybných voleb;
+  překlep v klíči by jinak tiše použil výchozí hodnotu.
+- **Rozhodnutí:** `#[serde(deny_unknown_fields)]` na všech sekcích; chybějící
+  klíče naopak doplní výchozí hodnoty (`#[serde(default)]`).
+- **Důvod:** bezpečnější chování — uživatel se dozví, že jeho volba neplatí.
+- **Důsledky:** konfigurace z novější verze aplikace se ve starší verzi odmítne
+  s chybou. Je to vědomé; případná migrace schématu je nové rozhodnutí.
+
+## ADR-013 — Výchozí hodnoty a meze konfigurace
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Rozhodnutí:**
+  - `general.show_hidden = false`, `general.confirm_delete = true`
+    (skryté položky jen na vyžádání, mazání vždy s potvrzením);
+  - `panels.layout = "dual"` (jediná varianta), `panels.sort_by = "name"`;
+  - `keybindings.profile = "default"`, `command_palette = "Ctrl+P"`,
+    `create_file = "Ctrl+N"` (bez F1–F10);
+  - `external.editor = ["nano", "{path}"]`, editor musí obsahovat `{path}`
+    a nesmí obsahovat NUL;
+  - `transfers.concurrency = 2`, povoleno 1–16 (`MAX_CONCURRENCY`).
+- **Důvod:** rozumné chování bez konfigurace; horní mez souběžnosti brání
+  vyčerpání prostředků, dolní mez 1 nedává smysl.
+- **Důsledky:** změna mezí nebo výchozích hodnot je změna chování → do
+  `docs/decisions.md` a `config.example.toml`.
+- **Poznámka:** úplné parsování klávesových zkratek a detekce konfliktů patří do
+  E1-T03; nyní se validuje jen neprázdnost a nepřítomnost řídicích znaků.

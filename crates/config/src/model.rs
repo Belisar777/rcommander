@@ -1,0 +1,502 @@
+//! Configuration schema, defaults and semantic validation.
+//!
+//! The schema mirrors `config.example.toml`. Every section is optional in the
+//! file; missing keys fall back to the defaults implemented here. Unknown keys
+//! are rejected by `deny_unknown_fields` so typos are reported instead of
+//! silently ignored.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::ConfigError;
+
+/// Upper bound for `transfers.concurrency` accepted by validation.
+pub const MAX_CONCURRENCY: usize = 16;
+
+/// Placeholder replaced by the selected file path in external commands.
+pub const PATH_PLACEHOLDER: &str = "{path}";
+
+/// Root of the configuration file (features 147, 148).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// General behaviour switches.
+    pub general: General,
+    /// Panel layout and sorting (feature 156).
+    pub panels: Panels,
+    /// Key bindings and profile selection (features 150–154).
+    pub keybindings: Keybindings,
+    /// External programs used only by explicit actions (feature 157).
+    pub external: External,
+    /// Transfer queue settings (concurrency for feature 187; queue itself is
+    /// implemented in stage 7).
+    pub transfers: Transfers,
+}
+
+impl Config {
+    /// Parses and validates a configuration document.
+    ///
+    /// Every section is optional; the returned value always satisfies
+    /// [`Config::validate`].
+    pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(text).map_err(|error| ConfigError::Parse {
+            message: error.to_string(),
+        })?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Serializes the configuration back to TOML.
+    pub fn to_toml_string(&self) -> Result<String, ConfigError> {
+        toml::to_string(self).map_err(|error| ConfigError::Serialize {
+            message: error.to_string(),
+        })
+    }
+
+    /// Checks semantic rules that TOML deserialization alone cannot enforce.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        self.keybindings.validate()?;
+        self.external.validate()?;
+        self.transfers.validate()?;
+        Ok(())
+    }
+}
+
+/// General behaviour switches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct General {
+    /// Show entries whose name starts with a dot (feature 006).
+    pub show_hidden: bool,
+    /// Ask for confirmation before permanent deletion.
+    pub confirm_delete: bool,
+}
+
+impl Default for General {
+    /// Hidden entries stay hidden until asked for, deletion always confirms.
+    fn default() -> Self {
+        Self {
+            show_hidden: false,
+            confirm_delete: true,
+        }
+    }
+}
+
+/// Panel layout and sorting (features 007, 156).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Panels {
+    /// Panel layout; only the dual layout is in scope.
+    pub layout: Layout,
+    /// Default sort order of both panels.
+    pub sort_by: SortKey,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Self {
+            layout: Layout::Dual,
+            sort_by: SortKey::Name,
+        }
+    }
+}
+
+/// Supported panel layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// Two panels side by side (feature 001).
+    Dual,
+}
+
+/// Supported panel sort keys (feature 007).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SortKey {
+    /// Sort by file name.
+    Name,
+    /// Sort by size.
+    Size,
+    /// Sort by modification date.
+    Date,
+    /// Sort by file extension.
+    Extension,
+}
+
+/// Key bindings and profile selection (features 150–154).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Keybindings {
+    /// Selected key profile.
+    pub profile: KeyProfile,
+    /// Key chord opening the command palette (feature 003).
+    pub command_palette: String,
+    /// Key chord creating an empty file (feature 027).
+    pub create_file: String,
+}
+
+impl Default for Keybindings {
+    /// Defaults never rely on F1–F10 keys.
+    fn default() -> Self {
+        Self {
+            profile: KeyProfile::Default,
+            command_palette: "Ctrl+P".to_owned(),
+            create_file: "Ctrl+N".to_owned(),
+        }
+    }
+}
+
+impl Keybindings {
+    fn validate(&self) -> Result<(), ConfigError> {
+        validate_key_chord("keybindings.command_palette", &self.command_palette)?;
+        validate_key_chord("keybindings.create_file", &self.create_file)?;
+        Ok(())
+    }
+}
+
+/// Key binding profiles (features 151, 152).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyProfile {
+    /// Default profile; no function keys required.
+    Default,
+    /// Optional Midnight Commander compatible profile.
+    Mc,
+}
+
+/// External programs used only by explicit user actions (feature 157).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct External {
+    /// Editor invoked as program plus arguments; `{path}` is replaced by the
+    /// selected file and is never interpreted by a shell.
+    pub editor: Vec<String>,
+}
+
+impl Default for External {
+    fn default() -> Self {
+        Self {
+            editor: vec!["nano".to_owned(), PATH_PLACEHOLDER.to_owned()],
+        }
+    }
+}
+
+impl External {
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.editor.is_empty() {
+            return Err(ConfigError::invalid(
+                "external.editor",
+                format!("must not be empty; expected e.g. [\"nano\", \"{PATH_PLACEHOLDER}\"]"),
+            ));
+        }
+
+        if self.editor.iter().any(|argument| argument.contains('\0')) {
+            return Err(ConfigError::invalid(
+                "external.editor",
+                "arguments must not contain NUL characters",
+            ));
+        }
+
+        let program = &self.editor[0];
+        if program.trim().is_empty() {
+            return Err(ConfigError::invalid(
+                "external.editor[0]",
+                "must name an editor program",
+            ));
+        }
+
+        if program == PATH_PLACEHOLDER {
+            return Err(ConfigError::invalid(
+                "external.editor[0]",
+                "must name an editor program, not only the path placeholder",
+            ));
+        }
+
+        if !self
+            .editor
+            .iter()
+            .any(|argument| argument.contains(PATH_PLACEHOLDER))
+        {
+            return Err(ConfigError::invalid(
+                "external.editor",
+                format!("must contain the {PATH_PLACEHOLDER} placeholder"),
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+/// Transfer queue settings (concurrency for feature 187; queue in stage 7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Transfers {
+    /// Number of files copied or transferred in parallel (feature 187).
+    pub concurrency: usize,
+}
+
+impl Default for Transfers {
+    fn default() -> Self {
+        Self { concurrency: 2 }
+    }
+}
+
+impl Transfers {
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.concurrency == 0 {
+            return Err(ConfigError::invalid(
+                "transfers.concurrency",
+                format!("must be at least 1 (got {})", self.concurrency),
+            ));
+        }
+
+        if self.concurrency > MAX_CONCURRENCY {
+            return Err(ConfigError::invalid(
+                "transfers.concurrency",
+                format!(
+                    "must not exceed {MAX_CONCURRENCY} (got {})",
+                    self.concurrency
+                ),
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+/// Validates a key chord string as far as the schema can judge it.
+///
+/// Full parsing of chords and conflict detection belong to E1-T03.
+fn validate_key_chord(field: &str, value: &str) -> Result<(), ConfigError> {
+    if value.trim().is_empty() {
+        return Err(ConfigError::invalid(field, "must not be empty"));
+    }
+
+    if value.chars().any(char::is_control) {
+        return Err(ConfigError::invalid(
+            field,
+            "must not contain control characters",
+        ));
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Config {
+        Config::from_toml_str(text).expect("configuration must be accepted")
+    }
+
+    fn parse_error(text: &str) -> String {
+        Config::from_toml_str(text)
+            .expect_err("configuration must be rejected")
+            .to_string()
+    }
+
+    #[test]
+    fn defaults_are_safe() {
+        let config = Config::default();
+
+        assert!(!config.general.show_hidden);
+        assert!(config.general.confirm_delete);
+        assert_eq!(config.panels.layout, Layout::Dual);
+        assert_eq!(config.panels.sort_by, SortKey::Name);
+        assert_eq!(config.keybindings.profile, KeyProfile::Default);
+        assert_eq!(config.transfers.concurrency, 2);
+        assert_eq!(
+            config.external.editor,
+            vec!["nano".to_owned(), "{path}".to_owned()]
+        );
+        config.validate().expect("defaults must be valid");
+    }
+
+    #[test]
+    fn empty_document_yields_defaults() {
+        assert_eq!(parse(""), Config::default());
+    }
+
+    #[test]
+    fn missing_keys_fall_back_to_defaults() {
+        let config = parse("[general]\nshow_hidden = true\n");
+
+        assert!(config.general.show_hidden);
+        assert!(config.general.confirm_delete);
+        assert_eq!(config.panels, Panels::default());
+    }
+
+    #[test]
+    fn full_document_is_parsed() {
+        let config = parse(
+            r#"
+            [general]
+            show_hidden = true
+            confirm_delete = false
+
+            [panels]
+            layout = "dual"
+            sort_by = "extension"
+
+            [keybindings]
+            profile = "mc"
+            command_palette = "Ctrl+P"
+            create_file = "Ctrl+N"
+
+            [external]
+            editor = ["micro", "{path}"]
+
+            [transfers]
+            concurrency = 4
+            "#,
+        );
+
+        assert!(config.general.show_hidden);
+        assert!(!config.general.confirm_delete);
+        assert_eq!(config.panels.sort_by, SortKey::Extension);
+        assert_eq!(config.keybindings.profile, KeyProfile::Mc);
+        assert_eq!(config.external.editor, vec!["micro", "{path}"]);
+        assert_eq!(config.transfers.concurrency, 4);
+    }
+
+    #[test]
+    fn unknown_key_is_rejected() {
+        let message = parse_error("[general]\nshow_hiden = true\n");
+
+        assert!(message.contains("show_hiden"), "message: {message}");
+        assert!(message.contains("unknown field"), "message: {message}");
+    }
+
+    #[test]
+    fn unknown_section_is_rejected() {
+        let message = parse_error("[colours]\naccent = \"red\"\n");
+
+        assert!(message.contains("colours"), "message: {message}");
+    }
+
+    #[test]
+    fn invalid_sort_key_lists_accepted_values() {
+        let message = parse_error("[panels]\nsort_by = \"sizee\"\n");
+
+        assert!(message.contains("sort_by"), "message: {message}");
+        assert!(message.contains("unknown variant"), "message: {message}");
+        assert!(message.contains("extension"), "message: {message}");
+    }
+
+    #[test]
+    fn invalid_layout_is_rejected() {
+        let message = parse_error("[panels]\nlayout = \"triple\"\n");
+
+        assert!(message.contains("unknown variant"), "message: {message}");
+        assert!(message.contains("dual"), "message: {message}");
+    }
+
+    #[test]
+    fn invalid_profile_is_rejected() {
+        let message = parse_error("[keybindings]\nprofile = \"emacs\"\n");
+
+        assert!(message.contains("unknown variant"), "message: {message}");
+        assert!(message.contains("mc"), "message: {message}");
+    }
+
+    #[test]
+    fn zero_concurrency_is_rejected() {
+        let message = parse_error("[transfers]\nconcurrency = 0\n");
+
+        assert!(
+            message.contains("transfers.concurrency"),
+            "message: {message}"
+        );
+        assert!(message.contains("at least 1"), "message: {message}");
+    }
+
+    #[test]
+    fn concurrency_above_limit_is_rejected() {
+        let message = parse_error("[transfers]\nconcurrency = 17\n");
+
+        assert!(message.contains("17"), "message: {message}");
+        assert!(
+            message.contains(&MAX_CONCURRENCY.to_string()),
+            "message: {message}"
+        );
+    }
+
+    #[test]
+    fn concurrency_bounds_are_accepted() {
+        for value in [1, MAX_CONCURRENCY] {
+            let config = parse(&format!("[transfers]\nconcurrency = {value}\n"));
+            assert_eq!(config.transfers.concurrency, value);
+        }
+    }
+
+    #[test]
+    fn negative_concurrency_is_rejected() {
+        let message = parse_error("[transfers]\nconcurrency = -1\n");
+
+        assert!(message.contains("concurrency"), "message: {message}");
+    }
+
+    #[test]
+    fn empty_editor_is_rejected() {
+        let message = parse_error("[external]\neditor = []\n");
+
+        assert!(message.contains("external.editor"), "message: {message}");
+        assert!(message.contains("must not be empty"), "message: {message}");
+    }
+
+    #[test]
+    fn editor_without_path_placeholder_is_rejected() {
+        let message = parse_error("[external]\neditor = [\"micro\"]\n");
+
+        assert!(message.contains("{path}"), "message: {message}");
+    }
+
+    #[test]
+    fn editor_must_not_be_only_the_placeholder() {
+        let message = parse_error("[external]\neditor = [\"{path}\"]\n");
+
+        assert!(
+            message.contains("must name an editor program"),
+            "message: {message}"
+        );
+    }
+
+    #[test]
+    fn editor_with_nul_character_is_rejected() {
+        let message = parse_error("[external]\neditor = [\"mi\\u0000cro\", \"{path}\"]\n");
+
+        assert!(message.contains("NUL"), "message: {message}");
+    }
+
+    #[test]
+    fn empty_key_chord_is_rejected() {
+        let message = parse_error("[keybindings]\ncommand_palette = \"  \"\n");
+
+        assert!(
+            message.contains("keybindings.command_palette"),
+            "message: {message}"
+        );
+        assert!(message.contains("must not be empty"), "message: {message}");
+    }
+
+    #[test]
+    fn control_character_in_key_chord_is_rejected() {
+        let message = parse_error("[keybindings]\ncreate_file = \"Ctrl+\\u0001\"\n");
+
+        assert!(
+            message.contains("keybindings.create_file"),
+            "message: {message}"
+        );
+        assert!(message.contains("control characters"), "message: {message}");
+    }
+
+    #[test]
+    fn serialization_roundtrip_preserves_values() {
+        let config = parse("[general]\nshow_hidden = true\n\n[transfers]\nconcurrency = 5\n");
+        let text = config
+            .to_toml_string()
+            .expect("configuration must serialize");
+
+        assert_eq!(parse(&text), config);
+    }
+}

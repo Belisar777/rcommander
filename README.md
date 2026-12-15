@@ -50,8 +50,12 @@ adresáře; mutující testy pracují v `tempfile` adresáři.
 ## Konfigurace
 
 Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
-Komentovaný příklad je [`config.example.toml`](config.example.toml). Schéma se
-stabilizuje v etapě 1; binárka z etapy 0 konfiguraci zatím nenačítá.
+Komentovaný příklad je [`config.example.toml`](config.example.toml).
+
+Schéma je implementované v `crates/config` (etapa 1, úkol E1-T01) včetně
+výchozích hodnot a validace: neznámé klíče jsou odmítnuty s názvem pole a
+neplatné hodnoty vypíšou povolené varianty. Načtení souboru z XDG cesty a
+reload za běhu přijdou v E1-T02, takže binárka tento soubor zatím nečte.
 
 ## Dokumentace
 

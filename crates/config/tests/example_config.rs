@@ -1,0 +1,75 @@
+//! Verifies that the committed `config.example.toml` matches the schema.
+//!
+//! The example is part of the user-facing documentation, so it must keep
+//! parsing and validating after every schema change.
+
+use std::fs;
+use std::path::PathBuf;
+
+use rcommander_config::{Config, External, KeyProfile, Keybindings, Layout, Panels, SortKey};
+
+fn example_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("config.example.toml")
+}
+
+#[test]
+fn example_config_exists() {
+    let path = example_path();
+
+    assert!(
+        path.is_file(),
+        "missing example configuration: {}",
+        path.display()
+    );
+}
+
+#[test]
+fn example_config_parses_and_validates() {
+    let text = fs::read_to_string(example_path()).expect("example configuration must be readable");
+
+    let config = Config::from_toml_str(&text).expect("example configuration must be valid");
+
+    assert!(config.general.show_hidden);
+    assert!(config.general.confirm_delete);
+    assert_eq!(
+        config.panels,
+        Panels {
+            layout: Layout::Dual,
+            sort_by: SortKey::Name,
+        }
+    );
+    assert_eq!(
+        config.keybindings,
+        Keybindings {
+            profile: KeyProfile::Default,
+            command_palette: "Ctrl+P".to_owned(),
+            create_file: "Ctrl+N".to_owned(),
+        }
+    );
+    assert_eq!(
+        config.external,
+        External {
+            editor: vec!["nano".to_owned(), "{path}".to_owned()],
+        }
+    );
+    assert_eq!(config.transfers.concurrency, 2);
+}
+
+#[test]
+fn example_config_never_uses_function_keys() {
+    let text = fs::read_to_string(example_path()).expect("example configuration must be readable");
+    let config = Config::from_toml_str(&text).expect("example configuration must be valid");
+
+    for chord in [
+        &config.keybindings.command_palette,
+        &config.keybindings.create_file,
+    ] {
+        assert!(
+            !chord.starts_with('F'),
+            "default bindings must not depend on function keys: {chord}"
+        );
+    }
+}

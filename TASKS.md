@@ -68,16 +68,40 @@ Brána: kompilovatelná binárka, `cargo fmt --check`, `cargo check`, `cargo cli
 - Akceptace: workflow odpovídá lokálně spouštěným příkazům z `AGENTS.md` §6.
 - Stav: **DONE**.
 
-## Etapa 1 — TUI + konfigurace (TODO)
+## Etapa 1 — TUI + konfigurace (IN_PROGRESS)
 
 Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158, 162,
-164. Níže uvedené úkoly jsou návrh členění, ne schválený závazek.
+164.
+
+### E1-T01 — Schéma TOML, výchozí hodnoty a validace
+
+- Funkce: 147, 148, 156, 157.
+- Cíl: deklarativní schéma konfigurace s výchozími hodnotami, striktním
+  odmítnutím neznámých klíčů a srozumitelnou validací.
+- Soubory: `crates/config/src/{lib,error,model}.rs`,
+  `crates/config/tests/example_config.rs`, `config.example.toml`.
+- Akceptace:
+  - prázdný dokument i dokument s částečně vyplněnými sekcemi dává výchozí
+    hodnoty;
+  - neznámý klíč nebo sekce je odmítnuta s názvem pole;
+  - neplatné hodnoty `sort_by`, `layout`, `profile` vypíšou povolené varianty;
+  - `transfers.concurrency` mimo rozsah 1–16 je odmítnuto;
+  - `external.editor` prázdný, bez `{path}`, obsahující NUL nebo s prázdným
+    programem je odmítnut;
+  - prázdná zkratka nebo zkratka s řídicím znakem je odmítnuta;
+  - serializace a zpětné načtení zachová hodnoty;
+  - `config.example.toml` z repozitáře se parsuje a validuje;
+  - `config.example.toml` nepoužívá F1–F10.
+- Testy: 20 unit testů (`cargo test -p rcommander-config`), 3 integrační testy
+  nad příkladem konfigurace.
+- Stav: **DONE**.
+
+Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T01 | 147, 148, 156–158 | Schéma TOML, výchozí hodnoty, komentovaný příklad | TODO |
-| E1-T02 | 147, 148, 162 | Načtení, validace a reload konfigurace s diagnostikou | TODO |
-| E1-T03 | 003, 150–154 | Keymap, profily `default`/`mc`, detekce konfliktů | TODO |
+| E1-T02 | 147, 148, 162 | Načtení z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, diagnostika a reload | TODO |
+| E1-T03 | 003, 150–154 | Keymap, profily `default`/`mc`, parsing zkratek, detekce konfliktů | TODO |
 | E1-T04 | 001, 002, 010, 022 | Dva panely, render, barvy z terminálu, `NO_COLOR` | TODO |
 | E1-T05 | 002, 004, 005, 006 | Navigace, Tab, Enter, Backspace, Space, myš, stavový řádek | TODO |
 | E1-T06 | 007, 008, 009 | Řazení, vlastní sloupce, rychlé filtrování | TODO |

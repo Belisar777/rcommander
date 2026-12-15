@@ -22,6 +22,8 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 tempfile = "3"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
 
 rcommander-core = { path = "crates/core" }
 rcommander-fs-local = { path = "crates/fs-local" }
