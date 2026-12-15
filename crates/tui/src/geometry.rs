@@ -68,6 +68,33 @@ pub fn dialog_area(area: Rect, preferred_width: u16, preferred_height: u16) -> R
     )
 }
 
+/// Places a context menu at a mouse position and clamps it to `area`.
+///
+/// The menu keeps its preferred size unless the terminal is smaller. Its top
+/// left corner starts at the requested cell, shifted left/up only as much as
+/// needed to keep the whole menu inside the viewport.
+#[must_use]
+pub fn context_menu_area(
+    area: Rect,
+    column: u16,
+    row: u16,
+    preferred_width: u16,
+    preferred_height: u16,
+) -> Rect {
+    if area.width == 0 || area.height == 0 || preferred_width == 0 || preferred_height == 0 {
+        return Rect::new(area.x, area.y, 0, 0);
+    }
+
+    let width = preferred_width.min(area.width);
+    let height = preferred_height.min(area.height);
+    let max_x = area.x.saturating_add(area.width).saturating_sub(width);
+    let max_y = area.y.saturating_add(area.height).saturating_sub(height);
+    let x = column.max(area.x).min(max_x);
+    let y = row.max(area.y).min(max_y);
+
+    Rect::new(x, y, width, height)
+}
+
 /// Finds the panel under a terminal cell.
 #[must_use]
 pub fn panel_at(area: Rect, column: u16, row: u16) -> Option<(PanelId, Rect)> {
@@ -213,6 +240,26 @@ mod tests {
         );
         assert_eq!(
             dialog_area(Rect::new(0, 0, 0, 10), 40, 10),
+            Rect::new(0, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn context_menu_starts_at_the_click_and_clamps_to_edges() {
+        assert_eq!(
+            context_menu_area(viewport(), 10, 5, 30, 8),
+            Rect::new(10, 5, 30, 8)
+        );
+        assert_eq!(
+            context_menu_area(viewport(), 70, 22, 30, 8),
+            Rect::new(50, 16, 30, 8)
+        );
+        assert_eq!(
+            context_menu_area(Rect::new(0, 0, 20, 5), 10, 3, 30, 8),
+            Rect::new(0, 0, 20, 5)
+        );
+        assert_eq!(
+            context_menu_area(Rect::new(0, 0, 80, 24), 1, 1, 0, 8),
             Rect::new(0, 0, 0, 0)
         );
     }

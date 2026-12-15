@@ -25,6 +25,8 @@ pub struct PointerEvent {
 pub enum PointerKind {
     /// Left button pressed.
     Click,
+    /// Right button pressed (feature 020).
+    ContextMenu,
     /// Wheel scrolled up.
     ScrollUp,
     /// Wheel scrolled down.
@@ -33,12 +35,12 @@ pub enum PointerKind {
 
 /// Converts a crossterm mouse event to a pointer event.
 ///
-/// Other buttons, drags and moves are ignored; the context menu arrives in a
-/// later stage and must opt in explicitly.
+/// Middle button, drags, releases and moves are ignored.
 #[must_use]
 pub fn pointer_event(event: MouseEvent) -> Option<PointerEvent> {
     let kind = match event.kind {
         MouseEventKind::Down(MouseButton::Left) => PointerKind::Click,
+        MouseEventKind::Down(MouseButton::Right) => PointerKind::ContextMenu,
         MouseEventKind::ScrollUp => PointerKind::ScrollUp,
         MouseEventKind::ScrollDown => PointerKind::ScrollDown,
         _ => return None,
@@ -91,6 +93,62 @@ pub fn filter_input(event: KeyEvent) -> Option<FilterInput> {
                 ) =>
         {
             Some(FilterInput::Char(character))
+        }
+        _ => None,
+    }
+}
+
+/// One keystroke while the command palette owns the keyboard (feature 003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteInput {
+    /// Append a printable character to the query.
+    Char(char),
+    /// Remove the last query character.
+    Backspace,
+    /// Run the selected command.
+    Confirm,
+    /// Close the palette without quitting.
+    Cancel,
+    /// Move the selection up.
+    Up,
+    /// Move the selection down.
+    Down,
+    /// Move the selection to the first match.
+    Home,
+    /// Move the selection to the last match.
+    End,
+}
+
+/// Converts a key press to a palette input when the palette owns the keyboard.
+///
+/// Only printable characters without Ctrl/Alt/Super are text. Navigation keys,
+/// Enter, Esc and Backspace are supported; everything else is ignored so panel
+/// shortcuts cannot fire behind the modal.
+#[must_use]
+pub fn palette_input(event: KeyEvent) -> Option<PaletteInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Enter => Some(PaletteInput::Confirm),
+        KeyCode::Esc => Some(PaletteInput::Cancel),
+        KeyCode::Backspace => Some(PaletteInput::Backspace),
+        KeyCode::Up => Some(PaletteInput::Up),
+        KeyCode::Down => Some(PaletteInput::Down),
+        KeyCode::Home => Some(PaletteInput::Home),
+        KeyCode::End => Some(PaletteInput::End),
+        KeyCode::Char(character)
+            if !character.is_control()
+                && !event.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::HYPER
+                        | KeyModifiers::META,
+                ) =>
+        {
+            Some(PaletteInput::Char(character))
         }
         _ => None,
     }
@@ -321,6 +379,68 @@ mod tests {
     }
 
     #[test]
+    fn right_click_requests_a_context_menu() {
+        let event = pointer_event(mouse(MouseEventKind::Down(MouseButton::Right), 7, 9));
+
+        assert_eq!(
+            event.map(|event| event.kind),
+            Some(PointerKind::ContextMenu)
+        );
+    }
+
+    #[test]
+    fn palette_input_accepts_text_editing_and_navigation() {
+        assert_eq!(
+            palette_input(press(KeyCode::Char('a'), KeyModifiers::NONE)),
+            Some(PaletteInput::Char('a'))
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::Char(' '), KeyModifiers::NONE)),
+            Some(PaletteInput::Char(' '))
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::Backspace, KeyModifiers::NONE)),
+            Some(PaletteInput::Backspace)
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(PaletteInput::Confirm)
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(PaletteInput::Cancel)
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::Up, KeyModifiers::NONE)),
+            Some(PaletteInput::Up)
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::Down, KeyModifiers::NONE)),
+            Some(PaletteInput::Down)
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::Home, KeyModifiers::NONE)),
+            Some(PaletteInput::Home)
+        );
+        assert_eq!(
+            palette_input(press(KeyCode::End, KeyModifiers::NONE)),
+            Some(PaletteInput::End)
+        );
+    }
+
+    #[test]
+    fn palette_input_ignores_shortcuts_and_other_keys() {
+        for event in [
+            press(KeyCode::Tab, KeyModifiers::NONE),
+            press(KeyCode::Char('f'), KeyModifiers::CONTROL),
+            press(KeyCode::Char('x'), KeyModifiers::ALT),
+            press(KeyCode::F(5), KeyModifiers::NONE),
+        ] {
+            assert_eq!(palette_input(event), None, "event {event:?}");
+        }
+    }
+
+    #[test]
     fn wheel_events_become_scrolls() {
         assert_eq!(
             pointer_event(mouse(MouseEventKind::ScrollUp, 1, 2)).map(|event| event.kind),
@@ -335,7 +455,6 @@ mod tests {
     #[test]
     fn other_buttons_and_moves_are_ignored() {
         for kind in [
-            MouseEventKind::Down(MouseButton::Right),
             MouseEventKind::Down(MouseButton::Middle),
             MouseEventKind::Moved,
             MouseEventKind::Drag(MouseButton::Left),

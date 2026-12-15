@@ -257,11 +257,37 @@ Rozsah dle `SPEC.md`: 001–010, 012–013, 016, 020, 022, 147–154, 156–158,
     oblíbených s výběrem i overlay informací; žádné souborové I/O.
 - Stav: **DONE**.
 
+### E1-T08 — Příkazová paleta s fuzzy hledáním a kontextová nabídka
+
+- Funkce: 003, 020.
+- Cíl: zpřístupnit všechny akce keymapy z fuzzy filtrovatelné palety a přidat
+  kontextovou nabídku pravého tlačítka myši bez souborového I/O.
+- Soubory: `crates/tui/src/{palette,input,geometry,app,ui,lib}.rs`,
+  `crates/config/src/keymap.rs`, `crates/app/src/main.rs`.
+- Akceptace:
+  - `CommandItem` nese akci, název a aktuální zkratku z keymapy;
+    `all_command_items` vypíše všechny akce keymapy seřazené podle názvu;
+  - `fuzzy_score` je případově necitlivá uspořádaná podsekvence znaků,
+    zvýhodňuje souvislé shody a začátky slov, prázdný dotaz vrací vše;
+  - `Ctrl+P` otevře modální paletu s dotazem; znaky tvoří dotaz, `Backspace`
+    maže, `Up`/`Down`/`Home`/`End` navigují, `Enter` spustí vybranou akci
+    přes `handle_action`, prázdný výsledek `Enter` nespustí, `Esc` paletu
+    zavře bez ukončení aplikace; zkratky panelů se za paletou nepropagují;
+  - pravé tlačítko myši aktivuje panel, u položky nastaví kurzor a otevře
+    kontextovou nabídku; nad položkou obsahuje `open`, `toggle selection`,
+    `file info` a další akce, nad prázdným panelem jen akce panelu;
+  - nabídka je ukotvená u ukazatele a `geometry::context_menu_area` ji udrží
+    uvnitř terminálu; `Up`/`Down`/`Home`/`End`/`Enter`/`Esc` ji ovládají,
+    levý klik ji zavře; modální overlaye pohlcují myš;
+  - vykreslení přes `TestBackend` ověří paletu (dotaz, zkratky, prázdný
+    výsledek, malý terminál) i kontextovou nabídku (u ukazatele i okraje);
+    žádné souborové I/O.
+- Stav: **DONE**.
+
 Zbývající úkoly etapy 1 (návrh členění, ne schválený závazek):
 
 | ID | Funkce | Cíl | Stav |
 |---|---|---|---|
-| E1-T08 | 003, 020 | Příkazová paleta s fuzzy hledáním, kontextová nabídka | TODO |
 | E1-T09 | 164 | TUI dialog konfigurace | TODO |
 
 ## Etapy 2–9

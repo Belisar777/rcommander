@@ -109,6 +109,7 @@ fn run_interactive(config: &Config) -> ExitCode {
                 path: PathBuf::from(&favorite.path),
             })
             .collect(),
+        keymap: keymap.clone(),
     };
 
     match rcommander_tui::run(keymap, theme, options) {

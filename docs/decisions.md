@@ -422,3 +422,60 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   historie, modální ovládání oblíbených a informací), `geometry.rs`
   (`dialog_area`), `ui.rs` (`TestBackend`: cesta ve stavovém řádku, overlay
   oblíbených s výběrem, informace o souboru a jejich zavření).
+
+## ADR-020 — Příkazová paleta a kontextová nabídka myší
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** funkce 003 vyžaduje konfigurovatelné ovládání bez závislosti na
+  F1–F10 a dostupnost operací z příkazové palety; funkce 020 přidává
+  kontextovou nabídku myší. V etapě 1 zatím neexistují dialogy ani backend
+  souborových operací, takže paleta a nabídka musí poctivě nabízet jen akce,
+  které keymapa skutečně zná, a neimplementované akce nechat hlásit oznámení.
+- **Rozhodnutí:**
+  - **Model palety (`palette.rs`):** `CommandItem` nese akci, čitelný název
+    (`Action::to_string`) a aktuální zkratku z `Keymap::chord_for`, takže
+    přemapování v TOML se v paletě projeví bez duplikace seznamu vazeb.
+    `all_command_items` vypíše všechny akce keymapy seřazené podle názvu;
+    `fuzzy_score` je případově necitlivá uspořádaná podsekvence znaků (skóre
+    zvýhodňuje souvislé shody a začátky slov). Prázdný dotaz vrací všechny
+    položky, navigace se drží v mezích filtrovaných výsledků.
+  - **Ovládání palety (003):** `Ctrl+P` (`keybindings.command_palette`) otevře
+    modální overlay s dotazem a seznamem; v režimu palety `palette_input`
+    překládá tisknutelné znaky bez Ctrl/Alt/Super, `Backspace`, `Enter`, `Esc`
+    a `Up`/`Down`/`Home`/`End`. `Enter` zavře paletu a spustí vybranou akci
+    přes běžný `App::handle_action`; prázdný výsledek `Enter` nespustí.
+    `Esc` paletu zavře místo ukončení aplikace. Klávesové zkratky panelů se
+    za paletou nepropagují; `Ctrl+C` zůstává vynuceným ukončením.
+  - **Kontextová nabídka (020):** pravé tlačítko myši (`MouseButton::Right`)
+    se překládá na `PointerKind::ContextMenu`. Klik aktivuje panel, u položky
+    pod ukazatelem nastaví kurzor a nabídne akce pro položku (`entry_context_items`:
+    open, toggle selection, file info, quick filter, cycle sort, toggle hidden
+    files, favorite directories); na prázdném panelu nabídne jen akce panelu
+    (`panel_context_items`, bez open). Nabídka je ukotvená u kurzoru a
+    `geometry::context_menu_area` ji posune dovnitř terminálu, pokud by
+    přetekla okraj. Ovládá se `Up`/`Down`/`Home`/`End`, `Enter` spustí
+    vybranou akci a `Esc`/levý klik ji zavře. Modální overlaye pohlcují
+    ukazatel myši; při jejich otevření se nabídka neotevře.
+  - Kreslení používá stejné `dialog_area`/`context_menu_area` a pojmenované
+    barvy jako ostatní overlaye; dlouhé seznamy se posouvají podle kurzoru.
+- **Důvod:** paleta je jediný objevovatelný seznam všech akcí a jejich
+  aktuálních zkratek, takže splňuje požadavek na dostupnost operací bez
+  F-kláves; kontextová nabídka dává smysl i nad placeholder panelem a později
+  se rozšíří o další akce bez změny modelu.
+- **Důsledky / omezení:** paleta nabízí jen akce vázané v keymapě (výchozí i
+  `mc` profil), nikoli nezařazené budoucí operace; neimplementované akce po
+  výběru zobrazí dosavadní poctivé oznámení. Kontextová nabídka je dostupná
+  jen pravým tlačítkem myši, bez klávesové zkratky, protože výchozí profil
+  nesmí vyžadovat F-klávesy; pravé tlačítko funguje jen v terminálech, které
+  myš dodávají (stejná podmínka jako u kliknutí). Plná funkčnost položek
+  `open`, `parent directory` a `create file` přijde s etapou 2 a novými
+  dialogy.
+- **Testy:** `crates/config/src/keymap.rs` (`chord_for`), `palette.rs`
+  (seznam akcí a zkratek, fuzzy shody a skóre, reset výběru, prázdný výsledek,
+  kontextové položky, navigace nabídky), `input.rs` (překlad paletových kláves,
+  pravé tlačítko), `geometry.rs` (`context_menu_area` a clamping),
+  `app.rs` (otevření/spuštění/zrušení palety, modální pohlcení akcí a myši,
+  pravé tlačítko nad položkou/prázdným panelem/statusem, spuštění nabídky,
+  levý klik zavírání), `ui.rs` (`TestBackend`: paleta, dotaz, zkratky, prázdný
+  výsledek, malý terminál, nabídka u ukazatele a u okraje).

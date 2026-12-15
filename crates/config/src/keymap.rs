@@ -542,6 +542,14 @@ impl Keymap {
             .map(|binding| binding.action)
     }
 
+    /// Returns the chord currently bound to an action, if any.
+    pub fn chord_for(&self, action: Action) -> Option<KeyChord> {
+        self.bindings
+            .iter()
+            .find(|binding| binding.action == action)
+            .map(|binding| binding.chord)
+    }
+
     fn check_deliverable(&self, chord: KeyChord) -> Result<(), KeymapError> {
         if let Key::F(number) = chord.key {
             if number <= 10 && !self.profile.allows_function_keys() {
@@ -814,6 +822,11 @@ mod tests {
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
+        assert_eq!(
+            keymap.chord_for(Action::CommandPalette),
+            Some(chord("Ctrl+P"))
+        );
+        assert_eq!(keymap.chord_for(Action::SwitchPanel), Some(chord("Tab")));
     }
 
     #[test]

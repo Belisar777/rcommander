@@ -1,4 +1,5 @@
-//! Rendering of the two-panel shell (features 001, 005, 006, 010, 022).
+//! Rendering of the two-panel shell (features 001, 003, 005, 006, 010, 020,
+//! 022).
 //!
 //! Rendering is a pure function of [`App`] and [`Theme`], which makes it
 //! testable with `ratatui::backend::TestBackend` and keeps I/O out of the
@@ -16,13 +17,17 @@ use rcommander_config::Column;
 use crate::app::App;
 use crate::columns::{self, ColumnSlot};
 use crate::geometry;
+use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
 use crate::theme::Theme;
 
+const PALETTE_WIDTH: u16 = 60;
+const PALETTE_HEIGHT: u16 = 16;
 const FAVORITES_WIDTH: u16 = 56;
 const FAVORITES_HEIGHT: u16 = 10;
 const INFO_WIDTH: u16 = 48;
 const INFO_HEIGHT: u16 = 9;
+const CONTEXT_MENU_WIDTH: u16 = 38;
 
 /// Draws the whole interface into the frame.
 pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
@@ -39,11 +44,124 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         frame.render_widget(status_line(app, theme), status);
     }
 
-    if app.favorites_open() {
+    if let Some(palette) = app.palette() {
+        render_palette_dialog(frame, palette, theme);
+    } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
         render_info_dialog(frame, app, theme);
+    } else if let Some(menu) = app.context_menu() {
+        render_context_menu(frame, menu, theme);
     }
+}
+
+fn render_palette_dialog(frame: &mut Frame<'_>, palette: &CommandPalette, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), PALETTE_WIDTH, PALETTE_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Command palette (Enter run, Esc close) ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let query = format!("> {}_", palette.query());
+    let query_area = Rect::new(inner.x, inner.y, inner.width, 1);
+    frame.render_widget(
+        Paragraph::new(columns::fit(&query, inner.width)),
+        query_area,
+    );
+
+    if inner.height < 2 {
+        return;
+    }
+
+    let list_area = Rect::new(
+        inner.x,
+        inner.y.saturating_add(1),
+        inner.width,
+        inner.height.saturating_sub(1),
+    );
+    let visible = palette.visible();
+    if visible.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No matching commands.").wrap(Wrap { trim: true }),
+            list_area,
+        );
+        return;
+    }
+
+    let rows = usize::from(list_area.height);
+    let cursor = palette.cursor().min(visible.len().saturating_sub(1));
+    let start = cursor.saturating_add(1).saturating_sub(rows).min(cursor);
+    let end = start.saturating_add(rows).min(visible.len());
+
+    let items: Vec<ListItem<'_>> = visible[start..end]
+        .iter()
+        .map(|item| {
+            let line = format!("{}  {}", item.label, item.shortcut);
+            ListItem::new(columns::fit(&line, list_area.width))
+        })
+        .collect();
+
+    let mut state = ListState::default();
+    state.select(Some(cursor.saturating_sub(start)));
+    let list = List::new(items).highlight_style(theme.cursor_style());
+    frame.render_stateful_widget(list, list_area, &mut state);
+}
+
+fn render_context_menu(frame: &mut Frame<'_>, menu: &ContextMenu, theme: Theme) {
+    let height = u16::try_from(menu.items().len().saturating_add(2)).unwrap_or(u16::MAX);
+    let area = geometry::context_menu_area(
+        frame.area(),
+        menu.anchor_column(),
+        menu.anchor_row(),
+        CONTEXT_MENU_WIDTH,
+        height,
+    );
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Actions ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 || menu.items().is_empty() {
+        return;
+    }
+
+    let rows = usize::from(inner.height);
+    let cursor = menu.cursor().min(menu.items().len().saturating_sub(1));
+    let start = cursor.saturating_add(1).saturating_sub(rows).min(cursor);
+    let end = start.saturating_add(rows).min(menu.items().len());
+
+    let items: Vec<ListItem<'_>> = menu.items()[start..end]
+        .iter()
+        .map(|item| {
+            let line = format!("{}  {}", item.label, item.shortcut);
+            ListItem::new(columns::fit(&line, inner.width))
+        })
+        .collect();
+
+    let mut state = ListState::default();
+    state.select(Some(cursor.saturating_sub(start)));
+    let list = List::new(items).highlight_style(theme.cursor_style());
+    frame.render_stateful_widget(list, inner, &mut state);
 }
 
 fn render_favorites_dialog(frame: &mut Frame<'_>, app: &App, theme: Theme) {
@@ -348,7 +466,7 @@ mod tests {
 
     use super::*;
     use crate::app::{FavoriteDirectory, ShellOptions};
-    use crate::input::FilterInput;
+    use crate::input::{FilterInput, PaletteInput, PointerEvent, PointerKind};
     use crate::panel::PanelEntry;
     use crate::theme::EntryKind;
 
@@ -880,5 +998,106 @@ mod tests {
             "status: {}",
             row_text(&buffer, STATUS_ROW)
         );
+    }
+
+    #[test]
+    fn palette_overlay_shows_query_commands_and_shortcuts() {
+        let mut app = app_with(&["alpha"]);
+        app.handle_action(Action::CommandPalette);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(
+            rendered.contains("Command palette (Enter run, Esc close)"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("> _"), "buffer: {rendered}");
+        assert!(rendered.contains("cycle sort"), "buffer: {rendered}");
+        assert!(rendered.contains("Alt+S"), "buffer: {rendered}");
+
+        app.handle_palette_input(PaletteInput::Char('s'));
+        app.handle_palette_input(PaletteInput::Char('o'));
+        app.handle_palette_input(PaletteInput::Char('r'));
+        app.handle_palette_input(PaletteInput::Char('t'));
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+        assert!(rendered.contains("> sort_"), "buffer: {rendered}");
+        assert!(rendered.contains("cycle sort"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn palette_without_matches_explains_the_empty_list_and_closes_on_escape() {
+        let mut app = app_with(&["alpha"]);
+        app.handle_action(Action::CommandPalette);
+        for character in "zzzz".chars() {
+            app.handle_palette_input(PaletteInput::Char(character));
+        }
+
+        let buffer = draw(&app, Theme::new(true));
+
+        assert!(
+            text(&buffer).contains("No matching commands."),
+            "buffer: {}",
+            text(&buffer)
+        );
+
+        app.handle_palette_input(PaletteInput::Cancel);
+        let buffer = draw(&app, Theme::new(true));
+        assert!(!text(&buffer).contains("Command palette"));
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn context_menu_renders_entry_actions_at_the_pointer() {
+        let mut app = app_with(&["alpha", "beta"]);
+        app.handle_pointer(
+            PointerEvent {
+                column: 6,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            Rect::new(0, 0, WIDTH, HEIGHT),
+        );
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains(" Actions "), "buffer: {rendered}");
+        assert!(rendered.contains("open"), "buffer: {rendered}");
+        assert!(rendered.contains("toggle selection"), "buffer: {rendered}");
+        assert!(rendered.contains("file info"), "buffer: {rendered}");
+        assert_eq!(app.panel(PanelId::Left).cursor(), 1);
+        let menu = app.context_menu().expect("menu");
+        assert_eq!((menu.anchor_column(), menu.anchor_row()), (6, 2));
+    }
+
+    #[test]
+    fn context_menu_near_the_edge_stays_inside_the_terminal() {
+        let mut app = app_with(&["alpha", "beta"]);
+        app.handle_pointer(
+            PointerEvent {
+                column: 10,
+                row: 20,
+                kind: PointerKind::ContextMenu,
+            },
+            Rect::new(0, 0, WIDTH, HEIGHT),
+        );
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains(" Actions "), "buffer: {rendered}");
+        assert!(rendered.contains("open"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn palette_fits_tiny_terminals_without_panicking() {
+        let mut app = App::new();
+        app.handle_action(Action::CommandPalette);
+
+        let buffer = draw_sized(&app, Theme::new(true), 12, 3);
+
+        assert!(text(&buffer).contains("Command"));
     }
 }

@@ -1,19 +1,22 @@
-//! Application state for the two-panel shell (features 001, 002, 004, 006,
-//! 007, 008, 009, 012, 013, 016).
+//! Application state for the two-panel shell (features 001, 002, 003, 004,
+//! 006, 007, 008, 009, 012, 013, 016, 020).
 //!
 //! State is kept independent of the terminal so navigation, marking, sorting,
-//! quick filtering, history, favorites, file information, panel switching and
-//! mouse handling can be tested without a real terminal and without blocking
-//! I/O.
+//! quick filtering, history, favorites, file information, the command palette,
+//! the context menu, panel switching and mouse handling can be tested without
+//! a real terminal and without blocking I/O.
 
 use std::path::PathBuf;
 
 use ratatui::layout::Rect;
-use rcommander_config::{Action, Column, SortKey};
+use rcommander_config::{Action, Column, KeyProfile, Keymap, SortKey};
 
 use crate::geometry;
 use crate::info::FileInfo;
-use crate::input::{FilterInput, PointerEvent, PointerKind};
+use crate::input::{FilterInput, PaletteInput, PointerEvent, PointerKind};
+use crate::palette::{
+    CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
+};
 use crate::panel::{Motion, Panel, PanelId};
 
 /// One configured favorite directory shown in the favorites overlay.
@@ -36,6 +39,9 @@ pub struct ShellOptions {
     pub columns: Vec<Column>,
     /// Favorite directories offered by the favorites overlay (feature 013).
     pub favorites: Vec<FavoriteDirectory>,
+    /// Keymap used to list shortcuts in the command palette and context menu
+    /// (features 003, 020).
+    pub keymap: Keymap,
 }
 
 impl Default for ShellOptions {
@@ -45,6 +51,7 @@ impl Default for ShellOptions {
             sort_by: SortKey::Name,
             columns: vec![Column::Name],
             favorites: Vec::new(),
+            keymap: Keymap::for_profile(KeyProfile::Default),
         }
     }
 }
@@ -60,6 +67,9 @@ pub struct App {
     favorites_open: bool,
     favorites_cursor: usize,
     info_open: bool,
+    palette: Option<CommandPalette>,
+    context_menu: Option<ContextMenu>,
+    keymap: Keymap,
     filter_editing: bool,
     quitting: bool,
     notice: Option<String>,
@@ -104,6 +114,9 @@ impl App {
             favorites_open: false,
             favorites_cursor: 0,
             info_open: false,
+            palette: None,
+            context_menu: None,
+            keymap: options.keymap,
             filter_editing: false,
             quitting: false,
             notice: None,
@@ -172,6 +185,24 @@ impl App {
         Some(FileInfo::for_entry(entry, panel.current_directory()))
     }
 
+    /// Open command palette, if any (feature 003).
+    #[must_use]
+    pub fn palette(&self) -> Option<&CommandPalette> {
+        self.palette.as_ref()
+    }
+
+    /// True while the command palette owns the keyboard.
+    #[must_use]
+    pub fn palette_open(&self) -> bool {
+        self.palette.is_some()
+    }
+
+    /// Open mouse context menu, if any (feature 020).
+    #[must_use]
+    pub fn context_menu(&self) -> Option<&ContextMenu> {
+        self.context_menu.as_ref()
+    }
+
     /// Reads a panel.
     #[must_use]
     pub fn panel(&self, id: PanelId) -> &Panel {
@@ -223,10 +254,23 @@ impl App {
     /// Applies a configured action.
     ///
     /// Actions whose feature is not implemented yet leave an honest notice in
-    /// the status line instead of pretending to work. `Cancel` ends the
-    /// application because no dialog can own it yet; once dialogs exist they
-    /// consume `Cancel` before it reaches this method.
+    /// the status line instead of pretending to work. Modals (palette,
+    /// context menu, favorites, file info) consume actions before they reach
+    /// the panels; `Cancel` ends the application when no modal owns it.
     pub fn handle_action(&mut self, action: Action) {
+        if self.palette.is_some() {
+            if matches!(action, Action::Cancel | Action::CommandPalette) {
+                self.palette = None;
+                self.notice = None;
+            }
+            return;
+        }
+
+        if self.context_menu.is_some() {
+            self.handle_context_menu_action(action);
+            return;
+        }
+
         if self.favorites_open {
             self.handle_favorites_action(action);
             return;
@@ -263,12 +307,10 @@ impl App {
             Action::HistoryForward => self.history_forward(),
             Action::ShowFavorites => self.open_favorites(),
             Action::FileInfo => self.show_file_info(),
+            Action::CommandPalette => self.open_palette(),
             Action::Open => self.set_notice("Opening entries arrives in stage 2."),
             Action::ParentDirectory => {
                 self.set_notice("Parent directory navigation arrives in stage 2.")
-            }
-            Action::CommandPalette => {
-                self.set_notice("The command palette arrives in a later stage.")
             }
             Action::CreateFile => self.set_notice("Creating files arrives in a later stage."),
             Action::Cancel => self.quit(),
@@ -277,7 +319,7 @@ impl App {
 
     /// Starts typing into the quick filter of the active panel.
     pub fn start_filter(&mut self) {
-        if self.favorites_open || self.info_open {
+        if self.favorites_open || self.info_open || self.palette.is_some() {
             return;
         }
         self.filter_editing = true;
@@ -316,12 +358,57 @@ impl App {
         true
     }
 
+    /// Applies one command-palette keystroke.
+    ///
+    /// Returns false when the palette is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_palette_input(&mut self, input: PaletteInput) -> bool {
+        let Some(palette) = self.palette.as_mut() else {
+            return false;
+        };
+
+        match input {
+            PaletteInput::Char(character) => palette.push_char(character),
+            PaletteInput::Backspace => palette.pop_char(),
+            PaletteInput::Up => palette.move_up(),
+            PaletteInput::Down => palette.move_down(),
+            PaletteInput::Home => palette.move_home(),
+            PaletteInput::End => palette.move_end(),
+            PaletteInput::Confirm => {
+                let action = palette.selected().map(|item| item.action);
+                if let Some(action) = action {
+                    self.palette = None;
+                    self.notice = None;
+                    self.handle_action(action);
+                }
+            }
+            PaletteInput::Cancel => {
+                self.palette = None;
+                self.notice = None;
+            }
+        }
+
+        true
+    }
+
     /// Applies a pointer event from the terminal.
     ///
-    /// A left click activates the panel and selects the clicked entry. The
-    /// wheel scrolls the panel under the pointer without changing which panel
-    /// is active.
+    /// A left click activates the panel and selects the clicked entry. A right
+    /// click opens the context menu for the panel/entry under the pointer.
+    /// The wheel scrolls the panel under the pointer without changing which
+    /// panel is active. Modal overlays ignore pointer events.
     pub fn handle_pointer(&mut self, pointer: PointerEvent, viewport: Rect) {
+        if self.palette.is_some() || self.favorites_open || self.info_open {
+            return;
+        }
+
+        if pointer.kind == PointerKind::ContextMenu {
+            self.open_context_menu(pointer, viewport);
+            return;
+        }
+
+        self.context_menu = None;
+
         let (panels, _) = geometry::split(viewport);
         let Some((id, area)) = geometry::panel_at(panels, pointer.column, pointer.row) else {
             return;
@@ -348,6 +435,8 @@ impl App {
             PointerKind::ScrollDown => {
                 self.panel_mut(id).move_cursor(Motion::Down, show_hidden);
             }
+            // Right clicks are handled above before this match.
+            PointerKind::ContextMenu => {}
         }
     }
 
@@ -443,6 +532,87 @@ impl App {
         }
         self.info_open = true;
         self.notice = None;
+    }
+
+    fn open_palette(&mut self) {
+        let items = all_command_items(&self.keymap);
+        self.palette = Some(CommandPalette::new(items));
+        self.context_menu = None;
+        self.notice = None;
+    }
+
+    fn open_context_menu(&mut self, pointer: PointerEvent, viewport: Rect) {
+        let (panels, _) = geometry::split(viewport);
+        let Some((id, area)) = geometry::panel_at(panels, pointer.column, pointer.row) else {
+            self.context_menu = None;
+            return;
+        };
+
+        self.set_active_panel(id);
+        let show_hidden = self.show_hidden;
+        let inner = geometry::inner(area);
+        let scroll = self.panel(id).scroll();
+        if let Some(index) = geometry::entry_index(inner, scroll, pointer.row) {
+            if index < self.panel(id).visible_len(show_hidden) {
+                self.panel_mut(id).set_cursor(index, show_hidden);
+            }
+        }
+
+        let items = if self.panel(id).current_entry(show_hidden).is_some() {
+            entry_context_items(&self.keymap)
+        } else {
+            panel_context_items(&self.keymap)
+        };
+
+        if items.is_empty() {
+            self.context_menu = None;
+            self.set_notice("No actions available.");
+            return;
+        }
+
+        self.context_menu = Some(ContextMenu::new(items, pointer.column, pointer.row));
+        self.notice = None;
+    }
+
+    fn handle_context_menu_action(&mut self, action: Action) {
+        match action {
+            Action::MoveUp => {
+                if let Some(menu) = self.context_menu.as_mut() {
+                    menu.move_up();
+                }
+            }
+            Action::MoveDown => {
+                if let Some(menu) = self.context_menu.as_mut() {
+                    menu.move_down();
+                }
+            }
+            Action::MoveHome => {
+                if let Some(menu) = self.context_menu.as_mut() {
+                    menu.move_home();
+                }
+            }
+            Action::MoveEnd => {
+                if let Some(menu) = self.context_menu.as_mut() {
+                    menu.move_end();
+                }
+            }
+            Action::Open => {
+                let selected = self
+                    .context_menu
+                    .as_ref()
+                    .and_then(|menu| menu.selected().map(|item| item.action));
+                self.context_menu = None;
+                if let Some(action) = selected {
+                    self.notice = None;
+                    self.handle_action(action);
+                }
+            }
+            Action::Cancel => {
+                self.context_menu = None;
+                self.notice = None;
+            }
+            _ => {}
+        }
     }
 
     fn set_notice(&mut self, message: &str) {
@@ -614,12 +784,8 @@ mod tests {
         assert!(app.notice().is_none(), "navigation clears the notice");
 
         app.handle_action(Action::CommandPalette);
-        assert!(
-            app.notice()
-                .is_some_and(|text| text.contains("later stage")),
-            "notice: {:?}",
-            app.notice()
-        );
+        assert!(app.palette_open());
+        assert!(app.notice().is_none());
     }
 
     #[test]
@@ -743,7 +909,7 @@ mod tests {
             show_hidden: true,
             sort_by: SortKey::Size,
             columns: vec![Column::Size, Column::Name],
-            favorites: Vec::new(),
+            ..ShellOptions::default()
         });
 
         assert!(app.show_hidden());
@@ -978,5 +1144,221 @@ mod tests {
             "notice: {:?}",
             app.notice()
         );
+    }
+
+    #[test]
+    fn palette_lists_actions_and_runs_the_selected_command() {
+        let mut app = app_with(3);
+        assert!(!app.handle_palette_input(PaletteInput::Char('x')));
+
+        app.handle_action(Action::CommandPalette);
+        assert!(app.palette_open());
+
+        for character in "sort".chars() {
+            assert!(app.handle_palette_input(PaletteInput::Char(character)));
+        }
+        let palette = app.palette().expect("palette open");
+        assert_eq!(palette.query(), "sort");
+        assert!(
+            palette
+                .selected()
+                .is_some_and(|item| item.action == Action::CycleSort),
+            "selected: {:?}",
+            palette.selected()
+        );
+
+        app.handle_palette_input(PaletteInput::Confirm);
+
+        assert!(!app.palette_open());
+        assert_eq!(app.panel(PanelId::Left).sort_key(), SortKey::Size);
+    }
+
+    #[test]
+    fn palette_supports_backspace_navigation_and_cancel_without_quitting() {
+        let mut app = app_with(2);
+        app.handle_action(Action::CommandPalette);
+        app.handle_palette_input(PaletteInput::Char('s'));
+        app.handle_palette_input(PaletteInput::Char('x'));
+        assert_eq!(app.palette().map(CommandPalette::query), Some("sx"));
+
+        app.handle_palette_input(PaletteInput::Backspace);
+        assert_eq!(app.palette().map(CommandPalette::query), Some("s"));
+
+        app.handle_palette_input(PaletteInput::End);
+        assert!(app.palette().and_then(CommandPalette::selected).is_some());
+        app.handle_palette_input(PaletteInput::Home);
+        assert_eq!(app.palette().map(CommandPalette::cursor), Some(0));
+
+        app.handle_action(Action::MoveDown);
+        assert_eq!(
+            app.panel(PanelId::Left).cursor(),
+            0,
+            "palette swallows panel actions"
+        );
+
+        app.handle_palette_input(PaletteInput::Cancel);
+        assert!(!app.palette_open());
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn palette_with_no_matches_stays_open_until_cancelled() {
+        let mut app = app_with(2);
+        app.handle_action(Action::CommandPalette);
+        for character in "zzzz".chars() {
+            app.handle_palette_input(PaletteInput::Char(character));
+        }
+        assert!(
+            app.palette()
+                .is_some_and(|palette| palette.visible().is_empty())
+        );
+
+        app.handle_palette_input(PaletteInput::Confirm);
+        assert!(app.palette_open());
+        assert_eq!(app.panel(PanelId::Left).sort_key(), SortKey::Name);
+
+        app.handle_palette_input(PaletteInput::Cancel);
+        assert!(!app.palette_open());
+    }
+
+    #[test]
+    fn right_click_opens_a_context_menu_for_the_clicked_entry() {
+        let mut app = App::new();
+        for id in PanelId::ALL {
+            app.panel_mut(id).set_entries(
+                (0..4)
+                    .map(|index| PanelEntry::new(format!("file{index}"), EntryKind::Regular))
+                    .collect(),
+            );
+        }
+        app.set_viewport(viewport());
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 45,
+                row: 3,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+
+        let menu = app.context_menu().expect("context menu opened");
+        assert_eq!(app.active_panel(), PanelId::Right);
+        assert_eq!(app.panel(PanelId::Right).cursor(), 2);
+        assert!(
+            menu.items().iter().any(|item| item.action == Action::Open),
+            "entry menu includes open"
+        );
+        assert_eq!(menu.anchor_column(), 45);
+        assert_eq!(menu.anchor_row(), 3);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+
+        assert!(app.context_menu().is_none());
+        assert!(app.panel(PanelId::Right).is_marked("file2"));
+    }
+
+    #[test]
+    fn context_menu_on_an_empty_panel_has_panel_actions_only() {
+        let mut app = App::new();
+        app.set_viewport(viewport());
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 4,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+
+        let menu = app.context_menu().expect("context menu opened");
+        assert_eq!(app.active_panel(), PanelId::Left);
+        assert!(
+            !menu.items().iter().any(|item| item.action == Action::Open),
+            "empty panel has no entry actions"
+        );
+        assert!(
+            menu.items()
+                .iter()
+                .any(|item| item.action == Action::ToggleHidden)
+        );
+
+        app.handle_action(Action::Cancel);
+        assert!(app.context_menu().is_none());
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn context_menu_actions_are_modal_and_left_click_dismisses_it() {
+        let mut app = app_with(3);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        let open_before = app.context_menu().map(|menu| menu.cursor());
+
+        app.handle_action(Action::SwitchPanel);
+        assert_eq!(app.active_panel(), PanelId::Left);
+        assert_eq!(app.context_menu().map(|menu| menu.cursor()), open_before);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::Click,
+            },
+            viewport(),
+        );
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 1);
+    }
+
+    #[test]
+    fn right_click_on_the_status_line_closes_the_menu_without_opening_another() {
+        let mut app = app_with(2);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        assert!(app.context_menu().is_some());
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 23,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+
+        assert!(app.context_menu().is_none());
+    }
+
+    #[test]
+    fn pointer_events_are_ignored_while_the_palette_is_open() {
+        let mut app = app_with(3);
+        app.handle_action(Action::CommandPalette);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
     }
 }

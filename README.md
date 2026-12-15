@@ -25,10 +25,13 @@ Etapa 0 (kostra workspace) je hotová a commitnutá. V etapě 1 existuje
 - historie, oblíbené adresáře a informace o souboru (funkce 012, 013, 016):
   `Alt+Left`/`Alt+Right` prochází historii aktivního panelu, `Alt+B` otevře
   seznam oblíbených adresářů z `[favorites]`, `Alt+I` zobrazí metadata
-  aktuální položky.
+  aktuální položky;
+- příkazová paleta a kontextová nabídka (funkce 003, 020): `Ctrl+P` otevře
+  paletu všech akcí keymapy s aktuálními zkratkami a fuzzy filtrováním,
+  pravé tlačítko myši otevře kontextovou nabídku panelu/položky.
 
 Co zatím **není** implementované: výpis adresářů, vstup do adresářů,
-příkazová paleta, dialogy a jakékoli souborové operace. Panely proto zatím
+konfigurační dialog a jakékoli souborové operace. Panely proto zatím
 zobrazují poctivý placeholder; metadata pro sloupce, řazení i informace o
 souboru jsou jen volitelné hodnoty view modelu, které naplní backend v etapě 2.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
@@ -41,9 +44,9 @@ Co v projektu existuje:
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
-- TUI v `rcommander-tui` (funkce 001, 002, 004, 005, 006, 007, 008, 009,
-  010, 012, 013, 016, 022) s testy vykreslení přes `TestBackend` a korektním
-  obnovením terminálu;
+- TUI v `rcommander-tui` (funkce 001, 002, 003, 004, 005, 006, 007, 008, 009,
+  010, 012, 013, 016, 020, 022) s testy vykreslení přes `TestBackend` a
+  korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
