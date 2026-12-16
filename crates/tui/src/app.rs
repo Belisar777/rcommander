@@ -17,6 +17,7 @@ use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SortKey};
 use rcommander_core::{CoreError, Result};
 
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
+use crate::confirm_dialog::ConfirmDialog;
 use crate::create_dialog::{CreateDialog, CreateKind};
 use crate::geometry;
 use crate::info::FileInfo;
@@ -26,6 +27,7 @@ use crate::palette::{
 };
 use crate::panel::{Motion, Panel, PanelEntry, PanelId};
 use crate::selection::{SelectionDialog, SelectionMode};
+use crate::rename_dialog::RenameDialog;
 
 /// One configured favorite directory shown in the favorites overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +61,36 @@ impl CreateRequest {
     pub fn target(&self) -> PathBuf {
         self.directory.join(&self.name)
     }
+}
+
+/// A validated request to rename one entry within its directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameRequest {
+    /// Panel the source entry belongs to.
+    pub panel: PanelId,
+    /// Exact source path.
+    pub source: PathBuf,
+    /// Exact new name.
+    pub new_name: OsString,
+    /// True only after the user explicitly confirmed replacing the target.
+    pub replace: bool,
+}
+
+impl RenameRequest {
+    /// Target path next to the source.
+    #[must_use]
+    pub fn target(&self) -> PathBuf {
+        self.source.with_file_name(&self.new_name)
+    }
+}
+
+/// A pending rename together with the confirmation overlay shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameConfirmation {
+    /// Dialog describing the exact replacement.
+    pub dialog: ConfirmDialog,
+    /// Request that will run when the user confirms.
+    pub request: RenameRequest,
 }
 
 /// Startup options derived from the configuration file.
@@ -110,6 +142,9 @@ pub struct App {
     selection_dialog: Option<SelectionDialog>,
     create_dialog: Option<CreateDialog>,
     pending_create: Option<CreateRequest>,
+    rename_dialog: Option<RenameDialog>,
+    pending_rename: Option<RenameRequest>,
+    rename_confirm: Option<RenameConfirmation>,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -162,6 +197,9 @@ impl App {
             selection_dialog: None,
             create_dialog: None,
             pending_create: None,
+            rename_dialog: None,
+            pending_rename: None,
+            rename_confirm: None,
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
@@ -290,6 +328,36 @@ impl App {
     #[must_use]
     pub fn take_create_request(&mut self) -> Option<CreateRequest> {
         self.pending_create.take()
+    }
+
+    /// Open rename dialog, if any (feature 025).
+    #[must_use]
+    pub fn rename_dialog(&self) -> Option<&RenameDialog> {
+        self.rename_dialog.as_ref()
+    }
+
+    /// True while the rename dialog owns the keyboard.
+    #[must_use]
+    pub fn rename_dialog_open(&self) -> bool {
+        self.rename_dialog.is_some()
+    }
+
+    /// Open replacement confirmation, if any.
+    #[must_use]
+    pub fn rename_confirm(&self) -> Option<&ConfirmDialog> {
+        self.rename_confirm.as_ref().map(|pending| &pending.dialog)
+    }
+
+    /// True while a replacement confirmation owns the keyboard.
+    #[must_use]
+    pub fn rename_confirm_open(&self) -> bool {
+        self.rename_confirm.is_some()
+    }
+
+    /// Takes the pending rename request for the event loop.
+    #[must_use]
+    pub fn take_rename_request(&mut self) -> Option<RenameRequest> {
+        self.pending_rename.take()
     }
 
     /// Effective configuration currently used by the shell.
@@ -456,6 +524,20 @@ impl App {
             return;
         }
 
+        if self.rename_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_rename_dialog();
+            }
+            return;
+        }
+
+        if self.rename_confirm.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_rename_confirmation();
+            }
+            return;
+        }
+
         match action {
             Action::SwitchPanel => self.switch_panel(),
             Action::MoveUp => self.move_active(Motion::Up),
@@ -485,6 +567,7 @@ impl App {
             Action::ParentDirectory => self.go_parent(),
             Action::CreateFile => self.open_create_dialog(CreateKind::File),
             Action::CreateDirectory => self.open_create_dialog(CreateKind::Directory),
+            Action::Rename => self.open_rename_dialog(),
             Action::Cancel => self.quit(),
         }
     }
@@ -693,6 +776,124 @@ impl App {
                 let message = create_error_message(request.kind, &target, &error);
                 match self.create_dialog.as_mut() {
                     Some(dialog) => dialog.set_error(message),
+                    None => self.notice = Some(message),
+                }
+            }
+        }
+    }
+
+    fn open_rename_dialog(&mut self) {
+        let show_hidden = self.show_hidden;
+        let panel = self.active_panel_mut();
+        let entry = panel.current_entry(show_hidden)
+            .cloned()
+            .expect("rename needs a selected entry");
+
+        let source = entry.path.clone();
+        let original_name = panel.visible_entries(show_hidden)
+            .get(panel.cursor())
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| entry.name.clone());
+
+        self.rename_dialog = Some(RenameDialog::new(source, original_name));
+        self.pending_rename = None;
+        self.rename_confirm = None;
+        self.notice = None;
+    }
+
+    fn cancel_rename_dialog(&mut self) {
+        self.rename_dialog = None;
+        self.pending_rename = None;
+        self.rename_confirm = None;
+        self.notice = None;
+    }
+
+    fn cancel_rename_confirmation(&mut self) {
+        self.rename_confirm = None;
+        self.notice = None;
+    }
+
+    /// Applies one rename-dialog keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_rename_input(&mut self, input: FilterInput) -> bool {
+        if self.rename_dialog.is_none() {
+            return false;
+        }
+
+        match input {
+            FilterInput::Char(character) => {
+                if let Some(dialog) = self.rename_dialog.as_mut() {
+                    dialog.push(character);
+                }
+            }
+            FilterInput::Backspace => {
+                if let Some(dialog) = self.rename_dialog.as_mut() {
+                    dialog.backspace();
+                }
+            }
+            FilterInput::Confirm => self.submit_rename(),
+            FilterInput::Cancel => self.cancel_rename_dialog(),
+        }
+
+        true
+    }
+
+    fn submit_rename(&mut self) {
+        let Some(dialog) = self.rename_dialog.as_mut() else {
+            return;
+        };
+        if let Err(message) = dialog.validate_name() {
+            dialog.set_error(message.as_str());
+            return;
+        }
+        let new_name = OsString::from(dialog.input());
+        let source = dialog.source().clone();
+        let panel = self.active_panel;
+        let Some(directory) = self.panels[panel.index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            dialog.set_error("The panel has no directory to rename in.");
+            return;
+        };
+
+        self.pending_rename = Some(RenameRequest {
+            panel,
+            source: source.to_path_buf(),
+            new_name,
+            replace: false,
+        });
+        self.notice = None;
+    }
+
+    /// Applies the backend result of a pending rename.
+    ///
+    /// A failure keeps the dialog open with the reason; success closes the
+    /// dialog, reloads the panel and repositions the cursor.
+    pub fn finish_rename(&mut self, request: &RenameRequest, result: Result<PathBuf>) {
+        self.pending_rename = None;
+        let target = request.target();
+
+        match result {
+            Ok(path) => {
+                self.rename_dialog = None;
+                self.rename_confirm = None;
+                let panel = &mut self.panels[request.panel.index()];
+                panel.request_reload();
+                // Po úspěšném přejmenování jen obnovíme výpis;
+                // kurzor necháme na současné poloze.
+                self.notice = Some(format!(
+                    "Renamed to {} {}.",
+                    request.new_name.to_string_lossy(),
+                    target.display()
+                ));
+            }
+            Err(error) => {
+                let message = rename_error_message(&target, &error);
+                match self.rename_confirm.as_mut() {
+                    Some(confirm) => confirm.dialog.set_error(&message),
                     None => self.notice = Some(message),
                 }
             }
@@ -1167,6 +1368,22 @@ fn create_error_message(kind: CreateKind, target: &Path, error: &CoreError) -> S
             kind.noun(),
             target.display()
         ),
+    }
+}
+
+/// User-facing reason for a failed rename.
+fn rename_error_message(target: &Path, error: &CoreError) -> String {
+    match error {
+        CoreError::Io { source, .. } if source.kind() == ErrorKind::AlreadyExists => {
+            format!(
+                "A soubor nebo adresář s názvem {} již existuje.",
+                target.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown"),
+            )
+        }
+        CoreError::Refused { reason } => format!("Přejmenování zamítnuto: {reason}."),
+        _ => format!("Přejmenování selhalo: {error}"),
     }
 }
 

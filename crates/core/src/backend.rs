@@ -195,6 +195,15 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
     /// target must not exist. The file is opened with create-new semantics, so
     /// an existing file is never truncated or replaced.
     fn create_file(&self, parent: &Path, name: &OsStr) -> Result<PathBuf>;
+
+    /// Renames `source` within its own directory and returns the new path.
+    ///
+    /// `new_name` must be a single component and `source` must have a parent.
+    /// With `replace == false` the operation uses no-replace semantics and
+    /// fails when the target exists, so a concurrent file can never be
+    /// overwritten silently. With `replace == true` the caller has explicitly
+    /// confirmed overwriting the exact target.
+    fn rename(&self, source: &Path, new_name: &OsStr, replace: bool) -> Result<PathBuf>;
 }
 
 #[cfg(test)]

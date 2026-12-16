@@ -446,6 +446,7 @@ name = "rcommander-fs-local"
 version = "0.1.0"
 dependencies = [
  "rcommander-core",
+ "rustix 1.1.6",
  "tempfile",
  "tracing",
 ]

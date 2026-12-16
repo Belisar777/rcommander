@@ -315,6 +315,8 @@ pub enum Action {
     CreateFile,
     /// Create a new directory (feature 026).
     CreateDirectory,
+    /// Rename the selected entry (feature 025).
+    Rename,
     /// Close a dialog or cancel the current operation.
     Cancel,
 }
@@ -346,6 +348,7 @@ impl fmt::Display for Action {
             Self::CommandPalette => "command palette",
             Self::CreateFile => "create file",
             Self::CreateDirectory => "create directory",
+            Self::Rename => "rename",
             Self::Cancel => "cancel",
         };
         formatter.write_str(name)
@@ -516,6 +519,10 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('n')),
                 action: Action::CreateDirectory,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::CTRL, Key::Char('r')),
+                action: Action::Rename,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -915,7 +922,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 25);
+        assert_eq!(keymap.bindings().len(), 26);
     }
 
     #[test]

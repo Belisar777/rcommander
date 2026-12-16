@@ -15,6 +15,7 @@ use rcommander_core::backend::{
     Capabilities, FileBackend, FileEntry, FileKind, FileMetadata, validate_entry_name,
 };
 use rcommander_core::{CoreError, Result};
+use rustix::fs::{CWD, RenameFlags};
 
 /// Backend over the local filesystem.
 #[derive(Debug, Clone, Copy, Default)]
@@ -96,6 +97,30 @@ impl FileBackend for LocalBackend {
             .open(&path)
             .map_err(|error| CoreError::io(&path, error))?;
         Ok(path)
+    }
+
+    fn rename(&self, source: &Path, new_name: &OsStr, replace: bool) -> Result<PathBuf> {
+        validate_entry_name(new_name)?;
+        let parent = source.parent().ok_or_else(|| CoreError::Refused {
+            reason: "the source has no parent directory".to_owned(),
+        })?;
+        let target = parent.join(new_name);
+
+        if target == source {
+            return Ok(target);
+        }
+
+        if replace {
+            fs::rename(source, &target).map_err(|error| CoreError::io(source, error))?;
+        } else {
+            // renameat2 with RENAME_NOREPLACE is atomic: if a target appears
+            // between validation and the call, the filesystem refuses instead
+            // of overwriting it.
+            rustix::fs::renameat_with(CWD, source, CWD, &target, RenameFlags::NOREPLACE)
+                .map_err(|error| CoreError::io(source, io::Error::from(error)))?;
+        }
+
+        Ok(target)
     }
 }
 
@@ -471,5 +496,155 @@ mod tests {
             }
             other => panic!("unexpected error: {other:?}"),
         }
+    }
+
+    #[test]
+    fn rename_moves_a_file_and_keeps_its_content() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("old.txt");
+        fs::write(&source, b"content").expect("source");
+
+        let target = backend()
+            .rename(&source, OsStr::new("new.txt"), false)
+            .expect("rename");
+
+        assert_eq!(target, temp.path().join("new.txt"));
+        assert!(!source.exists());
+        assert_eq!(fs::read(&target).expect("read"), b"content");
+    }
+
+    #[test]
+    fn rename_works_for_directories_and_their_contents() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("old-dir");
+        fs::create_dir(&source).expect("source dir");
+        fs::write(source.join("inside.txt"), b"x").expect("inside");
+
+        let target = backend()
+            .rename(&source, OsStr::new("new-dir"), false)
+            .expect("rename");
+
+        assert_eq!(target, temp.path().join("new-dir"));
+        assert!(!source.exists());
+        assert_eq!(fs::read(target.join("inside.txt")).expect("read"), b"x");
+    }
+
+    #[test]
+    fn rename_without_replace_refuses_an_existing_target() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let target = temp.path().join("target.txt");
+        fs::write(&source, b"source").expect("source");
+        fs::write(&target, b"target").expect("target");
+
+        let error = backend()
+            .rename(&source, OsStr::new("target.txt"), false)
+            .expect_err("existing target must fail");
+
+        match error {
+            CoreError::Io {
+                path,
+                source: cause,
+            } => {
+                assert_eq!(path, source);
+                assert_eq!(
+                    cause.kind(),
+                    io::ErrorKind::AlreadyExists,
+                    "error: {cause}"
+                );
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(fs::read(&source).expect("source read"), b"source");
+        assert_eq!(fs::read(&target).expect("target read"), b"target");
+    }
+
+    #[test]
+    fn replace_rename_overwrites_only_after_explicit_request() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let target = temp.path().join("target.txt");
+        fs::write(&source, b"source").expect("source");
+        fs::write(&target, b"target").expect("target");
+
+        let new_path = backend()
+            .rename(&source, OsStr::new("target.txt"), true)
+            .expect("replace rename");
+
+        assert_eq!(new_path, target);
+        assert!(!source.exists());
+        assert_eq!(fs::read(&target).expect("read"), b"source");
+    }
+
+    #[test]
+    fn renaming_to_the_same_name_is_a_no_op() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("same.txt");
+        fs::write(&source, b"same").expect("source");
+
+        let target = backend()
+            .rename(&source, OsStr::new("same.txt"), false)
+            .expect("same name");
+
+        assert_eq!(target, source);
+        assert_eq!(fs::read(&source).expect("read"), b"same");
+    }
+
+    #[test]
+    fn rename_refuses_invalid_names_and_a_missing_source() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        fs::write(&source, b"x").expect("source");
+
+        for name in ["", ".", "..", "sub/file", "bad\0name"] {
+            let error = backend()
+                .rename(&source, OsStr::new(name), false)
+                .expect_err("invalid name must fail");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "name {name:?}: unexpected error {error:?}"
+            );
+        }
+        assert!(source.exists(), "invalid names must keep the source");
+
+        let missing = temp.path().join("missing.txt");
+        let error = backend()
+            .rename(&missing, OsStr::new("other.txt"), false)
+            .expect_err("missing source must fail");
+        assert!(matches!(error, CoreError::Io { .. }));
+    }
+
+    #[test]
+    fn rename_without_write_permission_reports_the_source() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).expect("locked dir");
+        let source = locked.join("source.txt");
+        fs::write(&source, b"x").expect("source");
+        fs::set_permissions(&locked, Permissions::from_mode(0o500)).expect("chmod");
+
+        // CAP_DAC_OVERRIDE (for example as root) bypasses the check.
+        if fs::rename(&source, locked.join("probe.txt")).is_ok() {
+            fs::rename(locked.join("probe.txt"), &source).expect("restore name");
+            fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+            return;
+        }
+
+        let error = backend()
+            .rename(&source, OsStr::new("other.txt"), false)
+            .expect_err("rename must fail");
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+
+        match error {
+            CoreError::Io {
+                path,
+                source: cause,
+            } => {
+                assert_eq!(path, source);
+                assert_eq!(cause.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(source.exists(), "failed rename must keep the source");
     }
 }

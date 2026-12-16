@@ -51,6 +51,7 @@ fn example_config_parses_and_validates() {
             command_palette: "Ctrl+P".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
+            rename: "Ctrl+R".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),

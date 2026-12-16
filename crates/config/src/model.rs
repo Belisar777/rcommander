@@ -326,6 +326,8 @@ pub struct Keybindings {
     pub create_file: String,
     /// Key chord creating a new directory (feature 026).
     pub create_directory: String,
+    /// Key chord renaming the selected entry (feature 025).
+    pub rename: String,
     /// Key chord toggling hidden files in panels (feature 006).
     pub toggle_hidden: String,
     /// Key chord cycling the sort key of the active panel (feature 007).
@@ -358,6 +360,7 @@ impl Default for Keybindings {
             command_palette: "Ctrl+P".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
+            rename: "Ctrl+R".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),
@@ -584,6 +587,7 @@ mod tests {
         assert_eq!(config.keybindings.show_favorites, "Alt+B");
         assert_eq!(config.keybindings.file_info, "Alt+I");
         assert_eq!(config.keybindings.create_directory, "Alt+N");
+        assert_eq!(config.keybindings.rename, "Ctrl+R");
         assert_eq!(config.keybindings.select_by_mask, "Alt+M");
         assert_eq!(config.keybindings.select_by_regex, "Alt+R");
         assert_eq!(config.keybindings.invert_selection, "Alt+V");
