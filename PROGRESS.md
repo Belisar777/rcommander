@@ -4,16 +4,14 @@
 
 - **Etapa:** 2 — Lokální soubory (zahájena po schválení pokračování;
   rozpracované úkoly níže).
-- **Poslední dokončený úkol:** E2-T02 — výpis adresáře v panelech, `Enter`
-  a nadřazený adresář (funkce 001, 002, 006, 012, 013 s reálnými daty;
-  průřezově 007, 008, 016).
-- **Další úkol:** E2-T03 — výběr podle masky, regexu a inverze.
-- **Stav etapy:** oba panely načítají skutečný adresář přes `FileBackend`,
-  `Enter` vstupuje do adresáře nebo symlinku na adresář, `Backspace` do
-  nadřazeného adresáře, historie i oblíbené adresáře výpis obnoví a pozdní
-  výsledek se zahodí podle cesty. Otevírání souborů přes GIO (202) a všechny
-  zápisové operace jsou ještě před námi. Etapa 1 zůstává uzavřená, funkce 158
-  je **Neimplementovat** (ADR-022).
+- **Poslední dokončený úkol:** E2-T03 — výběr podle masky, regexu a inverze
+  (funkce 033–036).
+- **Další úkol:** E2-T04 — vytvoření adresáře a prázdného souboru.
+- **Stav etapy:** panely vypisují skutečný adresář, navigují `Enter`/
+  `Backspace`, historie a oblíbené obnovují výpis a označovat lze i dávkově
+  maskou, regexem nebo inverzí. Značky jsou klíčované přesnou cestou. Otevírání
+  souborů přes GIO (202) a zápisové operace jsou ještě před námi. Etapa 1
+  zůstává uzavřená, funkce 158 je **Neimplementovat** (ADR-022).
 
 ## 2. Dokončeno
 
@@ -48,6 +46,7 @@
 |---|---|
 | E2-T01 | Read-only backend (průřezové funkce pro 007, 008, 016 a základ 023–044, 049): `FileBackend` s `capabilities`, `list` a `stat`, `FileEntry` s přesným `OsString` názvem, `PathBuf` cestou a volitelnými metadaty, `LocalBackend` bez následování finálního symlinku, s viditelným přerušeným odkazem, příznakem „cíl je adresář“ a chybami s cestou. |
 | E2-T02 | Výpis adresáře v panelech (funkce 001, 002, 006, 012, 013 s reálnými daty; průřezově 007, 008, 016): `Panel` drží požadavek na výpis, event loop ho načte přes `FileBackend` a aplikuje jen když cesta stále odpovídá aktuálnímu adresáři; start v pracovním adresáři, `Enter` do adresáře/symlinku na adresář, `Backspace` do nadřazeného, chybová oznámení, mapování metadat a archivů, přesná cesta i pro non-UTF-8 názvy. |
+| E2-T03 | Výběr podle masky, regexu a inverze (funkce 033–036): značky klíčované `PathBuf`, maska `*`/`?` case-insensitive, validovaný case-insensitive regex přes crate `regex`, výběr jen viditelných položek podle skrytých souborů a filtru, inverze viditelných se zachováním ostatních značek, modální dialog `Alt+M`/`Alt+R` a akce `Alt+V`, konfigurovatelné vazby. |
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
@@ -56,8 +55,8 @@ E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`.
 
 ## 3. Rozpracováno
 
-E2-T02 je hotový; navazuje E2-T03 (dávkový výběr podle masky, regexu
-a inverze). Žádný jiný úkol není rozpracovaný.
+E2-T03 je hotový; navazuje E2-T04 (vytvoření adresáře a prázdného
+souboru). Žádný jiný úkol není rozpracovaný.
 
 ## 4. Výsledky posledních testů
 
@@ -72,7 +71,7 @@ toolchain s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **332 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **348 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
 
 Nové testy E2-T01:
@@ -85,6 +84,22 @@ Nové testy E2-T01:
   přerušený symlink, non-UTF-8 název, `stat` symlinku se surovým cílem,
   chybějící cesta, soubor místo adresáře, adresář bez oprávnění (s korektním
   přeskočením při běhu s `CAP_DAC_OVERRIDE`).
+
+Nové testy E2-T03:
+
+- `crates/tui/src/selection.rs`: masky `*`/`?`, case-insensitive shoda,
+  odmítnutí prázdného vzoru, neplatný regex s chybou, case-insensitive regex
+  včetně diakritiky, editace dialogu a mazání chyby;
+- `crates/tui/src/panel.rs`: maska označí jen viditelné položky, respektuje
+  rychlý filtr, inverze přepíná jen viditelné a skryté značky zachová;
+- `crates/tui/src/app.rs`: otevření dialogu a aplikace masky, neplatný regex
+  ponechá dialog otevřený a značky beze změny, case-insensitive regex,
+  zrušení bez změny, inverze s počtem, modalita vůči akcím a myši;
+- `crates/tui/src/ui.rs`: vykreslení dialogu s režimem, vstupem a nápovědou,
+  vykreslení validační chyby;
+- `crates/config/src/{keymap,model}.rs`, `crates/config/tests/example_config.rs`:
+  akce `SelectByMask`/`SelectByRegex`/`InvertSelection`, výchozí vazby
+  `Alt+M`/`Alt+R`/`Alt+V`, počet vazeb 24, nové klíče v příkladu konfigurace.
 
 Nové testy E2-T02:
 
@@ -229,11 +244,14 @@ Viz `docs/decisions.md`: ADR-001…ADR-022. Nová v této etapě:
 - ADR-024 — požadavky na výpis v `Panel`, načtení backendem v event loopu,
   aplikace jen pro aktuální cestu, start v pracovním adresáři, `Enter` do
   adresáře a `Backspace` do nadřazeného, lossy zobrazení s přesnou cestou,
-  synchronní lokální výpis a `refresh_panels` pro budoucí operace.
+  synchronní lokální výpis a `refresh_panels` pro budoucí operace;
+- ADR-025 — značky podle přesné cesty, maska `*`/`?`, case-insensitive regex
+  přes novou závislost `regex`, výběr jen viditelných položek, inverze se
+  zachováním ostatních značek, modální dialog a vazby `Alt+M`/`Alt+R`/`Alt+V`.
 
 ## 7. Další konkrétní krok
 
-Pokračovat úkolem **E2-T03**: přidat výběr podle masky (`*`, `?`),
-validovaného regexu a inverzi viditelných položek, včetně nových akcí
-v keymapě, paletě a testů. Zápisové operace začínají až E2-T04; do té doby
-žádná akce nesmí předstírat změnu souborů.
+Pokračovat úkolem **E2-T04**: přidat vytvoření adresáře a prázdného souboru
+s validačním dialogem, backendovými operacemi `create_dir`/`create_new`,
+obnovou panelu a testy kolizí i chybějících práv. Zápisové operace musí
+zůstat bezpečné: žádné tiché přepsání existujícího cíle.

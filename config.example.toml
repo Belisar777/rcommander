@@ -49,6 +49,10 @@ history_forward = "Alt+Right"
 show_favorites = "Alt+B"
 # Informace o aktuální položce (Alt+I).
 file_info = "Alt+I"
+# Výběr viditelných položek podle masky a regexu, inverze výběru.
+select_by_mask = "Alt+M"
+select_by_regex = "Alt+R"
+invert_selection = "Alt+V"
 # Dialog konfigurace v TUI (Alt+C).
 config_dialog = "Alt+C"
 

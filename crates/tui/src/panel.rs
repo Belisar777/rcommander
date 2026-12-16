@@ -191,7 +191,7 @@ pub struct Panel {
     entries: Vec<PanelEntry>,
     cursor: usize,
     scroll: usize,
-    marked: BTreeSet<String>,
+    marked: BTreeSet<PathBuf>,
     visible_rows: u16,
     sort_key: SortKey,
     filter: String,
@@ -429,31 +429,74 @@ impl Panel {
 
     /// Marks or unmarks the entry under the cursor.
     ///
-    /// Marks are stored by name so hiding or showing entries does not lose
-    /// the selection.
+    /// Marks are stored by exact path, so hiding, showing or filtering
+    /// entries never loses or confuses the selection, and later file
+    /// operations never depend on a lossy display name.
     pub fn toggle_mark(&mut self, show_hidden: bool) {
-        let Some(name) = self
+        let Some(path) = self
             .current_entry(show_hidden)
-            .map(|entry| entry.name.clone())
+            .map(|entry| entry.path.clone())
         else {
             return;
         };
 
-        if !self.marked.remove(&name) {
-            self.marked.insert(name);
+        if !self.marked.remove(&path) {
+            self.marked.insert(path);
         }
     }
 
-    /// True when an entry with this name is marked.
+    /// True when the entry at this path is marked.
     #[must_use]
-    pub fn is_marked(&self, name: &str) -> bool {
-        self.marked.contains(name)
+    pub fn is_marked(&self, path: &Path) -> bool {
+        self.marked.contains(path)
+    }
+
+    /// Marked paths, including entries hidden by the filter or dotfiles.
+    pub fn marked_paths(&self) -> impl Iterator<Item = &Path> {
+        self.marked.iter().map(PathBuf::as_path)
     }
 
     /// Number of marked entries, including currently hidden ones.
     #[must_use]
     pub fn marked_count(&self) -> usize {
         self.marked.len()
+    }
+
+    /// Marks every visible entry whose display name matches `predicate`.
+    ///
+    /// Hidden and filtered-out entries are not touched. Returns the number of
+    /// matching visible entries, including ones that were already marked.
+    pub fn mark_matching(&mut self, show_hidden: bool, predicate: impl Fn(&str) -> bool) -> usize {
+        let paths: Vec<PathBuf> = self
+            .visible_entries(show_hidden)
+            .into_iter()
+            .filter(|entry| predicate(&entry.name))
+            .map(|entry| entry.path.clone())
+            .collect();
+        let count = paths.len();
+        self.marked.extend(paths);
+        count
+    }
+
+    /// Toggles marks on every visible entry.
+    ///
+    /// Hidden and filtered-out entries keep their previous state. Returns the
+    /// number of visible entries that were toggled.
+    pub fn invert_visible_marks(&mut self, show_hidden: bool) -> usize {
+        let paths: Vec<PathBuf> = self
+            .visible_entries(show_hidden)
+            .into_iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        let count = paths.len();
+
+        for path in paths {
+            if !self.marked.remove(&path) {
+                self.marked.insert(path);
+            }
+        }
+
+        count
     }
 
     /// Clamps cursor and scroll after entries, visibility or viewport changed.
@@ -723,12 +766,12 @@ mod tests {
         panel.toggle_mark(false);
 
         assert_eq!(panel.cursor(), 1);
-        assert!(panel.is_marked("file1"));
+        assert!(panel.is_marked(Path::new("file1")));
         assert_eq!(panel.marked_count(), 1);
 
         panel.toggle_mark(false);
 
-        assert!(!panel.is_marked("file1"));
+        assert!(!panel.is_marked(Path::new("file1")));
         assert_eq!(panel.marked_count(), 0);
     }
 
@@ -777,7 +820,7 @@ mod tests {
         panel.reconcile(false);
 
         assert_eq!(panel.marked_count(), 1);
-        assert!(panel.is_marked(".hidden"));
+        assert!(panel.is_marked(Path::new(".hidden")));
         assert_eq!(panel.visible_len(false), 0);
     }
 
@@ -968,7 +1011,7 @@ mod tests {
         panel.set_filter("b", false);
         panel.set_sort_key(SortKey::Size, false);
 
-        assert!(panel.is_marked("b"));
+        assert!(panel.is_marked(Path::new("b")));
         assert_eq!(panel.marked_count(), 1);
     }
 
@@ -1117,5 +1160,56 @@ mod tests {
 
         assert_eq!(link.kind, EntryKind::Symlink);
         assert!(link.is_directory());
+    }
+    #[test]
+    fn mask_selection_marks_only_visible_entries() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![entry("a.txt"), entry("b.log"), entry(".hidden.txt")]);
+
+        let count = panel.mark_matching(false, |name| name.ends_with(".txt"));
+
+        assert_eq!(count, 1);
+        assert_eq!(panel.marked_count(), 1);
+        assert!(panel.is_marked(Path::new("a.txt")));
+        assert!(!panel.is_marked(Path::new(".hidden.txt")));
+
+        let count = panel.mark_matching(true, |name| name.ends_with(".txt"));
+        assert_eq!(count, 2);
+        assert!(panel.is_marked(Path::new(".hidden.txt")));
+    }
+
+    #[test]
+    fn mask_selection_respects_the_quick_filter() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![entry("alpha.txt"), entry("beta.txt")]);
+        panel.set_filter("alpha", false);
+
+        let count = panel.mark_matching(false, |_| true);
+
+        assert_eq!(count, 1);
+        assert!(panel.is_marked(Path::new("alpha.txt")));
+        assert!(!panel.is_marked(Path::new("beta.txt")));
+    }
+
+    #[test]
+    fn inversion_toggles_only_visible_entries() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![entry("a"), entry("b"), entry(".hidden")]);
+        panel.mark_matching(true, |name| name.starts_with('.'));
+        panel.toggle_mark(false);
+
+        let count = panel.invert_visible_marks(false);
+
+        assert_eq!(count, 2);
+        assert!(!panel.is_marked(Path::new("a")));
+        assert!(panel.is_marked(Path::new("b")));
+        assert!(panel.is_marked(Path::new(".hidden")));
+        assert_eq!(panel.marked_count(), 2);
+
+        panel.invert_visible_marks(false);
+        assert!(panel.is_marked(Path::new("a")));
+        assert!(!panel.is_marked(Path::new("b")));
+        assert!(panel.is_marked(Path::new(".hidden")));
+        assert_eq!(panel.marked_count(), 2);
     }
 }

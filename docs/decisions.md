@@ -638,3 +638,39 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   oznámení, refresh) a testy `lib.rs` s `LocalBackend` nad `tempfile`.
   Manuální pty test ověřil výpis, vstup do podadresáře, návrat, přepínač
   skrytých souborů a čistý návrat terminálu.
+
+## ADR-025 — Výběr podle masky a regexu, inverze a značky podle cesty
+
+- **Datum:** 2026-12-16
+- **Stav:** přijato
+- **Kontext:** Funkce 033–036 rozšiřují označování z `Space` na dávkový výběr.
+  Značky byly v etapě 1 klíčované zobrazeným `String` názvem, což je pro
+  budoucí souborové operace nedostatečné: dva non-UTF-8 názvy mohou mít stejný
+  lossy přepis a mazání či kopírování by pak sáhlo na špatnou cestu. Regex
+  (036) vyžaduje skutečný regex engine; ruční implementace by byla riskantní
+  a neúplná.
+- **Rozhodnutí:** `Panel` ukládá značky jako `BTreeSet<PathBuf>`; `Space`,
+  maska i inverze pracují s přesnými cestami. Maska podporuje `*` a `?`,
+  porovnává celý název case-insensitive. Regex se kompiluje přes crate
+  `regex` s `case_insensitive(true)`; neplatný vzor se zobrazí v dialogu
+  a značky zůstanou beze změny. Maska i regex vybírají jen viditelné položky
+  (respektují skryté soubory i rychlý filtr); inverze přepíná jen viditelné
+  položky a značky mimo výběr zachová. Prázdný vzor je odmítnut. Dialog
+  `SelectionDialog` je modální, ovládá se znaky, `Backspace`, `Enter`
+  a `Esc`; výchozí vazby jsou `Alt+M`, `Alt+R` a `Alt+V` a jsou
+  konfigurovatelné bez F1–F10.
+- **Důvod:** Přesné cesty odstraňují riziko záměny Non-UTF-8 názvů dřív, než
+  přijdou destruktivní operace. Standardní `regex` je lépe testovatelný než
+  vlastní engine a jeho přidání je konkrétní požadavek funkce 036.
+- **Důsledky:** `PanelEntry` musí mít vždy přesnou cestu; testovací pomocníci
+  ji odvozují z názvu. Hledání a výběr používají zobrazený název, takže
+  non-UTF-8 název se pro účely vzoru chová jako jeho lossy podoba; operace
+  samotné používají `PathBuf`. Nová závislost `regex` 1.x je v pracovním
+  prostoru zdůvodněná a testovaná.
+- **Ověření:** Testy `selection.rs` (masky `*`/`?`, case-insensitive regex,
+  prázdný a neplatný vzor, editace dialogu), `panel.rs` (výběr jen viditelných
+  položek, respektování filtru, inverze se zachováním skrytých značek),
+  `app.rs` (dialog, aplikace masky, neplatný regex bez změny značek,
+  case-insensitive regex, zrušení, inverze, modalita vůči akcím a myši)
+  a `ui.rs` (vykreslení dialogu a chyby). Manuální pty test ověřil masku
+  `*.txt` (2 označené) a inverzi bez chyby.

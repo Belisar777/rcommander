@@ -25,6 +25,7 @@ tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 ratatui = "0.29"
+regex = "1"
 
 rcommander-core = { path = "crates/core" }
 rcommander-fs-local = { path = "crates/fs-local" }

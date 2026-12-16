@@ -33,7 +33,11 @@ v obou panelech (E2-T02):
   pravé tlačítko myši otevře kontextovou nabídku panelu/položky;
 - dialog konfigurace (funkce 164): `Alt+C` otevře modální dialog pro skryté
   soubory, potvrzení mazání, řazení, sloupce a profil kláves; změny se validují
-  a platí jen pro běžící relaci, `config.toml` se nemění.
+  a platí jen pro běžící relaci, `config.toml` se nemění;
+- výběr a navigace v reálném adresáři (etapa 2): panely vypisují skutečné
+  položky s metadaty, `Enter` vstoupí do adresáře, `Backspace` do
+  nadřazeného; `Alt+M` vybere podle masky, `Alt+R` podle regexu a `Alt+V`
+  invertuje viditelný výběr.
 
 Co zatím **není** implementované: otevírání souborů systémovou aplikací přes
 GIO, externí editor, ukládání změn z konfiguračního dialogu do souboru

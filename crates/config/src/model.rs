@@ -136,6 +136,27 @@ impl Config {
             })?;
 
         keymap
+            .bind_str(&self.keybindings.select_by_mask, Action::SelectByMask)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.select_by_mask".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.select_by_regex, Action::SelectByRegex)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.select_by_regex".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.invert_selection, Action::InvertSelection)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.invert_selection".to_owned(),
+                source,
+            })?;
+
+        keymap
             .bind_str(&self.keybindings.config_dialog, Action::ConfigDialog)
             .map_err(|source| ConfigError::Keymap {
                 field: "keybindings.config_dialog".to_owned(),
@@ -310,6 +331,12 @@ pub struct Keybindings {
     pub show_favorites: String,
     /// Key chord showing information about the selected entry (feature 016).
     pub file_info: String,
+    /// Key chord selecting visible entries by mask (feature 034).
+    pub select_by_mask: String,
+    /// Key chord selecting visible entries by regex (feature 036).
+    pub select_by_regex: String,
+    /// Key chord inverting marks on visible entries (feature 035).
+    pub invert_selection: String,
     /// Key chord opening the TUI configuration dialog (feature 164).
     pub config_dialog: String,
 }
@@ -328,6 +355,9 @@ impl Default for Keybindings {
             history_forward: "Alt+Right".to_owned(),
             show_favorites: "Alt+B".to_owned(),
             file_info: "Alt+I".to_owned(),
+            select_by_mask: "Alt+M".to_owned(),
+            select_by_regex: "Alt+R".to_owned(),
+            invert_selection: "Alt+V".to_owned(),
             config_dialog: "Alt+C".to_owned(),
         }
     }
@@ -543,6 +573,9 @@ mod tests {
         assert_eq!(config.keybindings.history_forward, "Alt+Right");
         assert_eq!(config.keybindings.show_favorites, "Alt+B");
         assert_eq!(config.keybindings.file_info, "Alt+I");
+        assert_eq!(config.keybindings.select_by_mask, "Alt+M");
+        assert_eq!(config.keybindings.select_by_regex, "Alt+R");
+        assert_eq!(config.keybindings.invert_selection, "Alt+V");
         assert_eq!(config.keybindings.config_dialog, "Alt+C");
         assert!(config.favorites.entries.is_empty());
         assert_eq!(config.transfers.concurrency, 2);

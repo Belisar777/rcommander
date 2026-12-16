@@ -57,6 +57,9 @@ fn example_config_parses_and_validates() {
             history_forward: "Alt+Right".to_owned(),
             show_favorites: "Alt+B".to_owned(),
             file_info: "Alt+I".to_owned(),
+            select_by_mask: "Alt+M".to_owned(),
+            select_by_regex: "Alt+R".to_owned(),
+            invert_selection: "Alt+V".to_owned(),
             config_dialog: "Alt+C".to_owned(),
         }
     );

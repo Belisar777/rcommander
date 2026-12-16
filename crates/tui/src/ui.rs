@@ -20,6 +20,7 @@ use crate::config_dialog::ConfigDialog;
 use crate::geometry;
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
+use crate::selection::SelectionDialog;
 use crate::theme::Theme;
 
 const PALETTE_WIDTH: u16 = 60;
@@ -30,6 +31,8 @@ const INFO_WIDTH: u16 = 48;
 const INFO_HEIGHT: u16 = 9;
 const CONFIG_WIDTH: u16 = 58;
 const CONFIG_HEIGHT: u16 = 12;
+const SELECTION_WIDTH: u16 = 64;
+const SELECTION_HEIGHT: u16 = 8;
 const CONTEXT_MENU_WIDTH: u16 = 38;
 
 /// Draws the whole interface into the frame.
@@ -51,6 +54,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_palette_dialog(frame, palette, theme);
     } else if let Some(dialog) = app.config_dialog() {
         render_config_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.selection_dialog() {
+        render_selection_dialog(frame, dialog, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -207,6 +212,37 @@ fn render_config_dialog(frame: &mut Frame<'_>, dialog: &ConfigDialog, theme: The
             footer_area,
         );
     }
+}
+
+fn render_selection_dialog(frame: &mut Frame<'_>, dialog: &SelectionDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), SELECTION_WIDTH, SELECTION_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(dialog.mode().title())
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let footer = match dialog.error() {
+        Some(error) => Line::styled(columns::fit(error, inner.width), theme.notice_style()),
+        None => Line::from("Visible entries only; marks elsewhere stay unchanged."),
+    };
+    let lines = vec![
+        Line::from(dialog.mode().prompt()),
+        Line::from(columns::fit(&format!("> {}_", dialog.input()), inner.width)),
+        footer,
+    ];
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn render_context_menu(frame: &mut Frame<'_>, menu: &ContextMenu, theme: Theme) {
@@ -396,7 +432,7 @@ fn render_panel(frame: &mut Frame<'_>, area: Rect, id: PanelId, app: &App, theme
         .map(|entry| {
             ListItem::new(entry_line(
                 entry,
-                panel.is_marked(&entry.name),
+                panel.is_marked(&entry.path),
                 &slots,
                 theme,
             ))
@@ -1262,5 +1298,37 @@ mod tests {
             "buffer: {}",
             text(&buffer)
         );
+    }
+    #[test]
+    fn selection_dialog_renders_mode_input_and_hint() {
+        let mut app = app_with(&["a.txt"]);
+        app.handle_action(rcommander_config::Action::SelectByMask);
+        for character in "*.txt".chars() {
+            app.handle_selection_input(crate::input::FilterInput::Char(character));
+        }
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("Select by mask"), "buffer: {rendered}");
+        assert!(rendered.contains("*.txt_"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Visible entries only"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn selection_dialog_renders_validation_errors() {
+        let mut app = app_with(&["a.txt"]);
+        app.handle_action(rcommander_config::Action::SelectByRegex);
+        app.handle_selection_input(crate::input::FilterInput::Char('['));
+        app.handle_selection_input(crate::input::FilterInput::Confirm);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("Select by regex"), "buffer: {rendered}");
+        assert!(rendered.contains("Invalid regex"), "buffer: {rendered}");
     }
 }

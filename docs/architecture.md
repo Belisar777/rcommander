@@ -108,6 +108,8 @@ jsou normalizované, viz ADR-015.
 - `history.rs` — `DirectoryHistory` aktivního panelu (cesty `PathBuf`, zpět/vpřed,
   zkrácení dopředné historie při nové návštěvě);
 - `info.rs` — čistý view model `FileInfo` pro overlay informací o souboru;
+- `selection.rs` — čistý model dialogu pro masku a regex, kompilace vzoru
+  a case-insensitive shoda; značky samotné drží `Panel` jako `PathBuf`;
 - `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
   a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
@@ -152,6 +154,12 @@ a `Esc` paletu zavře. `Alt+C` otevře modální dialog konfigurace; `Left`/
 běžící relaci a `Esc` je zahodí; `config.toml` dialog nemění. Pravé tlačítko
 myši otevře kontextovou nabídku pro položku nebo panel pod ukazatelem;
 nabídka se přizpůsobí okrajům terminálu a ovládá se šipkami, `Enter` a `Esc`.
+
+Označování lze rozšířit maskou (`Alt+M`, `*`/`?`) a validovaným regexem
+(`Alt+R`), případně inverzí viditelných položek (`Alt+V`). Vzory vybírají jen
+položky viditelné podle skrytých souborů a rychlého filtru; dialog je modální
+a neplatný vzor značky nezmění. Značky jsou klíčované přesnou cestou, takže
+je nelze zaměnit lossy zobrazením. Podrobnosti: ADR-025.
 
 Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
 a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta

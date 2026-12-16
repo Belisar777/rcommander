@@ -386,7 +386,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     souborů; prázdný panel nic nemění;
   - nové akce jsou v keymapě a paletě, bez F1–F10 a s detekcí konfliktů;
   - testy pokryjí masky, neplatný regex, inverzi, skryté položky a filtry.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T04 — Vytvoření adresáře a prázdného souboru
 

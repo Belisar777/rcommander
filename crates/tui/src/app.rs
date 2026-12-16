@@ -22,6 +22,7 @@ use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
 };
 use crate::panel::{Motion, Panel, PanelEntry, PanelId};
+use crate::selection::{SelectionDialog, SelectionMode};
 
 /// One configured favorite directory shown in the favorites overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,7 @@ pub struct App {
     palette: Option<CommandPalette>,
     context_menu: Option<ContextMenu>,
     config_dialog: Option<ConfigDialog>,
+    selection_dialog: Option<SelectionDialog>,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -127,6 +129,7 @@ impl App {
             palette: None,
             context_menu: None,
             config_dialog: None,
+            selection_dialog: None,
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
@@ -225,6 +228,18 @@ impl App {
     #[must_use]
     pub fn config_dialog_open(&self) -> bool {
         self.config_dialog.is_some()
+    }
+
+    /// Open selection-pattern dialog, if any (features 034 and 036).
+    #[must_use]
+    pub fn selection_dialog(&self) -> Option<&SelectionDialog> {
+        self.selection_dialog.as_ref()
+    }
+
+    /// True while the selection-pattern dialog owns the keyboard.
+    #[must_use]
+    pub fn selection_dialog_open(&self) -> bool {
+        self.selection_dialog.is_some()
     }
 
     /// Effective configuration currently used by the shell.
@@ -367,6 +382,14 @@ impl App {
             return;
         }
 
+        if self.selection_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.selection_dialog = None;
+                self.notice = None;
+            }
+            return;
+        }
+
         match action {
             Action::SwitchPanel => self.switch_panel(),
             Action::MoveUp => self.move_active(Motion::Up),
@@ -387,6 +410,9 @@ impl App {
             Action::HistoryForward => self.history_forward(),
             Action::ShowFavorites => self.open_favorites(),
             Action::FileInfo => self.show_file_info(),
+            Action::SelectByMask => self.open_selection_dialog(SelectionMode::Mask),
+            Action::SelectByRegex => self.open_selection_dialog(SelectionMode::Regex),
+            Action::InvertSelection => self.invert_selection(),
             Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
             Action::Open => self.open_current(),
@@ -429,12 +455,84 @@ impl App {
         }
     }
 
+    fn open_selection_dialog(&mut self, mode: SelectionMode) {
+        self.selection_dialog = Some(SelectionDialog::new(mode));
+        self.notice = None;
+    }
+
+    /// Applies one selection-pattern keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_selection_input(&mut self, input: FilterInput) -> bool {
+        if self.selection_dialog.is_none() {
+            return false;
+        }
+
+        match input {
+            FilterInput::Char(character) => {
+                if let Some(dialog) = self.selection_dialog.as_mut() {
+                    dialog.push(character);
+                }
+            }
+            FilterInput::Backspace => {
+                if let Some(dialog) = self.selection_dialog.as_mut() {
+                    dialog.backspace();
+                }
+            }
+            FilterInput::Confirm => self.apply_selection_dialog(),
+            FilterInput::Cancel => {
+                self.selection_dialog = None;
+                self.notice = None;
+            }
+        }
+
+        true
+    }
+
+    fn apply_selection_dialog(&mut self) {
+        let Some(dialog) = self.selection_dialog.as_ref() else {
+            return;
+        };
+        let matcher = match dialog.matcher() {
+            Ok(matcher) => matcher,
+            Err(message) => {
+                if let Some(dialog) = self.selection_dialog.as_mut() {
+                    dialog.set_error(message);
+                }
+                return;
+            }
+        };
+
+        let show_hidden = self.show_hidden;
+        let count = self
+            .active_panel_mut()
+            .mark_matching(show_hidden, |name| matcher.is_match(name));
+        self.selection_dialog = None;
+        self.notice = Some(if count == 0 {
+            "No visible entry matches.".to_owned()
+        } else {
+            format!("Selected {count} matching entries.")
+        });
+    }
+
+    fn invert_selection(&mut self) {
+        let show_hidden = self.show_hidden;
+        let count = self.active_panel_mut().invert_visible_marks(show_hidden);
+        self.notice = Some(if count == 0 {
+            "No visible entries to invert.".to_owned()
+        } else {
+            format!("Inverted selection of {count} visible entries.")
+        });
+    }
+
     /// Starts typing into the quick filter of the active panel.
     pub fn start_filter(&mut self) {
         if self.favorites_open
             || self.info_open
             || self.palette.is_some()
             || self.config_dialog.is_some()
+            || self.selection_dialog.is_some()
         {
             return;
         }
@@ -518,6 +616,7 @@ impl App {
             || self.favorites_open
             || self.info_open
             || self.config_dialog.is_some()
+            || self.selection_dialog.is_some()
         {
             return;
         }
@@ -1002,9 +1101,9 @@ mod tests {
 
         app.handle_action(Action::ToggleSelection);
 
-        assert!(app.panel(PanelId::Left).is_marked("file1"));
+        assert!(app.panel(PanelId::Left).is_marked(Path::new("file1")));
         assert_eq!(app.panel(PanelId::Left).marked_count(), 1);
-        assert!(!app.panel(PanelId::Right).is_marked("file1"));
+        assert!(!app.panel(PanelId::Right).is_marked(Path::new("file1")));
     }
 
     #[test]
@@ -1514,7 +1613,7 @@ mod tests {
         app.handle_action(Action::Open);
 
         assert!(app.context_menu().is_none());
-        assert!(app.panel(PanelId::Right).is_marked("file2"));
+        assert!(app.panel(PanelId::Right).is_marked(Path::new("file2")));
     }
 
     #[test]
@@ -2024,5 +2123,144 @@ mod tests {
                 (PanelId::Right, PathBuf::from("/work")),
             ]
         );
+    }
+    #[test]
+    fn mask_dialog_selects_visible_matching_entries() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            listing_entry("a.txt", EntryKind::Regular, "/dir/a.txt"),
+            listing_entry("b.log", EntryKind::Regular, "/dir/b.log"),
+            listing_entry(".hidden.txt", EntryKind::Regular, "/dir/.hidden.txt"),
+        ]);
+
+        app.handle_action(Action::SelectByMask);
+        assert!(app.selection_dialog_open());
+        for character in "*.TXT".chars() {
+            app.handle_selection_input(FilterInput::Char(character));
+        }
+        app.handle_selection_input(FilterInput::Confirm);
+
+        assert!(!app.selection_dialog_open());
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 1);
+        assert!(app.panel(PanelId::Left).is_marked(Path::new("/dir/a.txt")));
+        assert!(
+            app.notice().is_some_and(|text| text.contains("Selected 1")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn invalid_regex_keeps_the_dialog_open_and_selection_unchanged() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "a.txt",
+            EntryKind::Regular,
+            "/dir/a.txt",
+        )]);
+
+        app.handle_action(Action::SelectByRegex);
+        app.handle_selection_input(FilterInput::Char('['));
+        app.handle_selection_input(FilterInput::Confirm);
+
+        assert!(app.selection_dialog_open());
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 0);
+        assert!(
+            app.selection_dialog()
+                .and_then(SelectionDialog::error)
+                .is_some_and(|error| error.starts_with("Invalid regex:")),
+            "error: {:?}",
+            app.selection_dialog().and_then(SelectionDialog::error)
+        );
+    }
+
+    #[test]
+    fn regex_selection_is_case_insensitive() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "Žlutá.txt",
+            EntryKind::Regular,
+            "/dir/žlutá.txt",
+        )]);
+
+        app.handle_action(Action::SelectByRegex);
+        for character in "žlutá\\.TXT$".chars() {
+            app.handle_selection_input(FilterInput::Char(character));
+        }
+        app.handle_selection_input(FilterInput::Confirm);
+
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 1);
+        assert!(
+            app.panel(PanelId::Left)
+                .is_marked(Path::new("/dir/žlutá.txt"))
+        );
+    }
+
+    #[test]
+    fn selection_dialog_can_be_cancelled_without_changing_marks() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "a.txt",
+            EntryKind::Regular,
+            "/dir/a.txt",
+        )]);
+
+        app.handle_action(Action::SelectByMask);
+        app.handle_selection_input(FilterInput::Char('*'));
+        app.handle_selection_input(FilterInput::Cancel);
+
+        assert!(!app.selection_dialog_open());
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 0);
+    }
+
+    #[test]
+    fn invert_selection_toggles_visible_entries_and_reports_the_count() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            listing_entry("a", EntryKind::Regular, "/dir/a"),
+            listing_entry("b", EntryKind::Regular, "/dir/b"),
+            listing_entry(".hidden", EntryKind::Regular, "/dir/.hidden"),
+        ]);
+
+        app.handle_action(Action::InvertSelection);
+
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 2);
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("2 visible entries")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        app.handle_action(Action::InvertSelection);
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 0);
+    }
+
+    #[test]
+    fn selection_dialog_is_modal_for_actions_and_pointer_events() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "a.txt",
+            EntryKind::Regular,
+            "/dir/a.txt",
+        )]);
+        app.set_viewport(viewport());
+        app.handle_action(Action::SelectByMask);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+
+        assert!(app.selection_dialog_open());
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.active_panel(), PanelId::Left);
+        assert!(app.notice().is_none());
     }
 }

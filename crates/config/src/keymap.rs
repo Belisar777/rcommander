@@ -301,6 +301,12 @@ pub enum Action {
     ShowFavorites,
     /// Show information about the selected entry (feature 016).
     FileInfo,
+    /// Select visible entries by a shell-like mask (feature 034).
+    SelectByMask,
+    /// Select visible entries by a regular expression (feature 036).
+    SelectByRegex,
+    /// Invert marks on visible entries (feature 035).
+    InvertSelection,
     /// Open the TUI configuration dialog (feature 164).
     ConfigDialog,
     /// Open the command palette (feature 003).
@@ -331,6 +337,9 @@ impl fmt::Display for Action {
             Self::HistoryForward => "history forward",
             Self::ShowFavorites => "favorite directories",
             Self::FileInfo => "file info",
+            Self::SelectByMask => "select by mask",
+            Self::SelectByRegex => "select by regex",
+            Self::InvertSelection => "invert selection",
             Self::ConfigDialog => "configuration",
             Self::CommandPalette => "command palette",
             Self::CreateFile => "create file",
@@ -476,6 +485,18 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('i')),
                 action: Action::FileInfo,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('m')),
+                action: Action::SelectByMask,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('r')),
+                action: Action::SelectByRegex,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('v')),
+                action: Action::InvertSelection,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('c')),
@@ -887,7 +908,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 21);
+        assert_eq!(keymap.bindings().len(), 24);
     }
 
     #[test]

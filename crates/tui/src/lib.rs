@@ -38,6 +38,7 @@ pub mod info;
 pub mod input;
 pub mod palette;
 pub mod panel;
+pub mod selection;
 pub mod theme;
 pub mod ui;
 
@@ -48,6 +49,7 @@ pub use info::FileInfo;
 pub use input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
+pub use selection::{Matcher, SelectionDialog, SelectionMode};
 pub use theme::{EntryKind, Theme};
 
 /// Crossterm types re-exported for callers that build key events.
@@ -156,6 +158,13 @@ fn event_loop(
                 if app.config_dialog_open() {
                     if let Some(input) = input::config_dialog_input(key) {
                         app.handle_config_dialog_input(input);
+                    }
+                    continue;
+                }
+
+                if app.selection_dialog_open() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_selection_input(input);
                     }
                     continue;
                 }
