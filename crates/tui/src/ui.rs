@@ -17,6 +17,7 @@ use rcommander_config::Column;
 use crate::app::App;
 use crate::columns::{self, ColumnSlot};
 use crate::config_dialog::ConfigDialog;
+use crate::create_dialog::CreateDialog;
 use crate::geometry;
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
@@ -33,6 +34,8 @@ const CONFIG_WIDTH: u16 = 58;
 const CONFIG_HEIGHT: u16 = 12;
 const SELECTION_WIDTH: u16 = 64;
 const SELECTION_HEIGHT: u16 = 8;
+const CREATE_WIDTH: u16 = 64;
+const CREATE_HEIGHT: u16 = 8;
 const CONTEXT_MENU_WIDTH: u16 = 38;
 
 /// Draws the whole interface into the frame.
@@ -56,6 +59,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_config_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.selection_dialog() {
         render_selection_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.create_dialog() {
+        render_create_dialog(frame, dialog, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -243,6 +248,37 @@ fn render_selection_dialog(frame: &mut Frame<'_>, dialog: &SelectionDialog, them
         footer,
     ];
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn render_create_dialog(frame: &mut Frame<'_>, dialog: &CreateDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), CREATE_WIDTH, CREATE_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(dialog.kind().title())
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let footer = match dialog.error() {
+        Some(error) => Line::styled(error.to_owned(), theme.notice_style()),
+        None => Line::from("The new entry appears in the active panel."),
+    };
+    let lines = vec![
+        Line::from(dialog.kind().prompt()),
+        Line::from(columns::fit(&format!("> {}_", dialog.input()), inner.width)),
+        footer,
+    ];
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
 
 fn render_context_menu(frame: &mut Frame<'_>, menu: &ContextMenu, theme: Theme) {
@@ -1330,5 +1366,40 @@ mod tests {
 
         assert!(rendered.contains("Select by regex"), "buffer: {rendered}");
         assert!(rendered.contains("Invalid regex"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn create_dialog_renders_kind_input_and_hint() {
+        let mut app = app_with(&["a.txt"]);
+        app.handle_action(rcommander_config::Action::CreateDirectory);
+        for character in "new dir".chars() {
+            app.handle_create_input(crate::input::FilterInput::Char(character));
+        }
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("New directory"), "buffer: {rendered}");
+        assert!(rendered.contains("new dir_"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("appears in the active panel"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn create_dialog_renders_validation_errors() {
+        let mut app = app_with(&["a.txt"]);
+        app.handle_action(rcommander_config::Action::CreateFile);
+        for character in "sub/file".chars() {
+            app.handle_create_input(crate::input::FilterInput::Char(character));
+        }
+        app.handle_create_input(crate::input::FilterInput::Confirm);
+
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+
+        assert!(rendered.contains("New file"), "buffer: {rendered}");
+        assert!(rendered.contains("Invalid name"), "buffer: {rendered}");
     }
 }

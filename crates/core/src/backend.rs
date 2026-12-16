@@ -5,11 +5,12 @@
 //! implement them, so the trait never advertises behaviour that does not
 //! exist yet. See `docs/architecture.md` and ADR-023.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::Result;
+use crate::{CoreError, Result};
 
 /// Type of a filesystem entry as reported by a backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -109,6 +110,40 @@ impl FileEntry {
     }
 }
 
+/// Checks that `name` can be used as a single directory entry name.
+///
+/// The check works on raw bytes, so a valid non-UTF-8 name passes unchanged.
+/// It rejects the empty name, the reserved `.` and `..`, names containing `/`
+/// and names containing a NUL byte. Nothing is written; backends call this
+/// before joining the name to a directory so a crafted name can never escape
+/// the parent directory.
+pub fn validate_entry_name(name: &OsStr) -> Result<()> {
+    let bytes = name.as_bytes();
+
+    if bytes.is_empty() {
+        return Err(CoreError::Refused {
+            reason: "the name is empty".to_owned(),
+        });
+    }
+    if bytes == b"." || bytes == b".." {
+        return Err(CoreError::Refused {
+            reason: "'.' and '..' are reserved names".to_owned(),
+        });
+    }
+    if bytes.contains(&b'/') {
+        return Err(CoreError::Refused {
+            reason: "the name contains '/'".to_owned(),
+        });
+    }
+    if bytes.contains(&0) {
+        return Err(CoreError::Refused {
+            reason: "the name contains a NUL byte".to_owned(),
+        });
+    }
+
+    Ok(())
+}
+
 /// Optional backend features.
 ///
 /// A capability is only set when the backend actually implements it; the UI
@@ -147,6 +182,19 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
 
     /// Reads metadata for a single path without following the final symlink.
     fn stat(&self, path: &Path) -> Result<FileEntry>;
+
+    /// Creates an empty directory `name` inside `parent` and returns its path.
+    ///
+    /// `name` must be a single component (see [`validate_entry_name`]) and the
+    /// target must not exist. Nothing is overwritten.
+    fn create_dir(&self, parent: &Path, name: &OsStr) -> Result<PathBuf>;
+
+    /// Creates a new empty file `name` inside `parent` and returns its path.
+    ///
+    /// `name` must be a single component (see [`validate_entry_name`]) and the
+    /// target must not exist. The file is opened with create-new semantics, so
+    /// an existing file is never truncated or replaced.
+    fn create_file(&self, parent: &Path, name: &OsStr) -> Result<PathBuf>;
 }
 
 #[cfg(test)]
@@ -199,5 +247,42 @@ mod tests {
         assert!(!capabilities.hardlink);
         assert!(!capabilities.resume);
         assert!(!capabilities.streaming);
+    }
+
+    #[test]
+    fn valid_entry_names_pass_unchanged() {
+        for name in ["file.txt", ".hidden", "žlutý soubor", "a b", "x-y_z"] {
+            validate_entry_name(OsStr::new(name)).expect("name must be valid");
+        }
+    }
+
+    #[test]
+    fn non_utf8_entry_name_is_valid() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let name = OsString::from_vec(b"data-\xff.bin".to_vec());
+
+        validate_entry_name(&name).expect("non-UTF-8 name must be valid");
+    }
+
+    #[test]
+    fn empty_and_reserved_names_are_refused() {
+        for name in ["", ".", ".."] {
+            let error = validate_entry_name(OsStr::new(name)).expect_err("name must be refused");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "unexpected error: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn separators_and_nul_are_refused() {
+        for name in ["a/b", "..", "/", "a\0b"] {
+            assert!(
+                validate_entry_name(OsStr::new(name)).is_err(),
+                "name {name:?} must be refused"
+            );
+        }
     }
 }

@@ -36,6 +36,8 @@ command_palette = "Ctrl+P"
 # Příklad další vazby; konflikt s jinou akcí nebo nedoručitelná zkratka
 # (F1–F10 mimo profil mc) je chyba s vysvětlením, ne tichý pád.
 create_file = "Ctrl+N"
+# Vytvoření nového adresáře (Alt+N); nesmí kolidovat s jinou vazbou.
+create_directory = "Alt+N"
 # Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
 toggle_hidden = "Alt+H"
 # Cyklení řazení aktivního panelu: name → size → date → extension.

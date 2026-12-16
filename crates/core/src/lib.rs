@@ -11,7 +11,9 @@
 pub mod backend;
 pub mod error;
 
-pub use backend::{Capabilities, FileBackend, FileEntry, FileKind, FileMetadata};
+pub use backend::{
+    Capabilities, FileBackend, FileEntry, FileKind, FileMetadata, validate_entry_name,
+};
 pub use error::{CoreError, Result};
 
 /// Version of the rcommander workspace, taken from the crate metadata.

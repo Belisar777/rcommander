@@ -403,7 +403,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     ji filtr nevyřadí;
   - testy pokryjí úspěch, existující cíl, neplatný název, chybějící práva
     a refresh panelu.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T05 — Přejmenování s kontrolou kolizí
 

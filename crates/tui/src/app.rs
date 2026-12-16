@@ -1,5 +1,5 @@
 //! Application state for the two-panel shell (features 001, 002, 003, 004,
-//! 006, 007, 008, 009, 012, 013, 016, 020, 164).
+//! 006, 007, 008, 009, 012, 013, 016, 020, 026, 027, 164).
 //!
 //! State is kept independent of the terminal so navigation, marking, sorting,
 //! quick filtering, history, favorites, file information, the command palette,
@@ -8,13 +8,16 @@
 //! requested from `FileBackend` by the event loop and applied here only when
 //! the result still belongs to the panel's current directory.
 
+use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SortKey};
-use rcommander_core::CoreError;
+use rcommander_core::{CoreError, Result};
 
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
+use crate::create_dialog::{CreateDialog, CreateKind};
 use crate::geometry;
 use crate::info::FileInfo;
 use crate::input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
@@ -31,6 +34,31 @@ pub struct FavoriteDirectory {
     pub name: String,
     /// Absolute directory path.
     pub path: PathBuf,
+}
+
+/// A validated request to create one directory or empty file.
+///
+/// The application records the exact parent directory and name; the event
+/// loop performs the backend call, so the state never touches the filesystem
+/// itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateRequest {
+    /// Panel whose directory received the request.
+    pub panel: PanelId,
+    /// What to create.
+    pub kind: CreateKind,
+    /// Parent directory shown by the panel.
+    pub directory: PathBuf,
+    /// Exact raw name.
+    pub name: OsString,
+}
+
+impl CreateRequest {
+    /// Target path inside the parent directory.
+    #[must_use]
+    pub fn target(&self) -> PathBuf {
+        self.directory.join(&self.name)
+    }
 }
 
 /// Startup options derived from the configuration file.
@@ -80,6 +108,8 @@ pub struct App {
     context_menu: Option<ContextMenu>,
     config_dialog: Option<ConfigDialog>,
     selection_dialog: Option<SelectionDialog>,
+    create_dialog: Option<CreateDialog>,
+    pending_create: Option<CreateRequest>,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -130,6 +160,8 @@ impl App {
             context_menu: None,
             config_dialog: None,
             selection_dialog: None,
+            create_dialog: None,
+            pending_create: None,
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
@@ -242,6 +274,24 @@ impl App {
         self.selection_dialog.is_some()
     }
 
+    /// Open creation dialog, if any (features 026 and 027).
+    #[must_use]
+    pub fn create_dialog(&self) -> Option<&CreateDialog> {
+        self.create_dialog.as_ref()
+    }
+
+    /// True while the creation dialog owns the keyboard.
+    #[must_use]
+    pub fn create_dialog_open(&self) -> bool {
+        self.create_dialog.is_some()
+    }
+
+    /// Takes the pending creation request for the event loop.
+    #[must_use]
+    pub fn take_create_request(&mut self) -> Option<CreateRequest> {
+        self.pending_create.take()
+    }
+
     /// Effective configuration currently used by the shell.
     #[must_use]
     pub fn config(&self) -> &Config {
@@ -296,8 +346,17 @@ impl App {
 
     /// Applies a listing that still belongs to the panel's current directory.
     pub fn apply_listing(&mut self, id: PanelId, directory: &Path, entries: Vec<PanelEntry>) {
-        if self.panels[id.index()].apply_listing(directory, entries) {
-            self.notice = None;
+        let show_hidden = self.show_hidden;
+        let panel = &mut self.panels[id.index()];
+        if panel.apply_listing(directory, entries) {
+            // A pending focus marks a listing caused by a successful
+            // creation; keep its confirmation notice visible.
+            match panel.take_focus_request() {
+                Some(path) => {
+                    panel.focus_path(&path, show_hidden);
+                }
+                None => self.notice = None,
+            }
         }
     }
 
@@ -390,6 +449,13 @@ impl App {
             return;
         }
 
+        if self.create_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_create_dialog();
+            }
+            return;
+        }
+
         match action {
             Action::SwitchPanel => self.switch_panel(),
             Action::MoveUp => self.move_active(Motion::Up),
@@ -417,7 +483,8 @@ impl App {
             Action::CommandPalette => self.open_palette(),
             Action::Open => self.open_current(),
             Action::ParentDirectory => self.go_parent(),
-            Action::CreateFile => self.set_notice("Creating files arrives in a later stage."),
+            Action::CreateFile => self.open_create_dialog(CreateKind::File),
+            Action::CreateDirectory => self.open_create_dialog(CreateKind::Directory),
             Action::Cancel => self.quit(),
         }
     }
@@ -526,6 +593,112 @@ impl App {
         });
     }
 
+    fn open_create_dialog(&mut self, kind: CreateKind) {
+        self.create_dialog = Some(CreateDialog::new(kind));
+        self.pending_create = None;
+        self.notice = None;
+    }
+
+    fn cancel_create_dialog(&mut self) {
+        self.create_dialog = None;
+        self.pending_create = None;
+        self.notice = None;
+    }
+
+    /// Applies one creation-dialog keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_create_input(&mut self, input: FilterInput) -> bool {
+        if self.create_dialog.is_none() {
+            return false;
+        }
+
+        match input {
+            FilterInput::Char(character) => {
+                if let Some(dialog) = self.create_dialog.as_mut() {
+                    dialog.push(character);
+                }
+            }
+            FilterInput::Backspace => {
+                if let Some(dialog) = self.create_dialog.as_mut() {
+                    dialog.backspace();
+                }
+            }
+            FilterInput::Confirm => self.submit_create(),
+            FilterInput::Cancel => self.cancel_create_dialog(),
+        }
+
+        true
+    }
+
+    fn submit_create(&mut self) {
+        if self.pending_create.is_some() {
+            return;
+        }
+
+        let Some(dialog) = self.create_dialog.as_ref() else {
+            return;
+        };
+        if let Err(message) = dialog.validate_name() {
+            if let Some(dialog) = self.create_dialog.as_mut() {
+                dialog.set_error(message);
+            }
+            return;
+        }
+        let kind = dialog.kind();
+        let name = OsString::from(dialog.input());
+        let panel = self.active_panel;
+        let Some(directory) = self.panels[panel.index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            if let Some(dialog) = self.create_dialog.as_mut() {
+                dialog.set_error("The panel has no directory to create in.");
+            }
+            return;
+        };
+
+        self.pending_create = Some(CreateRequest {
+            panel,
+            kind,
+            directory,
+            name,
+        });
+        self.notice = None;
+    }
+
+    /// Applies the backend result of a pending creation.
+    ///
+    /// A failure keeps the dialog open with the reason, so the user can correct
+    /// the name; nothing is created. Success closes the dialog, reloads the
+    /// panel and requests the cursor on the new entry.
+    pub fn finish_create(&mut self, request: &CreateRequest, result: Result<PathBuf>) {
+        self.pending_create = None;
+        let target = request.target();
+
+        match result {
+            Ok(path) => {
+                self.create_dialog = None;
+                let panel = &mut self.panels[request.panel.index()];
+                panel.request_focus(path);
+                panel.request_reload();
+                self.notice = Some(format!(
+                    "Created {} {}.",
+                    request.kind.noun(),
+                    target.display()
+                ));
+            }
+            Err(error) => {
+                let message = create_error_message(request.kind, &target, &error);
+                match self.create_dialog.as_mut() {
+                    Some(dialog) => dialog.set_error(message),
+                    None => self.notice = Some(message),
+                }
+            }
+        }
+    }
+
     /// Starts typing into the quick filter of the active panel.
     pub fn start_filter(&mut self) {
         if self.favorites_open
@@ -533,6 +706,7 @@ impl App {
             || self.palette.is_some()
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
+            || self.create_dialog.is_some()
         {
             return;
         }
@@ -617,6 +791,7 @@ impl App {
             || self.info_open
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
+            || self.create_dialog.is_some()
         {
             return;
         }
@@ -974,6 +1149,24 @@ impl App {
     /// Shows a short feedback message in the status line.
     pub fn set_notice(&mut self, message: impl Into<String>) {
         self.notice = Some(message.into());
+    }
+}
+
+/// User-facing reason for a failed creation.
+fn create_error_message(kind: CreateKind, target: &Path, error: &CoreError) -> String {
+    match error {
+        CoreError::Io { source, .. } if source.kind() == ErrorKind::AlreadyExists => {
+            format!(
+                "A {} named {} already exists.",
+                kind.noun(),
+                target.display()
+            )
+        }
+        _ => format!(
+            "Cannot create {} {}: {error}",
+            kind.noun(),
+            target.display()
+        ),
     }
 }
 
@@ -2262,5 +2455,230 @@ mod tests {
         assert!(app.context_menu().is_none());
         assert_eq!(app.active_panel(), PanelId::Left);
         assert!(app.notice().is_none());
+    }
+
+    fn app_in_directory(directory: &str) -> App {
+        let mut app = App::new();
+        app.start_both(Path::new(directory));
+        let _initial = app.take_listing_requests();
+        app
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_create_input(FilterInput::Char(character));
+        }
+    }
+
+    #[test]
+    fn create_file_dialog_submits_a_request_for_the_active_panel() {
+        let mut app = app_in_directory("/dir");
+
+        app.handle_action(Action::CreateFile);
+        assert!(app.create_dialog_open());
+        assert_eq!(
+            app.create_dialog().map(CreateDialog::kind),
+            Some(CreateKind::File)
+        );
+
+        type_text(&mut app, "notes.txt");
+        app.handle_create_input(FilterInput::Confirm);
+
+        let request = app.take_create_request().expect("creation request");
+        assert_eq!(request.panel, PanelId::Left);
+        assert_eq!(request.kind, CreateKind::File);
+        assert_eq!(request.directory, PathBuf::from("/dir"));
+        assert_eq!(request.name, OsString::from("notes.txt"));
+        assert_eq!(request.target(), PathBuf::from("/dir/notes.txt"));
+        assert!(
+            app.create_dialog_open(),
+            "dialog waits for the backend result"
+        );
+        assert!(app.take_create_request().is_none());
+    }
+
+    #[test]
+    fn create_directory_uses_the_right_panel_and_directory() {
+        let mut app = app_in_directory("/dir");
+        app.switch_panel();
+
+        app.handle_action(Action::CreateDirectory);
+        type_text(&mut app, "new folder");
+        app.handle_create_input(FilterInput::Confirm);
+
+        let request = app.take_create_request().expect("creation request");
+        assert_eq!(request.panel, PanelId::Right);
+        assert_eq!(request.kind, CreateKind::Directory);
+        assert_eq!(request.target(), PathBuf::from("/dir/new folder"));
+    }
+
+    #[test]
+    fn invalid_create_names_keep_the_dialog_open_without_a_request() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::CreateFile);
+
+        type_text(&mut app, "sub/dir");
+        app.handle_create_input(FilterInput::Confirm);
+
+        assert!(app.create_dialog_open());
+        assert!(app.take_create_request().is_none());
+        assert!(
+            app.create_dialog()
+                .and_then(CreateDialog::error)
+                .is_some_and(|error| error.starts_with("Invalid name:")),
+            "error: {:?}",
+            app.create_dialog().and_then(CreateDialog::error)
+        );
+    }
+
+    #[test]
+    fn empty_create_name_is_rejected_before_the_backend() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::CreateDirectory);
+
+        app.handle_create_input(FilterInput::Confirm);
+
+        assert!(app.create_dialog_open());
+        assert!(app.take_create_request().is_none());
+        assert!(
+            app.create_dialog()
+                .and_then(CreateDialog::error)
+                .is_some_and(|error| error.contains("empty")),
+            "error: {:?}",
+            app.create_dialog().and_then(CreateDialog::error)
+        );
+    }
+
+    #[test]
+    fn successful_creation_closes_the_dialog_and_focuses_the_new_entry() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::CreateFile);
+        type_text(&mut app, "new.txt");
+        app.handle_create_input(FilterInput::Confirm);
+        let request = app.take_create_request().expect("creation request");
+        let created = PathBuf::from("/dir/new.txt");
+
+        app.finish_create(&request, Ok(created.clone()));
+
+        assert!(!app.create_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("Created file /dir/new.txt")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))]
+        );
+
+        app.apply_listing(
+            PanelId::Left,
+            Path::new("/dir"),
+            vec![
+                listing_entry("a.txt", EntryKind::Regular, "/dir/a.txt"),
+                listing_entry("new.txt", EntryKind::Regular, "/dir/new.txt"),
+            ],
+        );
+
+        assert_eq!(
+            app.panel(PanelId::Left)
+                .current_entry(false)
+                .map(|entry| entry.name.as_str()),
+            Some("new.txt")
+        );
+    }
+
+    #[test]
+    fn an_existing_target_keeps_the_dialog_open_with_the_path() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::CreateDirectory);
+        type_text(&mut app, "taken");
+        app.handle_create_input(FilterInput::Confirm);
+        let request = app.take_create_request().expect("creation request");
+        let error = CoreError::io(
+            "/dir/taken",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+
+        app.finish_create(&request, Err(error));
+
+        assert!(app.create_dialog_open());
+        assert!(
+            app.create_dialog()
+                .and_then(CreateDialog::error)
+                .is_some_and(
+                    |error| error.contains("already exists") && error.contains("/dir/taken")
+                ),
+            "error: {:?}",
+            app.create_dialog().and_then(CreateDialog::error)
+        );
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn permission_failure_names_the_target_and_keeps_the_dialog_open() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::CreateFile);
+        type_text(&mut app, "denied");
+        app.handle_create_input(FilterInput::Confirm);
+        let request = app.take_create_request().expect("creation request");
+        let error = CoreError::io(
+            "/dir/denied",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.finish_create(&request, Err(error));
+
+        assert!(app.create_dialog_open());
+        assert!(
+            app.create_dialog()
+                .and_then(CreateDialog::error)
+                .is_some_and(
+                    |error| error.contains("Cannot create file") && error.contains("/dir/denied")
+                ),
+            "error: {:?}",
+            app.create_dialog().and_then(CreateDialog::error)
+        );
+    }
+
+    #[test]
+    fn cancelling_creation_closes_the_dialog_without_a_request() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::CreateFile);
+        type_text(&mut app, "ab");
+
+        app.handle_create_input(FilterInput::Cancel);
+
+        assert!(!app.create_dialog_open());
+        assert!(app.take_create_request().is_none());
+        assert!(app.notice().is_none());
+    }
+
+    #[test]
+    fn create_dialog_is_modal_for_actions_and_pointer_events() {
+        let mut app = app_with(2);
+        app.set_viewport(viewport());
+        app.handle_action(Action::CreateFile);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+
+        assert!(app.create_dialog_open());
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+        assert!(app.notice().is_none());
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.create_dialog_open());
+        assert!(!app.is_quitting());
     }
 }

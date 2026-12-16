@@ -4,14 +4,16 @@
 
 - **Etapa:** 2 — Lokální soubory (zahájena po schválení pokračování;
   rozpracované úkoly níže).
-- **Poslední dokončený úkol:** E2-T03 — výběr podle masky, regexu a inverze
-  (funkce 033–036).
-- **Další úkol:** E2-T04 — vytvoření adresáře a prázdného souboru.
+- **Poslední dokončený úkol:** E2-T04 — vytvoření adresáře a prázdného
+  souboru (funkce 026, 027).
+- **Další úkol:** E2-T05 — přejmenování s kontrolou kolizí.
 - **Stav etapy:** panely vypisují skutečný adresář, navigují `Enter`/
-  `Backspace`, historie a oblíbené obnovují výpis a označovat lze i dávkově
-  maskou, regexem nebo inverzí. Značky jsou klíčované přesnou cestou. Otevírání
-  souborů přes GIO (202) a zápisové operace jsou ještě před námi. Etapa 1
-  zůstává uzavřená, funkce 158 je **Neimplementovat** (ADR-022).
+  `Backspace`, historie a oblíbené obnovují výpis, označovat lze i dávkově
+  maskou, regexem nebo inverzí a vytvoření adresáře či prázdného souboru
+  nikdy nepřepíše existující cíl. Značky a nové položky používají přesné
+  cesty. Otevírání souborů přes GIO (202), přejmenování, kopírování, přesun
+  a mazání jsou ještě před námi. Etapa 1 zůstává uzavřená, funkce 158 je
+  **Neimplementovat** (ADR-022).
 
 ## 2. Dokončeno
 
@@ -47,16 +49,18 @@
 | E2-T01 | Read-only backend (průřezové funkce pro 007, 008, 016 a základ 023–044, 049): `FileBackend` s `capabilities`, `list` a `stat`, `FileEntry` s přesným `OsString` názvem, `PathBuf` cestou a volitelnými metadaty, `LocalBackend` bez následování finálního symlinku, s viditelným přerušeným odkazem, příznakem „cíl je adresář“ a chybami s cestou. |
 | E2-T02 | Výpis adresáře v panelech (funkce 001, 002, 006, 012, 013 s reálnými daty; průřezově 007, 008, 016): `Panel` drží požadavek na výpis, event loop ho načte přes `FileBackend` a aplikuje jen když cesta stále odpovídá aktuálnímu adresáři; start v pracovním adresáři, `Enter` do adresáře/symlinku na adresář, `Backspace` do nadřazeného, chybová oznámení, mapování metadat a archivů, přesná cesta i pro non-UTF-8 názvy. |
 | E2-T03 | Výběr podle masky, regexu a inverze (funkce 033–036): značky klíčované `PathBuf`, maska `*`/`?` case-insensitive, validovaný case-insensitive regex přes crate `regex`, výběr jen viditelných položek podle skrytých souborů a filtru, inverze viditelných se zachováním ostatních značek, modální dialog `Alt+M`/`Alt+R` a akce `Alt+V`, konfigurovatelné vazby. |
+| E2-T04 | Vytvoření adresáře a prázdného souboru (funkce 026, 027): `validate_entry_name` v core nad bajty `OsStr`, `FileBackend::{create_dir,create_file}` s `create_dir`/`OpenOptions::create_new`, `LocalBackend` bez přepsání existujícího cíle, modální dialog `Ctrl+N`/`Alt+N`, `CreateRequest` zpracovaný event loopem, chyba zůstává v dialogu, úspěch obnoví panel a přesune kurzor na novou položku. |
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
 E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
-E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`.
+E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`,
+E2-T02 `290bfdf`, E2-T03 `ddc2594`.
 
 ## 3. Rozpracováno
 
-E2-T03 je hotový; navazuje E2-T04 (vytvoření adresáře a prázdného
-souboru). Žádný jiný úkol není rozpracovaný.
+E2-T04 je hotový; navazuje E2-T05 (přejmenování s kontrolou kolizí).
+Žádný jiný úkol není rozpracovaný.
 
 ## 4. Výsledky posledních testů
 
@@ -71,7 +75,7 @@ toolchain s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **348 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **375 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
 
 Nové testy E2-T01:
@@ -84,6 +88,28 @@ Nové testy E2-T01:
   přerušený symlink, non-UTF-8 název, `stat` symlinku se surovým cílem,
   chybějící cesta, soubor místo adresáře, adresář bez oprávnění (s korektním
   přeskočením při běhu s `CAP_DAC_OVERRIDE`).
+
+Nové testy E2-T04:
+
+- `crates/core/src/backend.rs`: platné názvy včetně diakritiky a non-UTF-8,
+  odmítnutí prázdného názvu, `.`, `..`, `/` a NUL;
+- `crates/fs-local/src/backend.rs`: vytvoření adresáře a prázdného souboru
+  s návratovou cestou, existující cíl bez přepsání obsahu pro soubor
+  i adresář, neplatné názvy bez jakéhokoli zápisu, chybějící právo zápisu
+  s cestou cíle (s přeskočením při `CAP_DAC_OVERRIDE`);
+- `crates/tui/src/create_dialog.rs`: platné názvy obou druhů, odmítnutí
+  prázdného/reservovaného/oddělovačového názvu, editace vstupu a mazání chyby,
+  názvy dialogů a promptů;
+- `crates/tui/src/panel.rs`: `pending_focus` vybere novou položku po výpisu,
+  neviditelná položka kurzor nemění;
+- `crates/tui/src/app.rs`: požadavek pro aktivní panel a správný adresář,
+  neplatný a prázdný název bez požadavku, úspěch zavře dialog a zaměří novou
+  položku, existující cíl a chybějící právo ponechají dialog otevřený s cestou,
+  zrušení bez požadavku, modalita vůči akcím a myši;
+- `crates/tui/src/ui.rs`: vykreslení druhu, vstupu a nápovědy, validační chyby;
+- `crates/config/src/{keymap,model}.rs`, `crates/config/tests/example_config.rs`,
+  `config.example.toml`: akce `CreateDirectory`, výchozí vazba `Alt+N`, počet
+  vazeb 25 a nový klíč v příkladu.
 
 Nové testy E2-T03:
 
@@ -166,9 +192,10 @@ Nálezy opravené v průběhu:
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
 - Vědomá omezení:
-  - panely už vypisují skutečný adresář, ale otevření souboru systémovou
-    aplikací (202), externí editor (132) a všechny zápisové operace
-    (023–044, 049–050) patří do následujících úkolů etapy 2;
+  - panely už vypisují skutečný adresář a umí bezpečně vytvořit adresář
+    i prázdný soubor, ale otevření souboru systémovou aplikací (202), externí
+    editor (132), přejmenování, kopírování, přesun a mazání
+    (023–025, 030, 032–044, 049–050) patří do následujících úkolů etapy 2;
   - výpis je synchronní v event loopu; u velmi velkých adresářů může krátce
     zdržet překreslení, dlouhé operace budou mít frontu v etapě 7;
   - ne-UTF-8 název se zobrazuje lossy, přesná cesta zůstává v `PanelEntry`;
@@ -186,11 +213,9 @@ Nálezy opravené v průběhu:
   - oblíbené adresáře se načítají jen z konfigurace, interaktivní přidání či
     odebrání zatím neexistuje; cesta v TOML musí být absolutní a UTF-8;
   - historie adresářů je v paměti a neukládá se mezi běhy;
-  - po výběru oblíbeného adresáře panel zůstane prázdný s placeholderem,
-    protože skutečný výpis adresáře je etapa 2;
-  - příkazová paleta nabízí jen akce vázané v keymapě; neimplementované akce
-    (`open`, `parent directory`, `create file`) po výběru zobrazí poctivé
-    oznámení;
+  - příkazová paleta nabízí jen akce vázané v keymapě; otevření běžného
+    souboru zatím zobrazí poctivé oznámení, protože GIO přichází až s funkcí
+    202;
   - kontextová nabídka je jen na pravé tlačítko myši (bez klávesové zkratky)
     a funguje jen v terminálech, které dodávají události myši;
   - spodní řádek je stavový/ příkazový pruh bez zadávání příkazů; vlastní
@@ -208,7 +233,7 @@ Nálezy opravené v průběhu:
 
 ## 6. Technická rozhodnutí
 
-Viz `docs/decisions.md`: ADR-001…ADR-022. Nová v této etapě:
+Viz `docs/decisions.md`: ADR-001…ADR-026. Nová v této etapě:
 
 - ADR-011 — `serde` 1.0 + `toml` 1.2;
 - ADR-012 — striktní schéma, neznámé klíče jsou chyba;
@@ -247,11 +272,15 @@ Viz `docs/decisions.md`: ADR-001…ADR-022. Nová v této etapě:
   synchronní lokální výpis a `refresh_panels` pro budoucí operace;
 - ADR-025 — značky podle přesné cesty, maska `*`/`?`, case-insensitive regex
   přes novou závislost `regex`, výběr jen viditelných položek, inverze se
-  zachováním ostatních značek, modální dialog a vazby `Alt+M`/`Alt+R`/`Alt+V`.
+  zachováním ostatních značek, modální dialog a vazby `Alt+M`/`Alt+R`/`Alt+V`;
+- ADR-026 — validace názvu v core nad bajty `OsStr`, backendové
+  `create_dir`/`create_file` s create-new sémantikou, `CreateRequest`
+  zpracovaný event loopem, chyba v dialogu, `pending_focus` na novou položku,
+  vazby `Ctrl+N`/`Alt+N`.
 
 ## 7. Další konkrétní krok
 
-Pokračovat úkolem **E2-T04**: přidat vytvoření adresáře a prázdného souboru
-s validačním dialogem, backendovými operacemi `create_dir`/`create_new`,
-obnovou panelu a testy kolizí i chybějících práv. Zápisové operace musí
-zůstat bezpečné: žádné tiché přepsání existujícího cíle.
+Pokračovat úkolem **E2-T05**: přejmenovat jednu položku v aktivním panelu
+s dialogem nového názvu, kontrolou kolizí a potvrzením přesné náhrady.
+Selhání musí zachovat zdroj, neplatný název nic nezmění a testy pokryjí
+úspěch, kolizi, odmítnutí, neplatný název a chybu oprávnění.

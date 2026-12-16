@@ -8,8 +8,9 @@
 //! sorting, configurable columns, a quick filter, per-panel directory history,
 //! favorite directories, a file information overlay, a fuzzy command palette
 //! and a configuration dialog. Stage 2 adds real directory listings through
-//! `FileBackend`, `Enter` navigation and the parent-directory action. File
-//! mutations and the remaining dialogs arrive later.
+//! `FileBackend`, `Enter` navigation, mask/regex selection and safe creation
+//! of directories and empty files. File mutations beyond creation and the
+//! remaining dialogs arrive later.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
@@ -32,6 +33,7 @@ use thiserror::Error;
 pub mod app;
 pub mod columns;
 pub mod config_dialog;
+pub mod create_dialog;
 pub mod geometry;
 pub mod history;
 pub mod info;
@@ -42,8 +44,9 @@ pub mod selection;
 pub mod theme;
 pub mod ui;
 
-pub use app::{App, FavoriteDirectory, ShellOptions};
+pub use app::{App, CreateRequest, FavoriteDirectory, ShellOptions};
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
+pub use create_dialog::{CreateDialog, CreateKind};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
@@ -126,6 +129,7 @@ fn event_loop(
     }
 
     loop {
+        run_pending_create(&mut app, backend);
         load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
@@ -169,6 +173,13 @@ fn event_loop(
                     continue;
                 }
 
+                if app.create_dialog_open() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_create_input(input);
+                    }
+                    continue;
+                }
+
                 if let Some(chord) = input::chord_for(key) {
                     if let Some(action) = keymap.action_for(&chord) {
                         app.handle_action(action);
@@ -183,6 +194,22 @@ fn event_loop(
             _ => {}
         }
     }
+}
+
+/// Performs a validated creation request and reports the result back.
+///
+/// The dialog stays open until the backend answers, so an existing target or
+/// a permission error is shown inside the dialog and nothing is created.
+fn run_pending_create(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_create_request() else {
+        return;
+    };
+
+    let result = match request.kind {
+        CreateKind::Directory => backend.create_dir(&request.directory, &request.name),
+        CreateKind::File => backend.create_file(&request.directory, &request.name),
+    };
+    app.finish_create(&request, result);
 }
 
 /// Loads directories requested by the application state.

@@ -40,9 +40,13 @@ Read-only část je stabilizovaná v etapě 2 (`core::backend` + `fs-local`);
 zápisové metody přibývají průběžně s úkoly, které je implementují, a rozšíření
 pro vzdálené backends přinese etapa 6.
 
-- Implementované operace: `list`, `stat`; `Capabilities` deklarují jen
-  skutečně hotové schopnosti (lokálně atomic rename, chmod, chown, symlinky,
-  hardlinky a streamování; resume až v etapě 7).
+- Implementované operace: `list`, `stat`, `create_dir`, `create_file`;
+  `Capabilities` deklarují jen skutečně hotové schopnosti (lokálně atomic
+  rename, chmod, chown, symlinky, hardlinky a streamování; resume až
+  v etapě 7).
+- `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
+  (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
+  Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.
 - `FileEntry` drží přesný `OsString` název a `PathBuf` cestu, metadata jsou
   `Option<FileMetadata>`; chybějící hodnota se nikdy nenahrazuje nulou.
 - `LocalBackend` klasifikuje podle `symlink_metadata`, takže symlink zůstává
@@ -110,6 +114,8 @@ jsou normalizované, viz ADR-015.
 - `info.rs` — čistý view model `FileInfo` pro overlay informací o souboru;
 - `selection.rs` — čistý model dialogu pro masku a regex, kompilace vzoru
   a case-insensitive shoda; značky samotné drží `Panel` jako `PathBuf`;
+- `create_dialog.rs` — čistý model dialogu pro nový adresář nebo prázdný
+  soubor; validuje jen syntaxi názvu, existenci cíle vynucuje backend;
 - `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
   a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
@@ -160,6 +166,14 @@ Označování lze rozšířit maskou (`Alt+M`, `*`/`?`) a validovaným regexem
 položky viditelné podle skrytých souborů a rychlého filtru; dialog je modální
 a neplatný vzor značky nezmění. Značky jsou klíčované přesnou cestou, takže
 je nelze zaměnit lossy zobrazením. Podrobnosti: ADR-025.
+
+Vytvoření adresáře (`Alt+N`) nebo prázdného souboru (`Ctrl+N`) sestaví
+`CreateRequest` s přesným adresářem a `OsString` názvem. Event loop zavolá
+`FileBackend::create_dir` nebo `create_file`; backend odmítne neplatný název
+a soubor otevře s create-new sémantikou, takže existující cíl nikdy
+nepřepíše. Chyba zůstane v otevřeném dialogu, úspěch dialog zavře, vyžádá
+nový výpis a přesune kurzor na vzniklou položku přes `Panel::request_focus`.
+Podrobnosti: ADR-026.
 
 Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
 a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta

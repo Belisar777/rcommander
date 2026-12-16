@@ -197,6 +197,7 @@ pub struct Panel {
     filter: String,
     history: DirectoryHistory,
     pending_listing: Option<PathBuf>,
+    pending_focus: Option<PathBuf>,
 }
 
 impl Panel {
@@ -233,6 +234,40 @@ impl Panel {
     #[must_use]
     pub fn take_listing_request(&mut self) -> Option<PathBuf> {
         self.pending_listing.take()
+    }
+
+    /// Requests the cursor to move to `path` once the next listing arrives.
+    ///
+    /// Used after a successful creation so the new entry stays selected. If
+    /// the filter or the hidden-file setting hides it, the cursor keeps its
+    /// reconciled position instead.
+    pub fn request_focus(&mut self, path: PathBuf) {
+        self.pending_focus = Some(path);
+    }
+
+    /// Takes the pending focus request, if any.
+    #[must_use]
+    pub fn take_focus_request(&mut self) -> Option<PathBuf> {
+        self.pending_focus.take()
+    }
+
+    /// Moves the cursor to the visible entry with this exact path.
+    ///
+    /// Returns false when the entry is not visible, in which case the cursor
+    /// is left unchanged.
+    pub fn focus_path(&mut self, path: &Path, show_hidden: bool) -> bool {
+        let index = self
+            .visible_entries(show_hidden)
+            .iter()
+            .position(|entry| entry.path == path);
+
+        match index {
+            Some(index) => {
+                self.set_cursor(index, show_hidden);
+                true
+            }
+            None => false,
+        }
     }
 
     /// True when `directory` is still the directory this panel shows.
@@ -624,6 +659,12 @@ mod tests {
 
     fn entry(name: &str) -> PanelEntry {
         PanelEntry::new(name, EntryKind::Regular)
+    }
+
+    fn entry_at(name: &str, path: &str) -> PanelEntry {
+        let mut entry = PanelEntry::new(name, EntryKind::Regular);
+        entry.path = PathBuf::from(path);
+        entry
     }
 
     fn panel_with(count: usize) -> Panel {
@@ -1211,5 +1252,43 @@ mod tests {
         assert!(!panel.is_marked(Path::new("b")));
         assert!(panel.is_marked(Path::new(".hidden")));
         assert_eq!(panel.marked_count(), 2);
+    }
+
+    #[test]
+    fn pending_focus_selects_the_new_entry_after_a_reload() {
+        let mut panel = Panel::new();
+        panel.visit_directory("/dir");
+        assert_eq!(panel.take_listing_request(), Some(PathBuf::from("/dir")));
+        panel.request_focus(PathBuf::from("/dir/b"));
+
+        assert!(panel.apply_listing(
+            Path::new("/dir"),
+            vec![
+                entry_at("a", "/dir/a"),
+                entry_at("b", "/dir/b"),
+                entry_at("c", "/dir/c"),
+            ]
+        ));
+
+        let path = panel.take_focus_request().expect("focus request");
+        assert!(panel.focus_path(&path, false));
+        assert_eq!(
+            panel.current_entry(false).map(|entry| entry.name.as_str()),
+            Some("b")
+        );
+        assert!(panel.take_focus_request().is_none());
+    }
+
+    #[test]
+    fn focus_path_keeps_the_cursor_when_the_entry_is_not_visible() {
+        let mut panel = Panel::new();
+        panel.set_entries(vec![entry("a"), entry("b")]);
+        panel.set_filter("a", false);
+
+        assert!(!panel.focus_path(Path::new("b"), false));
+        assert_eq!(
+            panel.current_entry(false).map(|entry| entry.name.as_str()),
+            Some("a")
+        );
     }
 }

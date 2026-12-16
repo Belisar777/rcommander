@@ -5,12 +5,15 @@
 //! resolve to a directory are flagged for navigation. Errors always carry the
 //! path they happened on.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rcommander_core::backend::{Capabilities, FileBackend, FileEntry, FileKind, FileMetadata};
+use rcommander_core::backend::{
+    Capabilities, FileBackend, FileEntry, FileKind, FileMetadata, validate_entry_name,
+};
 use rcommander_core::{CoreError, Result};
 
 /// Backend over the local filesystem.
@@ -75,6 +78,24 @@ impl FileBackend for LocalBackend {
         );
 
         Ok(FileEntry::new(name, path.to_path_buf(), Some(metadata)))
+    }
+
+    fn create_dir(&self, parent: &Path, name: &OsStr) -> Result<PathBuf> {
+        validate_entry_name(name)?;
+        let path = parent.join(name);
+        fs::create_dir(&path).map_err(|error| CoreError::io(&path, error))?;
+        Ok(path)
+    }
+
+    fn create_file(&self, parent: &Path, name: &OsStr) -> Result<PathBuf> {
+        validate_entry_name(name)?;
+        let path = parent.join(name);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| CoreError::io(&path, error))?;
+        Ok(path)
     }
 }
 
@@ -323,6 +344,129 @@ mod tests {
         match error {
             CoreError::Io { path, source } => {
                 assert_eq!(path, locked);
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn create_dir_makes_one_directory_and_returns_its_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+
+        let path = backend()
+            .create_dir(temp.path(), OsStr::new("new dir"))
+            .expect("create dir");
+
+        assert_eq!(path, temp.path().join("new dir"));
+        assert!(path.is_dir());
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            1,
+            "only the new directory exists"
+        );
+    }
+
+    #[test]
+    fn create_file_makes_an_empty_file_and_returns_its_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+
+        let path = backend()
+            .create_file(temp.path(), OsStr::new("empty.txt"))
+            .expect("create file");
+
+        assert_eq!(path, temp.path().join("empty.txt"));
+        assert!(path.is_file());
+        assert_eq!(fs::read(&path).expect("read"), b"");
+    }
+
+    #[test]
+    fn create_file_never_overwrites_an_existing_file() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let existing = temp.path().join("keep.txt");
+        fs::write(&existing, b"important").expect("existing file");
+
+        let error = backend()
+            .create_file(temp.path(), OsStr::new("keep.txt"))
+            .expect_err("existing target must fail");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, existing);
+                assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(fs::read(&existing).expect("read"), b"important");
+    }
+
+    #[test]
+    fn create_dir_refuses_an_existing_target() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::create_dir(temp.path().join("taken")).expect("existing dir");
+
+        let error = backend()
+            .create_dir(temp.path(), OsStr::new("taken"))
+            .expect_err("existing target must fail");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, temp.path().join("taken"));
+                assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_names_are_refused_before_any_write() {
+        let temp = tempfile::tempdir().expect("temp dir");
+
+        for name in ["", ".", "..", "sub/file", "bad\0name"] {
+            let error = backend()
+                .create_file(temp.path(), OsStr::new(name))
+                .expect_err("invalid name must fail");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "name {name:?}: unexpected error {error:?}"
+            );
+            let error = backend()
+                .create_dir(temp.path(), OsStr::new(name))
+                .expect_err("invalid name must fail");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "name {name:?}: unexpected error {error:?}"
+            );
+        }
+
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            0,
+            "invalid names must not create anything"
+        );
+    }
+
+    #[test]
+    fn missing_write_permission_reports_the_target_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).expect("locked dir");
+        fs::set_permissions(&locked, Permissions::from_mode(0o500)).expect("chmod");
+
+        // CAP_DAC_OVERRIDE (for example as root) bypasses the check.
+        if fs::write(locked.join("probe"), b"").is_ok() {
+            fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+            return;
+        }
+
+        let error = backend()
+            .create_file(&locked, OsStr::new("denied.txt"))
+            .expect_err("write must fail");
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, locked.join("denied.txt"));
                 assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
             }
             other => panic!("unexpected error: {other:?}"),

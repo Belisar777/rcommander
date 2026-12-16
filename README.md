@@ -8,8 +8,9 @@ vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
-backend lokálního souborového systému (E2-T01) a skutečný výpis adresáře
-v obou panelech (E2-T02):
+backend lokálního souborového systému (E2-T01), skutečný výpis adresáře
+v obou panelech (E2-T02), dávkový výběr (E2-T03) a bezpečné vytváření
+adresářů a prázdných souborů (E2-T04):
 
 - schéma TOML, výchozí hodnoty, validace, načtení
   z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload;
@@ -37,13 +38,16 @@ v obou panelech (E2-T02):
 - výběr a navigace v reálném adresáři (etapa 2): panely vypisují skutečné
   položky s metadaty, `Enter` vstoupí do adresáře, `Backspace` do
   nadřazeného; `Alt+M` vybere podle masky, `Alt+R` podle regexu a `Alt+V`
-  invertuje viditelný výběr.
+  invertuje viditelný výběr; `Ctrl+N` vytvoří prázdný soubor a `Alt+N`
+  adresář. Vytvoření nikdy nepřepíše existující cíl a nová položka zůstane
+  vybraná.
 
 Co zatím **není** implementované: otevírání souborů systémovou aplikací přes
 GIO, externí editor, ukládání změn z konfiguračního dialogu do souboru
-a jakékoli zápisové souborové operace. Panely už vypisují skutečný adresář
-a `Enter`/`Backspace` navigují, ale otevření souboru a zápisy začínají
-následujícími úkoly etapy 2.
+a další zápisové operace (přejmenování, kopírování, přesun, mazání). Panely
+už vypisují skutečný adresář, navigují a umí vytvořit adresář i prázdný
+soubor; otevírání souborů a ostatní zápisy začínají následujícími úkoly
+etapy 2.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 

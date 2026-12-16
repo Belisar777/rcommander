@@ -674,3 +674,43 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   case-insensitive regex, zrušení, inverze, modalita vůči akcím a myši)
   a `ui.rs` (vykreslení dialogu a chyby). Manuální pty test ověřil masku
   `*.txt` (2 označené) a inverzi bez chyby.
+
+## ADR-026 — Vytváření adresářů a souborů bez přepsání a s fokusem na novou položku
+
+- **Datum:** 2026-12-16
+- **Stav:** přijato
+- **Kontext:** Funkce 026 a 027 potřebují zapsat do souborového systému, ale
+  `App` je záměrně nezávislý na backendu (ADR-024). Zároveň musí platit
+  pravidlo z `AGENTS.md`, že se nikdy nic tiše nepřepíše. Uživatel zadává
+  název v dialogu, takže hrozí cesty s `/`, NUL nebo záměna s `.`/`..`.
+- **Rozhodnutí:** Core vystavuje `validate_entry_name` pracující nad bajty
+  `OsStr`; prázdný název, `.`, `..`, `/` a NUL odmítne ještě před zápisem
+  a non-UTF-8 název jinak propustí beze změny. `FileBackend` rozšiřuje
+  rozhraní o `create_dir(parent, name)` a `create_file(parent, name)`.
+  `LocalBackend` používá `fs::create_dir` a
+  `OpenOptions::create_new(true)`; existence cíle je vynucena jádrem OS, takže
+  ani časová prodleva mezi validací a zápisem nic nepřepíše. TUI dialog
+  pouze validuje syntaxi názvu a sestaví `CreateRequest`; event loop provede
+  backendový call a vrátí výsledek. Při chybě zůstane dialog otevřený s cestou
+  a důvodem, při úspěchu se zavře, panel se obnoví a `Panel` dostane
+  `pending_focus` na přesnou cestu nové položky. Fokus se aplikuje po
+  načtení výpisu jen tehdy, když je položka viditelná podle filtru a skrytých
+  souborů. Vazby jsou `Ctrl+N` (soubor) a `Alt+N` (adresář), obě
+  konfigurovatelné bez F1–F10.
+- **Důvod:** Validace v core chrání i budoucí backendy a operace, ne jen
+  jeden dialog. Create-new sémantika je jediná bezpečná varianta pro
+  požadavek „nikdy tiše nepřepiš“. Oddělení požadavku od provedení zachovává
+  testovatelnost `App` bez terminálu a bez skutečných souborů.
+- **Důsledky:** `FileBackend` má dvě nové povinné metody; každý další backend
+  je musí implementovat nebo vrátit `Unsupported`, nesmí předstírat úspěch.
+  `Panel` nově drží `pending_focus`, který přežije výměnu výpisu, ale při
+  neviditelné položce se zahodí. Vytvořená položka se zobrazí až po novém
+  výpisu, protože `App` nevytváří metadata odhadem. Pozitivní oznámení
+  o vytvoření zůstává ve stavovém řádku i po obnovení panelu, protože obnova
+  s fokusem nemaže oznámení (na rozdíl od běžného refresh).
+- **Ověření:** Core testy validace včetně non-UTF-8 a NUL; `fs-local` testy
+  úspěchu, existujícího cíle bez přepsání obsahu, neplatných názvů bez
+  zápisu a chybějících práv; TUI testy dialogu, požadavku, neplatného
+  a existujícího cíle, oprávnění, zrušení, modality, fokusu a vykreslení.
+  Manuální pty test vytvořil soubor i adresář, ověřil zamítnutí duplicitního
+  názvu, nezměněný obsah existujícího souboru a čistý konec.
