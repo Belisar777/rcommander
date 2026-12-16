@@ -370,7 +370,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
   - přesun kurzoru, značky, filtr a scroll zůstávají funkční;
   - testy s `tempfile` ověří načtení, vstup/výstup, chybu oprávnění
     a nezobrazení zastaralého výpisu; vykreslení přes `TestBackend`.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T03 — Výběr podle masky, regexu a inverze
 

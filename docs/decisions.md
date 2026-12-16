@@ -600,3 +600,41 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `rcommander-fs-local` (běžný, skrytý a spustitelný soubor, adresář, symlink
   na adresář, přerušený symlink, non-UTF-8 název, chybějící cesta, soubor
   místo adresáře, adresář bez oprávnění).
+
+## ADR-024 — Napojení panelů na `FileBackend` a navigace adresářů
+
+- **Datum:** 2026-12-15
+- **Stav:** přijato
+- **Kontext:** Po E2-T01 existuje read-only backend, ale panely stále
+  zobrazovaly placeholder. Bylo potřeba naplnit je skutečnými daty, aniž by
+  se stav TUI stal závislý na terminálu nebo na konkrétním backendu, a zavést
+  `Enter`/`Backspace` bez falešného tvrzení, že už umí otevírat soubory.
+- **Rozhodnutí:** `App` zůstává čistý stav bez backendu. `Panel` drží
+  `pending_listing: Option<PathBuf>`; event loop v `lib.rs` vezme požadavky
+  přes `take_listing_requests`, zavolá `backend.list` a výsledek předá zpět.
+  `Panel::apply_listing` aplikuje data jen tehdy, když cesta stále odpovídá
+  aktuálnímu adresáři panelu, takže pomalý výpis nemůže přepsat novější
+  adresář. Start načte aktuální pracovní adresář do obou panelů. `Enter`
+  vstoupí do adresáře nebo symlinku na adresář, u běžného souboru zobrazí
+  poctivé oznámení do E2-T13. `Backspace` přejde do nadřazeného adresáře
+  a v kořeni oznámí, že výš už cesta nevede. Historie i oblíbené adresáře
+  používají stejný mechanismus. Název se v panelu zobrazuje lossy, ale
+  `PanelEntry::path` zůstává přesná cesta; archiv se pozná podle přípony jen
+  pro barvu, obsah se nečte.
+- **Důvod:** Oddělení stavu a I/O udržuje testy bez terminálu a bez
+  skutečných adresářů. Kontrola aktuální cesty řeší pozdní výsledky bez
+  globálního stavu. Poctivé oznámení u souborů zabrání tomu, aby Enter
+  předstíral spuštění systémové aplikace dřív, než existuje GIO integrace.
+- **Důsledky:** `rcommander-tui` nově závisí na `rcommander-core`;
+  `rcommander-tui::run` přijímá `&dyn FileBackend` a `rcommander-app`
+  předává `LocalBackend`. Lokální výpis je v etapě 2 synchronní a krátký;
+  dlouhé přenosy patří do fronty etapy 7. Automatické sledování změn
+  adresáře zůstává nevypnuté (funkce 017 je **N**); budoucí operace použijí
+  `App::refresh_panels`.
+- **Ověření:** Testy `rcommander-tui` (požadavek na výpis, aplikace
+  a odmítnutí zastaralého výsledku, zachování starých položek při reloadu,
+  mapování metadat a archivů, symlink na adresář, non-UTF-8 cesta, start obou
+  panelů, `Enter` do adresáře i na soubor, `Backspace` a kořen, chybové
+  oznámení, refresh) a testy `lib.rs` s `LocalBackend` nad `tempfile`.
+  Manuální pty test ověřil výpis, vstup do podadresáře, návrat, přepínač
+  skrytých souborů a čistý návrat terminálu.

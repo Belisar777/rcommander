@@ -412,6 +412,7 @@ version = "0.1.0"
 dependencies = [
  "rcommander-config",
  "rcommander-core",
+ "rcommander-fs-local",
  "rcommander-tui",
  "tempfile",
  "tracing",
@@ -467,6 +468,9 @@ version = "0.1.0"
 dependencies = [
  "ratatui",
  "rcommander-config",
+ "rcommander-core",
+ "rcommander-fs-local",
+ "tempfile",
  "thiserror",
  "tracing",
 ]

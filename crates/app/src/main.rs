@@ -1,8 +1,9 @@
 //! Entry point and orchestration for the rcommander binary.
 //!
-//! Stage 1 loads the TOML configuration, reports diagnostics on stderr and
+//! The binary loads the TOML configuration, reports diagnostics on stderr and
 //! starts the two-panel terminal shell when standard output is a terminal.
-//! Directory listings, navigation and file operations are not implemented yet.
+//! Stage 2 supplies the local backend for directory listings and navigation;
+//! file mutations arrive in the following tasks.
 
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
@@ -113,7 +114,8 @@ fn run_interactive(config: &Config) -> ExitCode {
         config: config.clone(),
     };
 
-    match rcommander_tui::run(keymap, theme, options) {
+    let backend = rcommander_fs_local::LocalBackend::new();
+    match rcommander_tui::run(keymap, theme, options, &backend) {
         Ok(()) => ExitCode::SUCCESS,
         Err(rcommander_tui::TuiError::NotATerminal) => print_stdout(&non_interactive_notice()),
         Err(error) => {

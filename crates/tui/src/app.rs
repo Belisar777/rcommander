@@ -4,12 +4,15 @@
 //! State is kept independent of the terminal so navigation, marking, sorting,
 //! quick filtering, history, favorites, file information, the command palette,
 //! the context menu, the configuration dialog, panel switching and mouse
-//! handling can be tested without a real terminal and without blocking I/O.
+//! handling can be tested without a real terminal. Directory contents are
+//! requested from `FileBackend` by the event loop and applied here only when
+//! the result still belongs to the panel's current directory.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SortKey};
+use rcommander_core::CoreError;
 
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
 use crate::geometry;
@@ -18,7 +21,7 @@ use crate::input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, P
 use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
 };
-use crate::panel::{Motion, Panel, PanelId};
+use crate::panel::{Motion, Panel, PanelEntry, PanelId};
 
 /// One configured favorite directory shown in the favorites overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +255,51 @@ impl App {
         self.active_panel = id;
     }
 
+    /// Starts both panels in `directory` and requests their listings.
+    pub fn start_both(&mut self, directory: &Path) {
+        for id in PanelId::ALL {
+            self.panels[id.index()].visit_directory(directory);
+        }
+        self.notice = None;
+    }
+
+    /// Takes pending directory listings for both panels.
+    ///
+    /// The event loop feeds each request to the backend and applies the
+    /// result, so the state itself stays independent of the terminal and of
+    /// filesystem I/O.
+    #[must_use]
+    pub fn take_listing_requests(&mut self) -> Vec<(PanelId, PathBuf)> {
+        let mut requests = Vec::new();
+        for id in PanelId::ALL {
+            if let Some(path) = self.panels[id.index()].take_listing_request() {
+                requests.push((id, path));
+            }
+        }
+        requests
+    }
+
+    /// Applies a listing that still belongs to the panel's current directory.
+    pub fn apply_listing(&mut self, id: PanelId, directory: &Path, entries: Vec<PanelEntry>) {
+        if self.panels[id.index()].apply_listing(directory, entries) {
+            self.notice = None;
+        }
+    }
+
+    /// Reports a failed listing without disturbing the other panel.
+    pub fn set_listing_error(&mut self, id: PanelId, directory: &Path, error: &CoreError) {
+        if self.panels[id.index()].is_current_directory(directory) {
+            self.set_notice(format!("Cannot read {}: {error}", directory.display()));
+        }
+    }
+
+    /// Requests a fresh listing for both panels.
+    pub fn refresh_panels(&mut self) {
+        for id in PanelId::ALL {
+            self.panels[id.index()].request_reload();
+        }
+    }
+
     /// Updates panel heights after a resize or at startup.
     ///
     /// The renderer and the mouse hit test both use the same geometry, so
@@ -341,12 +389,43 @@ impl App {
             Action::FileInfo => self.show_file_info(),
             Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
-            Action::Open => self.set_notice("Opening entries arrives in stage 2."),
-            Action::ParentDirectory => {
-                self.set_notice("Parent directory navigation arrives in stage 2.")
-            }
+            Action::Open => self.open_current(),
+            Action::ParentDirectory => self.go_parent(),
             Action::CreateFile => self.set_notice("Creating files arrives in a later stage."),
             Action::Cancel => self.quit(),
+        }
+    }
+
+    fn open_current(&mut self) {
+        let show_hidden = self.show_hidden;
+        let entry = self.panels[self.active_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+
+        match entry {
+            None => self.set_notice("There is no entry to open."),
+            Some(entry) if entry.is_directory() => {
+                self.active_panel_mut().visit_directory(entry.path);
+                self.notice = None;
+            }
+            Some(_) => {
+                self.set_notice("Opening files arrives later in stage 2.");
+            }
+        }
+    }
+
+    fn go_parent(&mut self) {
+        let parent = self.panels[self.active_panel.index()]
+            .current_directory()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+
+        match parent {
+            Some(parent) => {
+                self.active_panel_mut().visit_directory(parent);
+                self.notice = None;
+            }
+            None => self.set_notice("Already at the root directory."),
         }
     }
 
@@ -793,8 +872,9 @@ impl App {
         }
     }
 
-    fn set_notice(&mut self, message: &str) {
-        self.notice = Some(message.to_owned());
+    /// Shows a short feedback message in the status line.
+    pub fn set_notice(&mut self, message: impl Into<String>) {
+        self.notice = Some(message.into());
     }
 }
 
@@ -1784,5 +1864,165 @@ mod tests {
         app.handle_action(Action::Cancel);
         assert!(!app.config_dialog_open());
         assert!(!app.is_quitting());
+    }
+    fn listing_entry(name: &str, kind: EntryKind, path: &str) -> PanelEntry {
+        let mut entry = PanelEntry::new(name, kind);
+        entry.path = PathBuf::from(path);
+        entry.is_dir = kind == EntryKind::Directory;
+        entry
+    }
+
+    #[test]
+    fn starting_both_panels_requests_listings_for_the_same_directory() {
+        let mut app = App::new();
+        app.start_both(Path::new("/start"));
+
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![
+                (PanelId::Left, PathBuf::from("/start")),
+                (PanelId::Right, PathBuf::from("/start")),
+            ]
+        );
+
+        app.apply_listing(
+            PanelId::Left,
+            Path::new("/start"),
+            vec![listing_entry("file", EntryKind::Regular, "/start/file")],
+        );
+
+        assert_eq!(app.panel(PanelId::Left).visible_len(true), 1);
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn enter_navigates_into_directories_and_requests_the_listing() {
+        let mut app = App::new();
+        app.start_both(Path::new("/base"));
+        let _initial = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "sub",
+            EntryKind::Directory,
+            "/base/sub",
+        )]);
+
+        app.handle_action(Action::Open);
+
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(Path::new("/base/sub"))
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/base/sub"))]
+        );
+    }
+
+    #[test]
+    fn enter_on_a_file_reports_an_honest_notice() {
+        let mut app = App::new();
+        app.start_both(Path::new("/base"));
+        let _initial = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "file.txt",
+            EntryKind::Regular,
+            "/base/file.txt",
+        )]);
+
+        app.handle_action(Action::Open);
+
+        assert!(
+            app.notice().is_some_and(|text| text.contains("stage 2")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(Path::new("/base"))
+        );
+    }
+
+    #[test]
+    fn backspace_moves_to_the_parent_and_stops_at_the_root() {
+        let mut app = App::new();
+        app.start_both(Path::new("/tmp"));
+        let _initial = app.take_listing_requests();
+
+        app.handle_action(Action::ParentDirectory);
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(Path::new("/"))
+        );
+
+        let _root = app.take_listing_requests();
+        app.handle_action(Action::ParentDirectory);
+        assert!(
+            app.notice().is_some_and(|text| text.contains("root")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(Path::new("/"))
+        );
+    }
+
+    #[test]
+    fn stale_listings_do_not_replace_a_newer_directory() {
+        let mut app = App::new();
+        app.start_both(Path::new("/old"));
+        let _initial = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).visit_directory("/new");
+        let _new = app.take_listing_requests();
+
+        app.apply_listing(
+            PanelId::Left,
+            Path::new("/old"),
+            vec![listing_entry("stale", EntryKind::Regular, "/old/stale")],
+        );
+
+        assert!(app.panel(PanelId::Left).is_empty(true));
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(Path::new("/new"))
+        );
+    }
+
+    #[test]
+    fn listing_errors_name_the_directory_and_only_affect_the_current_one() {
+        let mut app = App::new();
+        app.start_both(Path::new("/missing"));
+        let _initial = app.take_listing_requests();
+        let error = CoreError::io(
+            "/missing",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.set_listing_error(PanelId::Left, Path::new("/missing"), &error);
+        let message = app.notice().unwrap_or_default().to_owned();
+        assert!(
+            message.contains("Cannot read /missing"),
+            "notice: {message}"
+        );
+
+        app.set_listing_error(PanelId::Left, Path::new("/other"), &error);
+        assert_eq!(app.notice(), Some(message.as_str()));
+    }
+
+    #[test]
+    fn refreshing_requests_both_current_directories() {
+        let mut app = App::new();
+        app.start_both(Path::new("/work"));
+        let _initial = app.take_listing_requests();
+
+        app.refresh_panels();
+
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![
+                (PanelId::Left, PathBuf::from("/work")),
+                (PanelId::Right, PathBuf::from("/work")),
+            ]
+        );
     }
 }

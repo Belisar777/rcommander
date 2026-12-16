@@ -7,12 +7,14 @@
 //! mouse clicks, wheel scrolling and a context menu, a hidden-file toggle,
 //! sorting, configurable columns, a quick filter, per-panel directory history,
 //! favorite directories, a file information overlay, a fuzzy command palette
-//! and a configuration dialog. Directory listings, file operations and the
-//! remaining dialogs arrive in later stages.
+//! and a configuration dialog. Stage 2 adds real directory listings through
+//! `FileBackend`, `Enter` navigation and the parent-directory action. File
+//! mutations and the remaining dialogs arrive later.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
-//! caller can print an honest notice instead. See ADR-016 and ADR-017.
+//! caller can print an honest notice instead. See ADR-016, ADR-017 and
+//! ADR-024.
 
 use std::io::IsTerminal;
 
@@ -24,6 +26,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use rcommander_config::Keymap;
+use rcommander_core::FileBackend;
 use thiserror::Error;
 
 pub mod app;
@@ -77,7 +80,12 @@ impl From<std::io::Error> for TuiError {
 /// The terminal is restored on normal return, on I/O errors and through the
 /// panic hook installed by `ratatui::try_init`. Mouse capture is disabled on
 /// every exit path as well.
-pub fn run(keymap: Keymap, theme: Theme, options: ShellOptions) -> Result<(), TuiError> {
+pub fn run(
+    keymap: Keymap,
+    theme: Theme,
+    options: ShellOptions,
+    backend: &dyn FileBackend,
+) -> Result<(), TuiError> {
     if !std::io::stdout().is_terminal() {
         return Err(TuiError::NotATerminal);
     }
@@ -92,7 +100,7 @@ pub fn run(keymap: Keymap, theme: Theme, options: ShellOptions) -> Result<(), Tu
     };
     install_panic_hook(mouse_enabled);
 
-    let result = event_loop(&mut terminal, &keymap, theme, options);
+    let result = event_loop(&mut terminal, &keymap, theme, options, backend);
 
     if mouse_enabled {
         disable_mouse();
@@ -106,10 +114,17 @@ fn event_loop(
     keymap: &Keymap,
     theme: Theme,
     options: ShellOptions,
+    backend: &dyn FileBackend,
 ) -> Result<(), TuiError> {
     let mut app = App::with_options(options);
 
+    match std::env::current_dir() {
+        Ok(directory) => app.start_both(&directory),
+        Err(error) => app.set_notice(format!("Current directory is unavailable: {error}")),
+    }
+
     loop {
+        load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
 
@@ -157,6 +172,26 @@ fn event_loop(
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Loads directories requested by the application state.
+///
+/// Directory reads are local and short in stage 2. Long transfers belong to
+/// the operation queue in stage 7; until then the event loop must not hold a
+/// pending request across an event.
+fn load_pending_listings(app: &mut App, backend: &dyn FileBackend) {
+    for (id, directory) in app.take_listing_requests() {
+        match backend.list(&directory) {
+            Ok(entries) => {
+                let entries = entries
+                    .iter()
+                    .map(panel::PanelEntry::from_file_entry)
+                    .collect();
+                app.apply_listing(id, &directory, entries);
+            }
+            Err(error) => app.set_listing_error(id, &directory, &error),
         }
     }
 }
@@ -220,5 +255,44 @@ mod tests {
             KeyCode::Char('p'),
             KeyModifiers::CONTROL
         )));
+    }
+    #[test]
+    fn pending_listings_are_loaded_from_the_backend() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        std::fs::write(temp.path().join("file.txt"), b"x").expect("file");
+        std::fs::create_dir(temp.path().join("sub")).expect("subdir");
+
+        let mut app = App::new();
+        app.panel_mut(panel::PanelId::Left)
+            .visit_directory(temp.path());
+        load_pending_listings(&mut app, &rcommander_fs_local::LocalBackend::new());
+
+        let left = app.panel(panel::PanelId::Left);
+        assert_eq!(left.visible_len(true), 2);
+        assert!(left.entries().iter().any(|entry| entry.name == "file.txt"));
+        assert!(
+            left.entries()
+                .iter()
+                .any(|entry| entry.name == "sub" && entry.is_directory())
+        );
+    }
+
+    #[test]
+    fn listing_errors_reach_the_status_line() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let missing = temp.path().join("missing");
+        let mut app = App::new();
+        app.panel_mut(panel::PanelId::Left)
+            .visit_directory(&missing);
+
+        load_pending_listings(&mut app, &rcommander_fs_local::LocalBackend::new());
+
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("Cannot read") && text.contains("missing")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.panel(panel::PanelId::Left).is_empty(true));
     }
 }

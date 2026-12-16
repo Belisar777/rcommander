@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use rcommander_config::SortKey;
+use rcommander_core::{FileEntry, FileKind};
 
 use crate::history::DirectoryHistory;
 use crate::theme::EntryKind;
@@ -79,10 +80,14 @@ pub enum Motion {
 /// One visible entry in a panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelEntry {
-    /// File name as displayed to the user.
+    /// File name as displayed to the user (lossy for non-UTF-8 names).
     pub name: String,
     /// File type that drives the highlight color.
     pub kind: EntryKind,
+    /// Exact path used by file operations.
+    pub path: PathBuf,
+    /// True when entering the entry navigates into a directory.
+    pub is_dir: bool,
     /// Size in bytes when the backend knows it (feature 007).
     pub size: Option<u64>,
     /// Modification time when the backend knows it (feature 007).
@@ -93,12 +98,51 @@ impl PanelEntry {
     /// Creates an entry without metadata.
     #[must_use]
     pub fn new(name: impl Into<String>, kind: EntryKind) -> Self {
+        let name = name.into();
         Self {
-            name: name.into(),
+            path: PathBuf::from(&name),
+            name,
             kind,
+            is_dir: kind == EntryKind::Directory,
             size: None,
             modified: None,
         }
+    }
+
+    /// Builds a view entry from backend data.
+    ///
+    /// The display name may lose invalid UTF-8, but `path` stays exact so
+    /// later operations never depend on the rendered text.
+    #[must_use]
+    pub fn from_file_entry(entry: &FileEntry) -> Self {
+        let name = entry.display_name();
+        let metadata = entry.metadata.as_ref();
+        let kind = match metadata.map(|metadata| metadata.kind) {
+            Some(FileKind::Directory) => EntryKind::Directory,
+            Some(FileKind::Symlink) => EntryKind::Symlink,
+            Some(FileKind::Regular)
+                if metadata.is_some_and(|metadata| metadata.is_executable()) =>
+            {
+                EntryKind::Executable
+            }
+            Some(FileKind::Regular) if is_archive_name(&name) => EntryKind::Archive,
+            _ => EntryKind::Regular,
+        };
+
+        Self {
+            name,
+            kind,
+            path: entry.path.clone(),
+            is_dir: entry.is_directory(),
+            size: metadata.map(|metadata| metadata.size),
+            modified: metadata.and_then(|metadata| metadata.modified),
+        }
+    }
+
+    /// True when the entry navigates into a directory.
+    #[must_use]
+    pub const fn is_directory(&self) -> bool {
+        self.is_dir
     }
 
     /// Adds a known size.
@@ -152,6 +196,7 @@ pub struct Panel {
     sort_key: SortKey,
     filter: String,
     history: DirectoryHistory,
+    pending_listing: Option<PathBuf>,
 }
 
 impl Panel {
@@ -173,6 +218,41 @@ impl Panel {
         self.cursor = 0;
         self.scroll = 0;
         self.marked.clear();
+        self.pending_listing = None;
+    }
+
+    /// Requests the current directory to be listed again without clearing
+    /// the old entries first.
+    pub fn request_reload(&mut self) {
+        if let Some(path) = self.current_directory().map(Path::to_path_buf) {
+            self.pending_listing = Some(path);
+        }
+    }
+
+    /// Takes the pending listing request, if any.
+    #[must_use]
+    pub fn take_listing_request(&mut self) -> Option<PathBuf> {
+        self.pending_listing.take()
+    }
+
+    /// True when `directory` is still the directory this panel shows.
+    #[must_use]
+    pub fn is_current_directory(&self, directory: &Path) -> bool {
+        self.current_directory() == Some(directory)
+    }
+
+    /// Applies a listing when it still belongs to the current directory.
+    ///
+    /// A result that arrives after the user has navigated elsewhere is
+    /// discarded, so a slow listing can never overwrite a newer directory.
+    /// Returns whether the entries were applied.
+    pub fn apply_listing(&mut self, directory: &Path, entries: Vec<PanelEntry>) -> bool {
+        if !self.is_current_directory(directory) {
+            return false;
+        }
+
+        self.set_entries(entries);
+        true
     }
 
     /// Current directory recorded in the panel history, if any.
@@ -197,8 +277,9 @@ impl Panel {
         if self.history.current() == Some(path.as_path()) {
             return;
         }
-        self.history.visit(path);
+        self.history.visit(path.clone());
         self.clear_listing();
+        self.pending_listing = Some(path);
     }
 
     /// Moves back in history and clears the stale listing.
@@ -207,6 +288,7 @@ impl Panel {
     pub fn history_back(&mut self) -> Option<PathBuf> {
         let path = self.history.back()?.to_path_buf();
         self.clear_listing();
+        self.pending_listing = Some(path.clone());
         Some(path)
     }
 
@@ -216,6 +298,7 @@ impl Panel {
     pub fn history_forward(&mut self) -> Option<PathBuf> {
         let path = self.history.forward()?.to_path_buf();
         self.clear_listing();
+        self.pending_listing = Some(path.clone());
         Some(path)
     }
 
@@ -479,9 +562,22 @@ fn compare_names(left: &PanelEntry, right: &PanelEntry) -> Ordering {
         .then_with(|| left.name.cmp(&right.name))
 }
 
+/// Names that the later archive stage opens instead of passing to GIO.
+///
+/// Classification is by name only; contents are never inspected here.
+fn is_archive_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    [
+        ".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".7z", ".rar",
+    ]
+    .iter()
+    .any(|suffix| lower.ends_with(suffix))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcommander_core::FileMetadata;
 
     fn entry(name: &str) -> PanelEntry {
         PanelEntry::new(name, EntryKind::Regular)
@@ -929,5 +1025,97 @@ mod tests {
         panel.visit_directory(raw.clone());
 
         assert_eq!(panel.current_directory(), Some(raw.as_path()));
+    }
+    #[test]
+    fn visiting_a_directory_requests_a_listing_and_stale_results_are_rejected() {
+        let mut panel = Panel::new();
+        panel.visit_directory("/one");
+
+        assert_eq!(panel.take_listing_request(), Some(PathBuf::from("/one")));
+        assert!(panel.apply_listing(Path::new("/one"), vec![entry("kept")]));
+        assert_eq!(panel.visible_len(true), 1);
+
+        panel.visit_directory("/two");
+        let _request = panel.take_listing_request();
+        assert!(!panel.apply_listing(Path::new("/one"), vec![entry("stale")]));
+        assert!(panel.is_empty(true));
+        assert_eq!(panel.current_directory(), Some(Path::new("/two")));
+    }
+
+    #[test]
+    fn reload_keeps_old_entries_until_a_new_listing_arrives() {
+        let mut panel = Panel::new();
+        panel.visit_directory("/one");
+        let _request = panel.take_listing_request();
+        panel.set_entries(vec![entry("visible")]);
+
+        panel.request_reload();
+
+        assert_eq!(panel.visible_len(true), 1);
+        assert_eq!(panel.take_listing_request(), Some(PathBuf::from("/one")));
+    }
+
+    #[test]
+    fn backend_entries_map_to_view_kinds_and_exact_paths() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let metadata = FileMetadata {
+            kind: FileKind::Regular,
+            size: 42,
+            modified: None,
+            permissions: 0o644,
+            uid: 1000,
+            gid: 1000,
+            link_target: None,
+            target_is_directory: false,
+        };
+        let archive = PanelEntry::from_file_entry(&FileEntry::new(
+            OsString::from("photo.TAR.GZ"),
+            PathBuf::from("/data/photo.TAR.GZ"),
+            Some(metadata.clone()),
+        ));
+        assert_eq!(archive.kind, EntryKind::Archive);
+        assert_eq!(archive.size, Some(42));
+        assert_eq!(archive.path, PathBuf::from("/data/photo.TAR.GZ"));
+
+        let executable = PanelEntry::from_file_entry(&FileEntry::new(
+            OsString::from("run.sh"),
+            PathBuf::from("/data/run.sh"),
+            Some(FileMetadata {
+                permissions: 0o755,
+                ..metadata
+            }),
+        ));
+        assert_eq!(executable.kind, EntryKind::Executable);
+
+        let raw_name = OsString::from_vec(b"raw-\xff.bin".to_vec());
+        let raw_path = PathBuf::from(OsString::from_vec(b"/data/raw-\xff.bin".to_vec()));
+        let raw = PanelEntry::from_file_entry(&FileEntry::new(raw_name, raw_path.clone(), None));
+        assert_eq!(raw.kind, EntryKind::Regular);
+        assert_eq!(raw.path, raw_path);
+        assert!(!raw.is_directory());
+    }
+
+    #[test]
+    fn symlink_entries_keep_their_kind_and_navigation_flag() {
+        let metadata = FileMetadata {
+            kind: FileKind::Symlink,
+            size: 6,
+            modified: None,
+            permissions: 0o777,
+            uid: 1000,
+            gid: 1000,
+            link_target: Some(PathBuf::from("target")),
+            target_is_directory: true,
+        };
+        let link = PanelEntry::from_file_entry(&FileEntry::new(
+            std::ffi::OsString::from("link"),
+            PathBuf::from("/data/link"),
+            Some(metadata),
+        ));
+
+        assert_eq!(link.kind, EntryKind::Symlink);
+        assert!(link.is_directory());
     }
 }

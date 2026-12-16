@@ -4,15 +4,15 @@
 
 - **Etapa:** 2 — Lokální soubory (zahájena po schválení pokračování;
   rozpracované úkoly níže).
-- **Poslední dokončený úkol:** E2-T01 — rozhraní backendu a read-only výpis
-  lokálního adresáře (průřezové funkce pro 007, 008, 016 a základ 023–044,
-  049).
-- **Další úkol:** E2-T02 — výpis adresáře v panelech, Enter a nadřazený
-  adresář.
-- **Stav etapy:** jádro má stabilizované read-only `FileBackend` rozhraní
-  a `LocalBackend` umí bezpečně vypsat adresář a přečíst metadata včetně
-  symlinků a non-UTF-8 názvů. TUI panely zatím stále zobrazují placeholder;
-  jejich napojení na backend je E2-T02. Etapa 1 zůstává uzavřená, funkce 158
+- **Poslední dokončený úkol:** E2-T02 — výpis adresáře v panelech, `Enter`
+  a nadřazený adresář (funkce 001, 002, 006, 012, 013 s reálnými daty;
+  průřezově 007, 008, 016).
+- **Další úkol:** E2-T03 — výběr podle masky, regexu a inverze.
+- **Stav etapy:** oba panely načítají skutečný adresář přes `FileBackend`,
+  `Enter` vstupuje do adresáře nebo symlinku na adresář, `Backspace` do
+  nadřazeného adresáře, historie i oblíbené adresáře výpis obnoví a pozdní
+  výsledek se zahodí podle cesty. Otevírání souborů přes GIO (202) a všechny
+  zápisové operace jsou ještě před námi. Etapa 1 zůstává uzavřená, funkce 158
   je **Neimplementovat** (ADR-022).
 
 ## 2. Dokončeno
@@ -47,16 +47,17 @@
 | Úkol | Výstup |
 |---|---|
 | E2-T01 | Read-only backend (průřezové funkce pro 007, 008, 016 a základ 023–044, 049): `FileBackend` s `capabilities`, `list` a `stat`, `FileEntry` s přesným `OsString` názvem, `PathBuf` cestou a volitelnými metadaty, `LocalBackend` bez následování finálního symlinku, s viditelným přerušeným odkazem, příznakem „cíl je adresář“ a chybami s cestou. |
+| E2-T02 | Výpis adresáře v panelech (funkce 001, 002, 006, 012, 013 s reálnými daty; průřezově 007, 008, 016): `Panel` drží požadavek na výpis, event loop ho načte přes `FileBackend` a aplikuje jen když cesta stále odpovídá aktuálnímu adresáři; start v pracovním adresáři, `Enter` do adresáře/symlinku na adresář, `Backspace` do nadřazeného, chybová oznámení, mapování metadat a archivů, přesná cesta i pro non-UTF-8 názvy. |
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
 E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
-E1-T08 `3254cfb`, E1-T09 `4f6d9e9`.
+E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`.
 
 ## 3. Rozpracováno
 
-E2-T01 je hotový; navazuje E2-T02 (napojení panelů na `FileBackend`).
-Žádný jiný úkol není rozpracovaný.
+E2-T02 je hotový; navazuje E2-T03 (dávkový výběr podle masky, regexu
+a inverze). Žádný jiný úkol není rozpracovaný.
 
 ## 4. Výsledky posledních testů
 
@@ -71,7 +72,7 @@ toolchain s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **319 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **332 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
 
 Nové testy E2-T01:
@@ -84,6 +85,19 @@ Nové testy E2-T01:
   přerušený symlink, non-UTF-8 název, `stat` symlinku se surovým cílem,
   chybějící cesta, soubor místo adresáře, adresář bez oprávnění (s korektním
   přeskočením při běhu s `CAP_DAC_OVERRIDE`).
+
+Nové testy E2-T02:
+
+- `crates/tui/src/panel.rs`: požadavek na výpis při návštěvě adresáře,
+  odmítnutí zastaralého výsledku, zachování starých položek při reloadu,
+  mapování metadat na typy a archivy, přesná cesta u non-UTF-8 názvu, symlink
+  na adresář s příznakem navigace;
+- `crates/tui/src/app.rs`: start obou panelů, `Enter` do adresáře i na soubor
+  s poctivým oznámením, `Backspace` do nadřazeného adresáře a zastavení
+  v kořeni, zastaralý výpis, chybové oznámení jen pro aktuální adresář,
+  refresh obou panelů;
+- `crates/tui/src/lib.rs`: načtení skutečného adresáře přes `LocalBackend`
+  nad `tempfile` a chybová cesta do stavového řádku.
 
 Nové testy E1-T09:
 
@@ -137,9 +151,15 @@ Nálezy opravené v průběhu:
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
 - Vědomá omezení:
-  - panely zatím neobsahují výpis adresáře (etapa 2), jen placeholder;
-    metadata pro sloupce, řazení i informace o souboru jsou proto zatím jen
-    volitelné hodnoty view modelu bez skutečného naplnění;
+  - panely už vypisují skutečný adresář, ale otevření souboru systémovou
+    aplikací (202), externí editor (132) a všechny zápisové operace
+    (023–044, 049–050) patří do následujících úkolů etapy 2;
+  - výpis je synchronní v event loopu; u velmi velkých adresářů může krátce
+    zdržet překreslení, dlouhé operace budou mít frontu v etapě 7;
+  - ne-UTF-8 název se zobrazuje lossy, přesná cesta zůstává v `PanelEntry`;
+    řazení a filtr pracují se zobrazeným názvem;
+  - automatická aktualizace panelů je funkce 017 (**N**), takže změny
+    provedené mimo aplikaci se projeví až další navigací nebo refreshem;
   - dialog konfigurace mění jen běžící relaci a `config.toml` nikdy nezapisuje;
     po restartu se změny neudrží a zapisovač konfigurace není součástí etapy 1;
   - dialog edituje šest voleb (skryté soubory, potvrzení mazání, řazení,
@@ -205,12 +225,15 @@ Viz `docs/decisions.md`: ADR-001…ADR-022. Nová v této etapě:
 - ADR-023 — read-only `FileBackend` (`capabilities`/`list`/`stat`), přesné
   `OsString`/`PathBuf` cesty, `Option<FileMetadata>` bez vymyšlených hodnot,
   klasifikace přes `symlink_metadata`, viditelný přerušený symlink a zápisové
-  metody až s jejich implementací.
+  metody až s jejich implementací;
+- ADR-024 — požadavky na výpis v `Panel`, načtení backendem v event loopu,
+  aplikace jen pro aktuální cestu, start v pracovním adresáři, `Enter` do
+  adresáře a `Backspace` do nadřazeného, lossy zobrazení s přesnou cestou,
+  synchronní lokální výpis a `refresh_panels` pro budoucí operace.
 
 ## 7. Další konkrétní krok
 
-Pokračovat úkolem **E2-T02**: napojit oba panely na `FileBackend`
-(počáteční adresář, `Enter` do adresáře, `Backspace` do nadřazeného, obnova
-po historii/oblíbených, chybová oznámení) a doplnit testy s `tempfile`.
-Zápisové operace začínají až E2-T04; do té doby žádná akce nesmí předstírat
-změnu souborů.
+Pokračovat úkolem **E2-T03**: přidat výběr podle masky (`*`, `?`),
+validovaného regexu a inverzi viditelných položek, včetně nových akcí
+v keymapě, paletě a testů. Zápisové operace začínají až E2-T04; do té doby
+žádná akce nesmí předstírat změnu souborů.

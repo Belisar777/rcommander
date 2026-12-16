@@ -153,6 +153,15 @@ běžící relaci a `Esc` je zahodí; `config.toml` dialog nemění. Pravé tla�
 myši otevře kontextovou nabídku pro položku nebo panel pod ukazatelem;
 nabídka se přizpůsobí okrajům terminálu a ovládá se šipkami, `Enter` a `Esc`.
 
+Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
+a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta
+stále odpovídá aktuálnímu adresáři panelu. Start načte pracovní adresář do
+obou panelů, `Enter` vstoupí do adresáře nebo symlinku na adresář a u souboru
+zatím zobrazí poctivé oznámení, `Backspace` přejde do nadřazeného adresáře.
+Název se zobrazuje lossy, ale `PanelEntry::path` zůstává přesná cesta. Výpis
+je v etapě 2 synchronní a krátký; dlouhé přenosy patří do fronty etapy 7.
+Podrobnosti: ADR-024.
+
 TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
 sekvencí. `Esc` ukončuje aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončuje
 vždy. Podrobnosti a důvody: ADR-016…ADR-021.

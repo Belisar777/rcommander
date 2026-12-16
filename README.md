@@ -4,11 +4,12 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 1 hotová, etapa 2 zahájena — konfigurace, TUI a backend
+## Stav: etapa 1 hotová, etapa 2 běží — konfigurace, TUI a lokální soubory
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
-vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 začala read-only
-backendem lokálního souborového systému (E2-T01):
+vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
+backend lokálního souborového systému (E2-T01) a skutečný výpis adresáře
+v obou panelech (E2-T02):
 
 - schéma TOML, výchozí hodnoty, validace, načtení
   z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload;
@@ -34,11 +35,11 @@ backendem lokálního souborového systému (E2-T01):
   soubory, potvrzení mazání, řazení, sloupce a profil kláves; změny se validují
   a platí jen pro běžící relaci, `config.toml` se nemění.
 
-Co zatím **není** implementované: napojení panelů na výpis adresářů, vstup
-do adresářů, ukládání změn z konfiguračního dialogu do souboru a jakékoli
-zápisové souborové operace. Backend už umí adresář bezpečně vypsat a přečíst
-metadata, ale panely zatím zobrazují poctivý placeholder; napojení je E2-T02
-a zápisy začínají E2-T04.
+Co zatím **není** implementované: otevírání souborů systémovou aplikací přes
+GIO, externí editor, ukládání změn z konfiguračního dialogu do souboru
+a jakékoli zápisové souborové operace. Panely už vypisují skutečný adresář
+a `Enter`/`Backspace` navigují, ale otevření souboru a zápisy začínají
+následujícími úkoly etapy 2.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 
