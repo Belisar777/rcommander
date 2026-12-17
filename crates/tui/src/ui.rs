@@ -22,6 +22,7 @@ use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::CreateDialog;
 use crate::delete_dialog::DeleteDialog;
 use crate::geometry;
+use crate::link_dialog::{LinkDialog, LinkField, LinkKind};
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
 use crate::rename_dialog::RenameDialog;
@@ -42,6 +43,8 @@ const CREATE_WIDTH: u16 = 64;
 const CREATE_HEIGHT: u16 = 8;
 const TEXT_DIALOG_WIDTH: u16 = 64;
 const TEXT_DIALOG_HEIGHT: u16 = 8;
+const LINK_DIALOG_WIDTH: u16 = 64;
+const LINK_DIALOG_HEIGHT: u16 = 10;
 const CONFIRM_WIDTH: u16 = 68;
 const CONFIRM_HEIGHT: u16 = 10;
 const DELETE_WIDTH: u16 = 72;
@@ -76,12 +79,15 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         .rename_confirm()
         .or_else(|| app.copy_confirm())
         .or_else(|| app.move_confirm())
+        .or_else(|| app.link_confirm())
     {
         render_confirm_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.rename_dialog() {
         render_rename_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.copy_dialog() {
         render_copy_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.link_dialog() {
+        render_link_dialog(frame, dialog, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -443,6 +449,70 @@ fn render_copy_dialog(frame: &mut Frame<'_>, dialog: &CopyDialog, theme: Theme) 
         Line::from(columns::fit(&format!("> {}_", dialog.input()), inner.width)),
         footer,
     ];
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_link_dialog(frame: &mut Frame<'_>, dialog: &LinkDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), LINK_DIALOG_WIDTH, LINK_DIALOG_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} ", dialog.kind().title()))
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let mut lines = Vec::new();
+    match dialog.kind() {
+        LinkKind::Symbolic => {
+            let target_marker = if dialog.field() == LinkField::Target {
+                ">"
+            } else {
+                " "
+            };
+            let name_marker = if dialog.field() == LinkField::Name {
+                ">"
+            } else {
+                " "
+            };
+            lines.push(Line::from(columns::fit(
+                &format!("{target_marker} Target: {}_", dialog.target_input()),
+                inner.width,
+            )));
+            lines.push(Line::from(columns::fit(
+                &format!("{name_marker} Name:   {}_", dialog.name_input()),
+                inner.width,
+            )));
+            lines.push(Line::from(
+                "Tab switches fields; relative or absolute path allowed.",
+            ));
+        }
+        LinkKind::Hard => {
+            lines.push(Line::from(format!("Source: {}", dialog.source_name())));
+            lines.push(Line::from(columns::fit(
+                &format!("> New name: {}_", dialog.name_input()),
+                inner.width,
+            )));
+            lines.push(Line::from(
+                "A hard link shares the file data; directories are refused.",
+            ));
+        }
+    }
+    match dialog.error() {
+        Some(error) => lines.push(Line::styled(error.to_owned(), theme.notice_style())),
+        None => lines.push(Line::from(
+            "Enter creates the link in the active panel; Esc cancels.",
+        )),
+    }
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
 
@@ -1759,5 +1829,77 @@ mod tests {
             rendered.contains("RECURSIVE DELETE"),
             "recursive deletion must be explicitly highlighted: {rendered}"
         );
+    }
+
+    #[test]
+    fn symbol_link_dialog_renders_both_fields_and_hint() {
+        let mut app = app_with_file("/dir", "ignored.txt");
+        app.handle_action(Action::Symlink);
+        for character in "target.txt".chars() {
+            app.handle_link_input(crate::input::LinkInput::Char(character));
+        }
+        app.handle_link_input(crate::input::LinkInput::NextField);
+        for character in "alias".chars() {
+            app.handle_link_input(crate::input::LinkInput::Char(character));
+        }
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Create symbolic link"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("Target: target.txt_"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("Name:   alias_"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Tab switches fields"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn hard_link_dialog_renders_source_and_validation_error() {
+        let mut app = app_with_file("/dir", "orig.txt");
+        app.handle_action(Action::Hardlink);
+        app.handle_link_input(crate::input::LinkInput::Confirm);
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(rendered.contains("Create hard link"), "buffer: {rendered}");
+        assert!(rendered.contains("Source: orig.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("Invalid name"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn broken_link_confirmation_renders_exact_paths() {
+        let mut app = app_with_file("/dir", "ignored.txt");
+        app.handle_action(Action::Symlink);
+        for character in "missing".chars() {
+            app.handle_link_input(crate::input::LinkInput::Char(character));
+        }
+        app.handle_link_input(crate::input::LinkInput::NextField);
+        for character in "broken".chars() {
+            app.handle_link_input(crate::input::LinkInput::Char(character));
+        }
+        app.handle_link_input(crate::input::LinkInput::Confirm);
+        let request = app.take_link_request().expect("request");
+        app.finish_link(
+            &request,
+            Err(rcommander_core::CoreError::dangling_symlink(Path::new(
+                "missing",
+            ))),
+        );
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Create broken symbolic link?"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("missing"), "buffer: {rendered}");
+        assert!(rendered.contains("/dir/broken"), "buffer: {rendered}");
     }
 }

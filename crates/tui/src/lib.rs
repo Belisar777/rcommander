@@ -41,6 +41,7 @@ pub mod geometry;
 pub mod history;
 pub mod info;
 pub mod input;
+pub mod link_dialog;
 pub mod palette;
 pub mod panel;
 pub mod rename_dialog;
@@ -49,8 +50,8 @@ pub mod theme;
 pub mod ui;
 
 pub use app::{
-    App, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory, MoveRequest, RenameRequest,
-    ShellOptions,
+    App, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory, LinkConfirmation,
+    LinkRequest, MoveRequest, RenameRequest, ShellOptions,
 };
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use confirm_dialog::ConfirmDialog;
@@ -59,7 +60,10 @@ pub use create_dialog::{CreateDialog, CreateKind};
 pub use delete_dialog::{DeleteDialog, DeleteTarget};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
-pub use input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
+pub use input::{
+    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PointerEvent, PointerKind,
+};
+pub use link_dialog::{LinkDialog, LinkField, LinkKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
 pub use rename_dialog::RenameDialog;
@@ -145,6 +149,7 @@ fn event_loop(
         run_pending_copy(&mut app, backend);
         run_pending_move(&mut app, backend);
         run_pending_delete(&mut app, backend);
+        run_pending_link(&mut app, backend);
         load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
@@ -219,6 +224,13 @@ fn event_loop(
                 if app.copy_dialog_open() {
                     if let Some(input) = input::filter_input(key) {
                         app.handle_copy_input(input);
+                    }
+                    continue;
+                }
+
+                if app.link_dialog_open() {
+                    if let Some(input) = input::link_input(key) {
+                        app.handle_link_input(input);
                     }
                     continue;
                 }
@@ -309,6 +321,30 @@ fn run_pending_delete(app: &mut App, backend: &dyn FileBackend) {
         backend.remove_entry(&target.path, target.recursive)
     });
     app.finish_delete(&request, result);
+}
+
+/// Performs a validated link-creation request and reports the result back.
+///
+/// Symbolic links are checked by the backend before creation; a missing
+/// target is reported as a dangling-symlink error and only retried after the
+/// user explicitly confirms the broken link.
+fn run_pending_link(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_link_request() else {
+        return;
+    };
+
+    let result = match request.kind {
+        LinkKind::Symbolic => backend.create_symlink(
+            &request.target,
+            &request.directory,
+            &request.name,
+            request.allow_dangling,
+        ),
+        LinkKind::Hard => {
+            backend.create_hardlink(&request.target, &request.directory, &request.name)
+        }
+    };
+    app.finish_link(&request, result);
 }
 
 /// Loads directories requested by the application state.
@@ -961,5 +997,211 @@ mod tests {
             "notice: {:?}",
             app.notice()
         );
+    }
+
+    fn type_link_text(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_link_input(LinkInput::Char(character));
+        }
+    }
+
+    #[test]
+    fn pending_symlink_creates_relative_and_absolute_links_without_overwriting() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("target.txt");
+        std::fs::write(&source, b"payload").expect("source");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+
+        app.handle_action(rcommander_config::Action::Symlink);
+        type_link_text(&mut app, "target.txt");
+        app.handle_link_input(LinkInput::NextField);
+        type_link_text(&mut app, "relative");
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+
+        assert!(!app.link_dialog_open());
+        let relative = temp.path().join("relative");
+        assert_eq!(
+            std::fs::read_link(&relative).expect("relative link"),
+            std::path::PathBuf::from("target.txt")
+        );
+
+        let existing = temp.path().join("existing.txt");
+        std::fs::write(&existing, b"keep").expect("existing");
+        app.handle_action(rcommander_config::Action::Symlink);
+        type_link_text(&mut app, source.to_str().expect("utf8"));
+        app.handle_link_input(LinkInput::NextField);
+        type_link_text(&mut app, "existing.txt");
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+
+        assert!(app.link_dialog_open(), "collision must stay in the dialog");
+        assert!(
+            app.link_dialog()
+                .and_then(LinkDialog::error)
+                .is_some_and(|error| error.contains("already exists")),
+            "error: {:?}",
+            app.link_dialog().and_then(LinkDialog::error)
+        );
+        assert_eq!(std::fs::read(&existing).expect("existing"), b"keep");
+        assert!(!app.link_confirm_open());
+
+        app.handle_link_input(LinkInput::Cancel);
+        app.handle_action(rcommander_config::Action::Symlink);
+        type_link_text(&mut app, source.to_str().expect("utf8"));
+        app.handle_link_input(LinkInput::NextField);
+        type_link_text(&mut app, "absolute");
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+
+        assert_eq!(
+            std::fs::read_link(temp.path().join("absolute")).expect("absolute link"),
+            source
+        );
+    }
+
+    #[test]
+    fn pending_symlink_requires_confirmation_for_a_missing_target() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+
+        app.handle_action(rcommander_config::Action::Symlink);
+        type_link_text(&mut app, "missing");
+        app.handle_link_input(LinkInput::NextField);
+        type_link_text(&mut app, "broken");
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+
+        assert!(app.link_confirm_open());
+        assert!(
+            !temp.path().join("broken").exists(),
+            "nothing is created before confirmation"
+        );
+
+        app.handle_confirm_input(FilterInput::Cancel);
+        run_pending_link(&mut app, &backend);
+        assert!(app.link_dialog_open());
+        assert!(std::fs::symlink_metadata(temp.path().join("broken")).is_err());
+
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+        assert!(app.link_confirm_open());
+        app.handle_confirm_input(FilterInput::Confirm);
+        run_pending_link(&mut app, &backend);
+
+        assert!(!app.link_confirm_open());
+        assert!(!app.link_dialog_open());
+        assert_eq!(
+            std::fs::read_link(temp.path().join("broken")).expect("broken link"),
+            std::path::PathBuf::from("missing")
+        );
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Created symbolic link")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn pending_hardlink_links_a_file_and_refuses_a_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("orig.txt");
+        std::fs::write(&source, b"data").expect("source");
+        std::fs::create_dir(temp.path().join("tree")).expect("directory");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "orig.txt");
+
+        app.handle_action(rcommander_config::Action::Hardlink);
+        type_link_text(&mut app, "hard.txt");
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+
+        assert!(!app.link_dialog_open());
+        use std::os::unix::fs::MetadataExt;
+        let source_meta = std::fs::metadata(&source).expect("source meta");
+        let link_meta = std::fs::metadata(temp.path().join("hard.txt")).expect("link meta");
+        assert_eq!(source_meta.dev(), link_meta.dev());
+        assert_eq!(source_meta.ino(), link_meta.ino());
+        assert_eq!(
+            std::fs::read(temp.path().join("hard.txt")).expect("link"),
+            b"data"
+        );
+
+        select_entry(&mut app, "tree");
+        app.handle_action(rcommander_config::Action::Hardlink);
+        type_link_text(&mut app, "tree-link");
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+
+        assert!(app.link_dialog_open());
+        assert!(
+            app.link_dialog()
+                .and_then(LinkDialog::error)
+                .is_some_and(|error| error.contains("directory") && error.contains("refused")),
+            "error: {:?}",
+            app.link_dialog().and_then(LinkDialog::error)
+        );
+        assert!(!temp.path().join("tree-link").exists());
+    }
+
+    #[test]
+    fn pending_link_reports_permission_errors_with_the_exact_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("orig.txt");
+        std::fs::write(&source, b"data").expect("source");
+        let locked = temp.path().join("locked");
+        std::fs::create_dir(&locked).expect("locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        if std::fs::write(locked.join("probe"), b"").is_ok() {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700))
+                .expect("restore");
+            return;
+        }
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = App::new();
+        app.panel_mut(panel::PanelId::Left).visit_directory(&locked);
+
+        app.handle_action(rcommander_config::Action::Symlink);
+        type_link_text(&mut app, source.to_str().expect("utf8"));
+        app.handle_link_input(LinkInput::NextField);
+        type_link_text(&mut app, "link");
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backend);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("restore");
+
+        assert!(app.link_dialog_open());
+        assert!(
+            app.link_dialog()
+                .and_then(LinkDialog::error)
+                .is_some_and(|error| {
+                    error.contains(&locked.join("link").display().to_string())
+                        && error.contains("Permission denied")
+                }),
+            "error: {:?}",
+            app.link_dialog().and_then(LinkDialog::error)
+        );
+        assert!(!locked.join("link").exists());
+    }
+
+    #[test]
+    fn link_dialog_cancel_creates_nothing() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+
+        app.handle_action(rcommander_config::Action::Symlink);
+        type_link_text(&mut app, "target.txt");
+        app.handle_link_input(LinkInput::NextField);
+        type_link_text(&mut app, "alias");
+        app.handle_link_input(LinkInput::Cancel);
+        run_pending_link(&mut app, &backend);
+
+        assert!(!app.link_dialog_open());
+        assert_eq!(std::fs::read_dir(temp.path()).expect("listing").count(), 0);
     }
 }

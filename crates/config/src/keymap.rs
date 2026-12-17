@@ -323,6 +323,10 @@ pub enum Action {
     Move,
     /// Permanently delete the current or marked entries (features 030 and 032).
     Delete,
+    /// Create a symbolic link (feature 041).
+    Symlink,
+    /// Create a hard link to the selected entry (feature 042).
+    Hardlink,
     /// Close a dialog or cancel the current operation.
     Cancel,
 }
@@ -358,6 +362,8 @@ impl fmt::Display for Action {
             Self::Copy => "copy",
             Self::Move => "move",
             Self::Delete => "delete",
+            Self::Symlink => "create symbolic link",
+            Self::Hardlink => "create hard link",
             Self::Cancel => "cancel",
         };
         formatter.write_str(name)
@@ -544,6 +550,14 @@ impl Keymap {
             Binding {
                 chord: KeyChord::plain(Key::Delete),
                 action: Action::Delete,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::CTRL, Key::Char('l')),
+                action: Action::Symlink,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('l')),
+                action: Action::Hardlink,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -890,6 +904,8 @@ mod tests {
         assert_eq!(keymap.action_for(&chord("Alt+D")), Some(Action::Copy));
         assert_eq!(keymap.action_for(&chord("Alt+P")), Some(Action::Move));
         assert_eq!(keymap.action_for(&chord("Delete")), Some(Action::Delete));
+        assert_eq!(keymap.action_for(&chord("Ctrl+L")), Some(Action::Symlink));
+        assert_eq!(keymap.action_for(&chord("Alt+L")), Some(Action::Hardlink));
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
@@ -947,7 +963,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 29);
+        assert_eq!(keymap.bindings().len(), 31);
     }
 
     #[test]
@@ -1026,5 +1042,7 @@ mod tests {
     fn action_display_is_human_readable() {
         assert_eq!(Action::CommandPalette.to_string(), "command palette");
         assert_eq!(Action::SwitchPanel.to_string(), "switch panel");
+        assert_eq!(Action::Symlink.to_string(), "create symbolic link");
+        assert_eq!(Action::Hardlink.to_string(), "create hard link");
     }
 }

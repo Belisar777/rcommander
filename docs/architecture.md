@@ -41,9 +41,10 @@ zápisové metody přibývají průběžně s úkoly, které je implementují, a
 pro vzdálené backends přinese etapa 6.
 
 - Implementované operace: `list`, `stat`, `create_dir`, `create_file`,
-  `rename`, `copy`, `move_entry` a `remove_entry`; `Capabilities` deklarují
-  jen skutečně hotové schopnosti (lokálně atomic rename, chmod, chown, symlinky,
-  hardlinky a streamování; resume až v etapě 7).
+  `rename`, `copy`, `move_entry`, `remove_entry`, `create_symlink`
+  a `create_hardlink`; `Capabilities` deklarují jen skutečně hotové schopnosti
+  (lokálně atomic rename, chmod, chown, symlinky, hardlinky a streamování;
+  resume až v etapě 7).
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.
@@ -78,6 +79,13 @@ pro vzdálené backends přinese etapa 6.
   `core::operation::remove_in_order` volá backend postupně a při první chybě
   zastaví dávku, takže žádná další položka nezmizí bez vědomí uživatele.
   Podrobnosti: ADR-029.
+- `create_symlink(target, parent, name, allow_dangling)` vytvoří symlink
+  s přesně uloženým cílem (relativním i absolutním) jen po validaci názvu
+  a bez přepsání existující cesty; chybějící cíl vrátí `DanglingSymlink`,
+  pokud volající výslovně nepovolil `allow_dangling = true`. `create_hardlink`
+  odmítne adresář i neplatný název před zápisem; `EXDEV` vrátí jasnou
+  `Refused` chybu s oběma cestami a existující cíl se nikdy nepřepíše.
+  Podrobnosti: ADR-030.
 - Vzdálený backend nemusí umět atomický rename, chmod, symlinky ani resume.
 - Přesun mezi backendy = nejprve úspěšné kopírování a ověření, potom odstranění
   zdroje.
@@ -145,6 +153,8 @@ jsou normalizované, viz ADR-015.
   dialog názvu nepotřebuje, jeho cílem je adresář druhého panelu;
 - `delete_dialog.rs` — čistý model potvrzení trvalého mazání s počtem
   položek, seznamem přesných cest a příznakem rekurzivního mazání adresáře;
+- `link_dialog.rs` — čistý model dialogu pro symbolický odkaz (cíl a název,
+  přepínání polí `Tab`) a pevný odkaz (název pro přesně vybraný zdroj);
 - `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
   a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
@@ -231,6 +241,16 @@ první chybě zastaví dávku. `Esc` nebo zrušení nic nesmažou, `Ctrl+C` ukon
 aplikaci bez mazání; potvrzení je vynucené vždy bez ohledu na
 `general.confirm_delete`. Po úspěchu i chybě se panel obnoví, chyba ukáže
 přesnou cestu a že zbývající položky nebyly smazány. Podrobnosti: ADR-029.
+
+Symbolické (`Ctrl+L`) a pevné (`Alt+L`) odkazy otevřou modální dialog. Pro
+symbolický odkaz se zadá cíl (relativní či absolutní) a nový název, přepíná se
+`Tab`; pevný odkaz použije přesně vybranou položku aktivního panelu a ptá se
+jen na nový název. `LinkRequest` nese druh, cíl, cílový adresář, `OsString`
+název a příznak `allow_dangling`; event loop volá `create_symlink` nebo
+`create_hardlink`. Existující cíl zůstane v dialogu s chybou, chybějící cíl
+symbolického odkazu otevře potvrzovací dialog s přesnou cestou a odkaz vznikne
+až po potvrzení; `Esc` nic nevytvoří. Úspěch dialog zavře, vyžádá výpis
+a zaměří nový odkaz. Podrobnosti: ADR-030.
 
 Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
 a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta

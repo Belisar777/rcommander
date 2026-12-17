@@ -474,15 +474,15 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
 
 - Funkce: 041, 042.
 - Cíl: vytvořit symlink a hardlink s ověřením cíle a bez tichého přepsání.
-- Soubory: `crates/core/src/backend.rs`, `crates/fs-local/src/backend.rs`,
-  `crates/tui/src/{dialog,app,ui}.rs`.
+- Soubory: `crates/core/src/{backend,error}.rs`, `crates/fs-local/src/backend.rs`,
+  `crates/tui/src/{link_dialog,input,app,ui,lib}.rs`, `crates/config/src/{keymap,model}.rs`.
 - Akceptace:
   - symlink může být relativní i absolutní a nesmí přepsat existující cestu;
   - hardlink odmítne adresář a nepřekročí souborový systém bez jasné chyby;
   - přerušený symlink lze vytvořit jen po výslovném potvrzení;
   - testy pokryjí oba typy, existující cíl, adresář u hardlinku a chybu
     oprávnění.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T10 — chmod a chown
 

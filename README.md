@@ -11,8 +11,9 @@ vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
 backend lokálního souborového systému (E2-T01), skutečný výpis adresáře
 v obou panelech (E2-T02), dávkový výběr (E2-T03), bezpečné vytváření
 adresářů a prázdných souborů (E2-T04), přejmenování s potvrzením kolizí
-(E2-T05), kopírování souborů a adresářů (E2-T06) a bezpečný přesun mezi
-panely (E2-T07) a trvalé mazání s potvrzením (E2-T08):
+(E2-T05), kopírování souborů a adresářů (E2-T06), bezpečný přesun mezi
+panely (E2-T07), trvalé mazání s potvrzením (E2-T08) a symbolické a pevné
+odkazy (E2-T09):
 
 - schéma TOML, výchozí hodnoty, validace, načtení
   z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload;
@@ -50,13 +51,17 @@ panely (E2-T07) a trvalé mazání s potvrzením (E2-T08):
   a přesun mezi souborovými systémy nejprve ověří dokončenou kopii a teprve
   potom odstraní zdroj. Mazání vždy ukáže počet položek a přesný cíl, rekurzivní
   mazání adresáře výslovně zvýrazní, je trvalé bez koše a bez Undo a při
-  selhání uprostřed dávky zastaví další mazání s přesnou cestou chyby.
+  selhání uprostřed dávky zastaví další mazání s přesnou cestou chyby;
+- symbolické (`Ctrl+L`) a pevné (`Alt+L`) odkazy v etapě 2: dialog přijme
+  relativní i absolutní cíl a název odkazu, existující cíl nikdy nepřepíše,
+  pevný odkaz odmítne adresář a přechod mezi souborovými systémy ohlásí jasnou
+  chybou; přerušený symbolický odkaz vznikne jen po výslovném potvrzení.
 
 Co zatím **není** implementované: otevírání souborů systémovou aplikací přes
-GIO, externí editor, ukládání změn z konfiguračního dialogu do souboru
-a další zápisy etapy 2 (symbolické a pevné odkazy, práva). Panely už vypisují
-skutečný adresář, navigují, umí vytvořit adresář i prázdný soubor,
-přejmenovat, zkopírovat, přesunout a trvale smazat položku; otevírání souborů
+GIO, externí editor, ukládání změn z konfiguračního dialogu do souboru a další
+zápisy etapy 2 (chmod a chown). Panely už vypisují skutečný adresář, navigují,
+umí vytvořit adresář i prázdný soubor, přejmenovat, zkopírovat, přesunout,
+trvale smazat položku a vytvořit symbolický či pevný odkaz; otevírání souborů
 a další zápisy začínají následujícími úkoly etapy 2.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
@@ -69,7 +74,7 @@ Co v projektu existuje:
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001, 002, 003, 004, 005, 006, 007, 008, 009,
-  010, 012, 013, 016, 020, 022, 023–027, 030, 032, 033–036, 041, 049, 164)
+  010, 012, 013, 016, 020, 022, 023–027, 030, 032, 033–036, 041, 042, 049, 164)
   s testy
   vykreslení přes `TestBackend` a korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);

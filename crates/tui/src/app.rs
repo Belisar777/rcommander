@@ -24,7 +24,10 @@ use crate::create_dialog::{CreateDialog, CreateKind};
 use crate::delete_dialog::{DeleteDialog, DeleteTarget};
 use crate::geometry;
 use crate::info::FileInfo;
-use crate::input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
+use crate::input::{
+    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PointerEvent, PointerKind,
+};
+use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
 };
@@ -124,6 +127,40 @@ impl MoveRequest {
     pub fn target(&self) -> PathBuf {
         self.destination.join(&self.name)
     }
+}
+
+/// A validated request to create a symbolic or hard link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRequest {
+    /// Panel whose directory receives the new link.
+    pub panel: PanelId,
+    /// Link kind requested by the dialog.
+    pub kind: LinkKind,
+    /// For symbolic links the stored target; for hard links the exact source.
+    pub target: PathBuf,
+    /// Directory that will contain the new link entry.
+    pub directory: PathBuf,
+    /// Exact name of the new link entry.
+    pub name: OsString,
+    /// True only after explicit confirmation of a broken symbolic link.
+    pub allow_dangling: bool,
+}
+
+impl LinkRequest {
+    /// Path of the new link entry inside its directory.
+    #[must_use]
+    pub fn link_path(&self) -> PathBuf {
+        self.directory.join(&self.name)
+    }
+}
+
+/// A pending broken-link request with its explicit confirmation dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkConfirmation {
+    /// Confirmation describing the exact target and link path.
+    pub dialog: ConfirmDialog,
+    /// Request that will run when the user confirms.
+    pub request: LinkRequest,
 }
 
 /// A validated request to permanently delete one or more exact paths.
@@ -231,12 +268,15 @@ pub struct App {
     pending_delete: Option<DeleteRequest>,
     rename_dialog: Option<RenameDialog>,
     copy_dialog: Option<CopyDialog>,
+    link_dialog: Option<LinkDialog>,
     pending_rename: Option<RenameRequest>,
     pending_copy: Option<CopyRequest>,
     pending_move: Option<MoveRequest>,
+    pending_link: Option<LinkRequest>,
     rename_confirm: Option<RenameConfirmation>,
     copy_confirm: Option<CopyConfirmation>,
     move_confirm: Option<MoveConfirmation>,
+    link_confirm: Option<LinkConfirmation>,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -293,12 +333,15 @@ impl App {
             pending_delete: None,
             rename_dialog: None,
             copy_dialog: None,
+            link_dialog: None,
             pending_rename: None,
             pending_copy: None,
             pending_move: None,
+            pending_link: None,
             rename_confirm: None,
             copy_confirm: None,
             move_confirm: None,
+            link_confirm: None,
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
@@ -513,10 +556,43 @@ impl App {
         self.move_confirm.is_some()
     }
 
-    /// True while any replacement confirmation owns the keyboard.
+    /// Open broken-symbolic-link confirmation, if any.
+    #[must_use]
+    pub fn link_confirm(&self) -> Option<&ConfirmDialog> {
+        self.link_confirm.as_ref().map(|pending| &pending.dialog)
+    }
+
+    /// True while a broken-symbolic-link confirmation owns the keyboard.
+    #[must_use]
+    pub fn link_confirm_open(&self) -> bool {
+        self.link_confirm.is_some()
+    }
+
+    /// Open link dialog, if any (features 041 and 042).
+    #[must_use]
+    pub fn link_dialog(&self) -> Option<&LinkDialog> {
+        self.link_dialog.as_ref()
+    }
+
+    /// True while the link dialog owns the keyboard.
+    #[must_use]
+    pub fn link_dialog_open(&self) -> bool {
+        self.link_dialog.is_some()
+    }
+
+    /// Takes the pending link request for the event loop.
+    #[must_use]
+    pub fn take_link_request(&mut self) -> Option<LinkRequest> {
+        self.pending_link.take()
+    }
+
+    /// True while any replacement or broken-link confirmation owns the keyboard.
     #[must_use]
     pub fn confirm_open(&self) -> bool {
-        self.rename_confirm.is_some() || self.copy_confirm.is_some() || self.move_confirm.is_some()
+        self.rename_confirm.is_some()
+            || self.copy_confirm.is_some()
+            || self.move_confirm.is_some()
+            || self.link_confirm.is_some()
     }
 
     /// Takes the pending copy request for the event loop.
@@ -723,6 +799,13 @@ impl App {
             return;
         }
 
+        if self.link_confirm.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_link_confirmation();
+            }
+            return;
+        }
+
         if self.rename_dialog.is_some() {
             if matches!(action, Action::Cancel) {
                 self.cancel_rename_dialog();
@@ -733,6 +816,13 @@ impl App {
         if self.copy_dialog.is_some() {
             if matches!(action, Action::Cancel) {
                 self.cancel_copy_dialog();
+            }
+            return;
+        }
+
+        if self.link_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_link_dialog();
             }
             return;
         }
@@ -770,6 +860,8 @@ impl App {
             Action::Copy => self.open_copy_dialog(),
             Action::Move => self.start_move(),
             Action::Delete => self.start_delete(),
+            Action::Symlink => self.open_link_dialog(LinkKind::Symbolic),
+            Action::Hardlink => self.open_link_dialog(LinkKind::Hard),
             Action::Cancel => self.quit(),
         }
     }
@@ -1117,6 +1209,192 @@ impl App {
         self.notice = Some("Deletion cancelled; nothing was deleted.".to_owned());
     }
 
+    fn open_link_dialog(&mut self, kind: LinkKind) {
+        let panel = self.active_panel;
+        if self.panels[panel.index()].current_directory().is_none() {
+            self.set_notice("The active panel has no directory to create a link in.");
+            return;
+        }
+
+        match kind {
+            LinkKind::Symbolic => {
+                self.link_dialog = Some(LinkDialog::symbolic());
+            }
+            LinkKind::Hard => {
+                let show_hidden = self.show_hidden;
+                let entry = self.panels[panel.index()]
+                    .current_entry(show_hidden)
+                    .cloned();
+                let Some(entry) = entry else {
+                    self.set_notice("There is no entry to link.");
+                    return;
+                };
+                self.link_dialog = Some(LinkDialog::hardlink(entry.path, entry.name));
+            }
+        }
+        self.pending_link = None;
+        self.link_confirm = None;
+        self.notice = None;
+    }
+
+    fn cancel_link_dialog(&mut self) {
+        self.link_dialog = None;
+        self.pending_link = None;
+        self.link_confirm = None;
+        self.notice = None;
+    }
+
+    fn cancel_link_confirmation(&mut self) {
+        self.link_confirm = None;
+        if let Some(dialog) = self.link_dialog.as_mut() {
+            dialog.set_error("Broken link creation cancelled; nothing was created.");
+        }
+        self.notice = None;
+    }
+
+    /// Applies one link-dialog keystroke (features 041 and 042).
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_link_input(&mut self, input: LinkInput) -> bool {
+        if self.link_dialog.is_none() {
+            return false;
+        }
+        if self.pending_link.is_some() || self.link_confirm.is_some() {
+            return true;
+        }
+
+        match input {
+            LinkInput::Char(character) => {
+                if let Some(dialog) = self.link_dialog.as_mut() {
+                    dialog.push(character);
+                }
+            }
+            LinkInput::Backspace => {
+                if let Some(dialog) = self.link_dialog.as_mut() {
+                    dialog.backspace();
+                }
+            }
+            LinkInput::NextField => {
+                if let Some(dialog) = self.link_dialog.as_mut() {
+                    dialog.next_field();
+                }
+            }
+            LinkInput::Confirm => self.submit_link(),
+            LinkInput::Cancel => self.cancel_link_dialog(),
+        }
+
+        true
+    }
+
+    fn submit_link(&mut self) {
+        if self.pending_link.is_some() {
+            return;
+        }
+        let Some(dialog) = self.link_dialog.as_mut() else {
+            return;
+        };
+        if let Err(message) = dialog.validate() {
+            dialog.set_error(message.as_str());
+            return;
+        }
+        let kind = dialog.kind();
+        let name = OsString::from(dialog.name_input());
+        let target = match kind {
+            LinkKind::Symbolic => dialog.target_path(),
+            LinkKind::Hard => match dialog.source() {
+                Some(path) => path.to_path_buf(),
+                None => {
+                    dialog.set_error("There is no entry to link.");
+                    return;
+                }
+            },
+        };
+        let panel = self.active_panel;
+        let Some(directory) = self.panels[panel.index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            if let Some(dialog) = self.link_dialog.as_mut() {
+                dialog.set_error("The active panel has no directory to create a link in.");
+            }
+            return;
+        };
+
+        self.pending_link = Some(LinkRequest {
+            panel,
+            kind,
+            target,
+            directory,
+            name,
+            allow_dangling: false,
+        });
+        self.notice = None;
+    }
+
+    /// Applies the backend result of a pending link creation.
+    ///
+    /// A dangling symbolic link is never created before the user explicitly
+    /// confirms its exact target and link path. Any other failure stays in the
+    /// dialog with the exact path; success closes the dialog, reloads the
+    /// panel and focuses the new link.
+    pub fn finish_link(&mut self, request: &LinkRequest, result: Result<PathBuf>) {
+        self.pending_link = None;
+        let link_path = request.link_path();
+
+        match result {
+            Ok(path) => {
+                self.link_dialog = None;
+                self.link_confirm = None;
+                let panel = &mut self.panels[request.panel.index()];
+                panel.request_focus(path.clone());
+                panel.request_reload();
+                self.notice = Some(format!(
+                    "Created {} {} -> {}.",
+                    request.kind.noun(),
+                    path.display(),
+                    request.target.display()
+                ));
+            }
+            Err(error) => {
+                if request.kind == LinkKind::Symbolic
+                    && !request.allow_dangling
+                    && matches!(error, CoreError::DanglingSymlink { .. })
+                {
+                    let missing = match &error {
+                        CoreError::DanglingSymlink { target } => target.clone(),
+                        _ => link_path.clone(),
+                    };
+                    self.link_confirm = Some(LinkConfirmation {
+                        dialog: ConfirmDialog::new(
+                            "Create broken symbolic link?",
+                            format!(
+                                "Target {} does not exist. Create symbolic link {} pointing to it anyway?",
+                                missing.display(),
+                                link_path.display()
+                            ),
+                        ),
+                        request: LinkRequest {
+                            allow_dangling: true,
+                            ..request.clone()
+                        },
+                    });
+                    self.notice = None;
+                } else {
+                    let message = link_error_message(request.kind, &link_path, &error);
+                    if let Some(dialog) = self.link_dialog.as_mut() {
+                        dialog.set_error(&message);
+                    } else {
+                        self.notice = Some(message.clone());
+                    }
+                    if let Some(confirm) = self.link_confirm.as_mut() {
+                        confirm.dialog.set_error(&message);
+                    }
+                }
+            }
+        }
+    }
+
     fn cancel_rename_dialog(&mut self) {
         self.rename_dialog = None;
         self.pending_rename = None;
@@ -1253,6 +1531,8 @@ impl App {
                     self.pending_copy = Some(confirm.request);
                 } else if let Some(confirm) = self.move_confirm.take() {
                     self.pending_move = Some(confirm.request);
+                } else if let Some(confirm) = self.link_confirm.take() {
+                    self.pending_link = Some(confirm.request);
                 }
                 self.notice = None;
             }
@@ -1263,6 +1543,8 @@ impl App {
                     self.cancel_copy_confirmation();
                 } else if self.move_confirm.is_some() {
                     self.cancel_move_confirmation();
+                } else if self.link_confirm.is_some() {
+                    self.cancel_link_confirmation();
                 }
             }
             FilterInput::Char(_) | FilterInput::Backspace => {}
@@ -1521,6 +1803,7 @@ impl App {
             || self.delete_dialog.is_some()
             || self.rename_dialog.is_some()
             || self.copy_dialog.is_some()
+            || self.link_dialog.is_some()
             || self.confirm_open()
         {
             return;
@@ -1610,6 +1893,7 @@ impl App {
             || self.delete_dialog.is_some()
             || self.rename_dialog.is_some()
             || self.copy_dialog.is_some()
+            || self.link_dialog.is_some()
             || self.confirm_open()
         {
             return;
@@ -2033,6 +2317,24 @@ fn copy_error_message(target: &Path, error: &CoreError) -> String {
         }
         CoreError::Refused { reason } => format!("Copy refused: {reason}."),
         _ => format!("Cannot copy to {}: {error}", target.display()),
+    }
+}
+
+/// User-facing reason for a failed symbolic or hard link.
+fn link_error_message(kind: LinkKind, link: &Path, error: &CoreError) -> String {
+    match error {
+        CoreError::Io { source, .. } if source.kind() == ErrorKind::AlreadyExists => {
+            format!(
+                "A file or directory named {} already exists.",
+                link.display()
+            )
+        }
+        CoreError::Refused { reason } => format!("{} refused: {reason}.", kind.noun()),
+        _ => format!(
+            "Cannot create {} at {}: {error}",
+            kind.noun(),
+            link.display()
+        ),
     }
 }
 
@@ -4471,5 +4773,202 @@ mod tests {
         assert!(!app.delete_dialog_open());
         assert!(!app.is_quitting());
         assert!(app.take_delete_request().is_none());
+    }
+
+    fn type_into_link(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_link_input(LinkInput::Char(character));
+        }
+    }
+
+    #[test]
+    fn symbolic_link_dialog_submits_target_and_name() {
+        let mut app = app_with_selected_file("/dir", "ignored.txt");
+        app.handle_action(Action::Symlink);
+        assert!(app.link_dialog_open());
+        assert!(
+            app.link_dialog()
+                .is_some_and(|d| d.kind() == LinkKind::Symbolic)
+        );
+
+        type_into_link(&mut app, "target.txt");
+        app.handle_link_input(LinkInput::NextField);
+        type_into_link(&mut app, "alias");
+        app.handle_link_input(LinkInput::Confirm);
+
+        let request = app.take_link_request().expect("link request");
+        assert_eq!(request.panel, PanelId::Left);
+        assert_eq!(request.kind, LinkKind::Symbolic);
+        assert_eq!(request.target, PathBuf::from("target.txt"));
+        assert_eq!(request.directory, PathBuf::from("/dir"));
+        assert_eq!(request.name, OsString::from("alias"));
+        assert!(!request.allow_dangling);
+        assert!(app.link_dialog_open(), "dialog waits for the backend");
+    }
+
+    #[test]
+    fn hardlink_dialog_targets_the_selected_entry_and_asks_for_a_name() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.handle_action(Action::Hardlink);
+        assert!(app.link_dialog_open());
+        let dialog = app.link_dialog().expect("dialog");
+        assert_eq!(dialog.kind(), LinkKind::Hard);
+        assert_eq!(dialog.source(), Some(Path::new("/dir/orig.txt")));
+
+        type_into_link(&mut app, "hard.txt");
+        app.handle_link_input(LinkInput::Confirm);
+
+        let request = app.take_link_request().expect("link request");
+        assert_eq!(request.kind, LinkKind::Hard);
+        assert_eq!(request.target, PathBuf::from("/dir/orig.txt"));
+        assert_eq!(request.name, OsString::from("hard.txt"));
+    }
+
+    #[test]
+    fn hardlink_dialog_requires_a_selected_entry() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::Hardlink);
+
+        assert!(!app.link_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("no entry")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn existing_link_target_keeps_the_dialog_open_with_the_path() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.handle_action(Action::Symlink);
+        type_into_link(&mut app, "target.txt");
+        app.handle_link_input(LinkInput::NextField);
+        type_into_link(&mut app, "taken");
+        app.handle_link_input(LinkInput::Confirm);
+        let request = app.take_link_request().expect("link request");
+        let error = CoreError::io(
+            "/dir/taken",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+
+        app.finish_link(&request, Err(error));
+
+        assert!(app.link_dialog_open());
+        assert!(
+            app.link_dialog()
+                .and_then(LinkDialog::error)
+                .is_some_and(
+                    |error| error.contains("already exists") && error.contains("/dir/taken")
+                ),
+            "error: {:?}",
+            app.link_dialog().and_then(LinkDialog::error)
+        );
+        assert!(!app.link_confirm_open());
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn dangling_symlink_requires_explicit_confirmation() {
+        let mut app = app_with_selected_file("/dir", "ignored.txt");
+        app.handle_action(Action::Symlink);
+        type_into_link(&mut app, "missing");
+        app.handle_link_input(LinkInput::NextField);
+        type_into_link(&mut app, "broken");
+        app.handle_link_input(LinkInput::Confirm);
+        let request = app.take_link_request().expect("link request");
+
+        app.finish_link(
+            &request,
+            Err(CoreError::dangling_symlink(Path::new("missing"))),
+        );
+
+        assert!(app.link_confirm_open());
+        assert!(
+            app.take_link_request().is_none(),
+            "must wait for confirmation"
+        );
+        let confirm = app.link_confirm().expect("confirmation");
+        assert!(
+            confirm.message().contains("missing"),
+            "message: {}",
+            confirm.message()
+        );
+        assert!(
+            confirm.message().contains("/dir/broken"),
+            "message: {}",
+            confirm.message()
+        );
+        assert!(app.notice().is_none());
+
+        app.handle_confirm_input(FilterInput::Cancel);
+        assert!(!app.link_confirm_open());
+        assert!(app.link_dialog_open());
+        assert!(
+            app.link_dialog()
+                .and_then(LinkDialog::error)
+                .is_some_and(|error| error.contains("cancelled"))
+        );
+        assert!(app.take_link_request().is_none());
+
+        app.handle_link_input(LinkInput::Confirm);
+        let retry = app.take_link_request().expect("retry request");
+        app.finish_link(
+            &retry,
+            Err(CoreError::dangling_symlink(Path::new("missing"))),
+        );
+        app.handle_confirm_input(FilterInput::Confirm);
+        let confirmed = app.take_link_request().expect("confirmed request");
+        assert!(confirmed.allow_dangling);
+        assert_eq!(confirmed.name, OsString::from("broken"));
+    }
+
+    #[test]
+    fn successful_link_closes_the_dialog_and_focuses_the_new_entry() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.handle_action(Action::Hardlink);
+        type_into_link(&mut app, "hard.txt");
+        app.handle_link_input(LinkInput::Confirm);
+        let request = app.take_link_request().expect("link request");
+
+        app.finish_link(&request, Ok(PathBuf::from("/dir/hard.txt")));
+
+        assert!(!app.link_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Created hard link /dir/hard.txt")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))]
+        );
+    }
+
+    #[test]
+    fn link_dialog_is_modal_for_actions_and_pointer() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.set_viewport(viewport());
+        app.handle_action(Action::Symlink);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        app.handle_action(Action::Delete);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        assert!(app.link_dialog_open());
+        assert!(!app.delete_dialog_open());
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+
+        app.handle_link_input(LinkInput::Cancel);
+        assert!(!app.link_dialog_open());
     }
 }

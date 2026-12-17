@@ -22,6 +22,13 @@ pub enum CoreError {
         source: io::Error,
     },
 
+    /// A symbolic link would point to a path that does not exist.
+    #[error("symbolic link target does not exist: {target}")]
+    DanglingSymlink {
+        /// The exact target the broken link would store.
+        target: PathBuf,
+    },
+
     /// The selected backend does not support the requested operation.
     #[error("operation not supported: {operation}")]
     Unsupported {
@@ -45,6 +52,13 @@ pub enum CoreError {
 }
 
 impl CoreError {
+    /// A symbolic link would point to a path that does not exist.
+    pub fn dangling_symlink(target: impl Into<PathBuf>) -> Self {
+        Self::DanglingSymlink {
+            target: target.into(),
+        }
+    }
+
     /// Wraps an [`io::Error`] together with the path it happened on.
     pub fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
         Self::Io {
@@ -92,6 +106,17 @@ mod tests {
         };
 
         assert_eq!(error.to_string(), "operation refused: read-only mode");
+    }
+
+    #[test]
+    fn dangling_symlink_error_names_the_target() {
+        let error = CoreError::dangling_symlink("/tmp/missing");
+
+        assert!(matches!(error, CoreError::DanglingSymlink { .. }));
+        assert_eq!(
+            error.to_string(),
+            "symbolic link target does not exist: /tmp/missing"
+        );
     }
 
     #[test]

@@ -882,3 +882,63 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `confirm_delete = false`, modalita, vykreslení); testy `rcommander-config`
   (vazba `Delete`, konflikt s polem `keybindings.delete`, příklad konfigurace,
   počet vazeb).
+
+## ADR-030 — Symbolické a pevné odkazy s výslovným potvrzením přerušeného cíle
+
+- **Datum:** 2026-12-17
+- **Stav:** přijato
+- **Kontext:** E2-T09 (funkce 041, 042) přidává vytvoření symbolického
+  a pevného odkazu. Symbolický odkaz může být relativní i absolutní, nesmí
+  ale tiše přepsat existující cestu a přerušený odkaz smí vzniknout jen po
+  výslovném potvrzení. Pevný odkaz nesmí mířit na adresář a přechod mezi
+  souborovými systémy musí selhat s jasnou chybou. TUI nesmí používat F1–F10
+  výchozí vazby a obě akce musí být konfigurovatelné a dostupné z palety.
+- **Rozhodnutí:** `FileBackend` dostává dvě povinné metody:
+  `create_symlink(target, parent, name, allow_dangling)` a
+  `create_hardlink(source, parent, name)`. Obě nejprve ověří název přes
+  `validate_entry_name` a existující cíl odmítnou přes `AlreadyExists` před
+  i při samotném systémovém volání (symlink i hardlink nikdy nepřepíšou
+  existující položku, včetně přerušeného symlinku). `create_symlink` uloží
+  `target` beze změny (relativní i absolutní); pokud `allow_dangling` není
+  `true`, ověří existenci cíle relativně k cílovému adresáři a při
+  `NotFound` vrátí typovanou chybu `CoreError::DanglingSymlink { target }`.
+  `create_hardlink` načte `symlink_metadata(source)`, adresář odmítne
+  `CoreError::Refused` s cestou a `CrossesDevices` přeloží na `Refused`
+  s oběma cestami. TUI přidává `Action::Symlink` (výchozí `Ctrl+L`) a
+  `Action::Hardlink` (výchozí `Alt+L`), obě konfigurovatelné v
+  `[keybindings]` jako `symlink` a `hardlink` a automaticky zařazené do
+  palety. `LinkDialog` pro symbolický odkaz obsahuje pole cíle a názvu
+  (přepínání `Tab`/`BackTab`, `Enter` potvrzení, `Esc` zrušení); pro pevný
+  odkaz drží přesnou `PathBuf` vybrané položky a ptá se jen na název.
+  `LinkRequest` nese druh, cíl, cílový adresář, `OsString` název a příznak
+  `allow_dangling`; `run_pending_link` zavolá backend. `DanglingSymlink` bez
+  potvrzení otevře `ConfirmDialog` s přesnou chybějící cestou a cílovou
+  cestou odkazu; teprve `Enter` jej zopakuje s `allow_dangling = true`,
+  `Esc` vrátí dialog s hláškou, že se nic nevytvořilo. Ostatní chyby
+  zůstanou v dialogu s přesnou cestou. Úspěch dialog zavře, vyžádá výpis
+  panelu a zaměří nový odkaz.
+- **Důvod:** Atomické create-new systémové volání chrání uživatelská data
+  i při souběhu; typovaná `DanglingSymlink` umožňuje oddělit bezpečnostní
+  potvrzení od ostatních chyb bez zkoumání textu chyby. Přenos relativního
+  cíle beze změny zachovává jeho význam vůči adresáři odkazu. Pevný odkaz
+  nekopíruje data, proto musí být adresář i jiný souborový systém odmítnut
+  ještě před vznikem odkazu.
+- **Důsledky:** `FileBackend` má dvě nové povinné metody; každý další
+  backend je musí implementovat nebo poctivě vrátit `Unsupported`. Vytvoření
+  odkazu je v etapě 2 synchronní v event loopu. Přerušený symlink vzniká
+  jen po potvrzení; pokud cíl mezitím zmizí, není to tajně obejito. Dialog
+  pevného odkazu pracuje s vybranou položkou aktivního panelu; bez výběru
+  pouze oznámí, že není co linkovat.
+- **Ověření:** Testy `rcommander-core` (`DanglingSymlink` a jeho zpráva);
+  testy `rcommander-fs-local` (relativní i absolutní symlink, existující
+  cíl včetně přerušeného odkazu, přerušený cíl s `allow_dangling`
+  `false`/`true`, neplatné názvy a prázdný cíl bez zápisu, chyba oprávnění
+  s přesnou cestou, pevný odkaz se stejným inode a `nlink`, odmítnutí
+  adresáře před zápisem, existující cíl bez přepsání, chybějící zdroj,
+  `EXDEV` mezi `/tmp` a `/dev/shm` s přesnou chybou, non-UTF-8 názvy);
+  testy `rcommander-tui` (dialog obou druhů, přepínání polí, validace,
+  chybějící položka, existující cíl, potvrzení přerušeného odkazu a jeho
+  zrušení, úspěch s refreshem a fokusem, modalita, vykreslení, celý průchod
+  přes `LocalBackend` včetně oprávnění a zrušení bez zápisu); testy
+  `rcommander-config` (akce `Symlink`/`Hardlink`, vazby `Ctrl+L`/`Alt+L`,
+  konflikty s názvy polí, počet 31 vazeb a klíče v `config.example.toml`).

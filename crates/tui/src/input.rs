@@ -154,6 +154,53 @@ pub fn palette_input(event: KeyEvent) -> Option<PaletteInput> {
     }
 }
 
+/// One keystroke while the link dialog owns the keyboard (features 041, 042).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkInput {
+    /// Append a printable character to the active field.
+    Char(char),
+    /// Remove the last character from the active field.
+    Backspace,
+    /// Switch between the target and name fields.
+    NextField,
+    /// Submit the typed link request.
+    Confirm,
+    /// Close the dialog without creating anything.
+    Cancel,
+}
+
+/// Converts a key press to a link-dialog input.
+///
+/// Tab and BackTab switch the active field of a symbolic-link dialog. Enter
+/// confirms, Esc cancels and Backspace edits; unsupported keys are ignored so
+/// panel shortcuts cannot fire behind the modal.
+#[must_use]
+pub fn link_input(event: KeyEvent) -> Option<LinkInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Enter => Some(LinkInput::Confirm),
+        KeyCode::Esc => Some(LinkInput::Cancel),
+        KeyCode::Backspace => Some(LinkInput::Backspace),
+        KeyCode::Tab | KeyCode::BackTab => Some(LinkInput::NextField),
+        KeyCode::Char(character)
+            if !character.is_control()
+                && !event.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::HYPER
+                        | KeyModifiers::META,
+                ) =>
+        {
+            Some(LinkInput::Char(character))
+        }
+        _ => None,
+    }
+}
+
 /// One keystroke while the configuration dialog owns the keyboard
 /// (feature 164).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +309,34 @@ mod tests {
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn link_input_switches_fields_and_ignores_shortcuts() {
+        assert_eq!(
+            link_input(press(KeyCode::Tab, KeyModifiers::NONE)),
+            Some(LinkInput::NextField)
+        );
+        assert_eq!(
+            link_input(press(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            Some(LinkInput::NextField)
+        );
+        assert_eq!(
+            link_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(LinkInput::Confirm)
+        );
+        assert_eq!(
+            link_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(LinkInput::Cancel)
+        );
+        assert_eq!(
+            link_input(press(KeyCode::Char('a'), KeyModifiers::NONE)),
+            Some(LinkInput::Char('a'))
+        );
+        assert_eq!(
+            link_input(press(KeyCode::Char('a'), KeyModifiers::CONTROL)),
+            None
+        );
     }
 
     #[test]

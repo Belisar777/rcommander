@@ -238,6 +238,31 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
     /// anything. There is no trash and no undo. Invalid or root paths are
     /// refused before any filesystem change.
     fn remove_entry(&self, path: &Path, recursive: bool) -> Result<()>;
+
+    /// Creates a symbolic link `name` inside `parent` whose stored target is
+    /// `target` and returns the link path.
+    ///
+    /// `target` is stored exactly as given, so it may be relative or absolute
+    /// and is resolved from `parent` only for validation. An existing entry
+    /// named `name` (including a broken link) is never overwritten. When
+    /// `target` does not resolve to an existing path, the backend returns
+    /// [`CoreError::DanglingSymlink`] unless the caller explicitly allowed a
+    /// broken link with `allow_dangling == true`.
+    fn create_symlink(
+        &self,
+        target: &Path,
+        parent: &Path,
+        name: &OsStr,
+        allow_dangling: bool,
+    ) -> Result<PathBuf>;
+
+    /// Creates a hard link `name` inside `parent` to the existing file
+    /// `source` and returns the link path.
+    ///
+    /// Directories are refused before any write. An existing entry named
+    /// `name` is never overwritten. Links cannot cross filesystems; the
+    /// backend reports that refusal clearly instead of falling back to a copy.
+    fn create_hardlink(&self, source: &Path, parent: &Path, name: &OsStr) -> Result<PathBuf>;
 }
 
 #[cfg(test)]

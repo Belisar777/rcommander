@@ -46,6 +46,9 @@ copy = "Alt+D"
 move = "Alt+P"
 # Trvalé smazání vybrané položky nebo označených položek (Delete).
 delete = "Delete"
+# Vytvoření symbolického odkazu (Ctrl+L) a pevného odkazu k vybrané položce (Alt+L).
+symlink = "Ctrl+L"
+hardlink = "Alt+L"
 # Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
 toggle_hidden = "Alt+H"
 # Cyklení řazení aktivního panelu: name → size → date → extension.

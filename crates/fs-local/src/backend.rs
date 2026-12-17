@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 
 use rcommander_core::backend::{
@@ -155,6 +155,96 @@ impl FileBackend for LocalBackend {
             // remove_file unlinks symbolic links without following them.
             fs::remove_file(path).map_err(|error| CoreError::io(path, error))
         }
+    }
+
+    fn create_symlink(
+        &self,
+        target: &Path,
+        parent: &Path,
+        name: &OsStr,
+        allow_dangling: bool,
+    ) -> Result<PathBuf> {
+        validate_entry_name(name)?;
+        if target.as_os_str().is_empty() {
+            return Err(CoreError::Refused {
+                reason: "the symbolic link target is empty".to_owned(),
+            });
+        }
+        let link = parent.join(name);
+
+        // Check before resolving the target so an existing entry (including a
+        // broken link) gets a clear AlreadyExists error. symlink() enforces the
+        // same rule atomically if an entry appears between check and call.
+        match fs::symlink_metadata(&link) {
+            Ok(_) => {
+                return Err(CoreError::io(
+                    &link,
+                    io::Error::from(io::ErrorKind::AlreadyExists),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(CoreError::io(&link, error)),
+        }
+
+        if !allow_dangling {
+            let resolved = if target.is_absolute() {
+                target.to_path_buf()
+            } else {
+                parent.join(target)
+            };
+            match fs::metadata(&resolved) {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(CoreError::dangling_symlink(target));
+                }
+                Err(error) => return Err(CoreError::io(&resolved, error)),
+            }
+        }
+
+        symlink(target, &link).map_err(|error| CoreError::io(&link, error))?;
+        Ok(link)
+    }
+
+    fn create_hardlink(&self, source: &Path, parent: &Path, name: &OsStr) -> Result<PathBuf> {
+        validate_entry_name(name)?;
+        let link = parent.join(name);
+        let metadata =
+            fs::symlink_metadata(source).map_err(|error| CoreError::io(source, error))?;
+
+        if metadata.file_type().is_dir() {
+            return Err(CoreError::Refused {
+                reason: format!(
+                    "cannot create a hard link to directory {}",
+                    source.display()
+                ),
+            });
+        }
+
+        match fs::symlink_metadata(&link) {
+            Ok(_) => {
+                return Err(CoreError::io(
+                    &link,
+                    io::Error::from(io::ErrorKind::AlreadyExists),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(CoreError::io(&link, error)),
+        }
+
+        fs::hard_link(source, &link).map_err(|error| {
+            if error.kind() == io::ErrorKind::CrossesDevices {
+                CoreError::Refused {
+                    reason: format!(
+                        "hard links cannot cross filesystems: {} -> {}",
+                        source.display(),
+                        link.display()
+                    ),
+                }
+            } else {
+                CoreError::io(&link, error)
+            }
+        })?;
+        Ok(link)
     }
 }
 
@@ -1551,5 +1641,346 @@ mod tests {
             .expect("non-UTF-8 removal");
 
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn symlink_accepts_relative_and_absolute_targets() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("target.txt");
+        fs::write(&source, b"payload").expect("target");
+
+        let relative = backend()
+            .create_symlink(
+                Path::new("target.txt"),
+                temp.path(),
+                OsStr::new("rel"),
+                false,
+            )
+            .expect("relative symlink");
+        let absolute = backend()
+            .create_symlink(&source, temp.path(), OsStr::new("abs"), false)
+            .expect("absolute symlink");
+
+        assert_eq!(relative, temp.path().join("rel"));
+        assert_eq!(absolute, temp.path().join("abs"));
+        assert_eq!(
+            fs::read_link(&relative).expect("relative target"),
+            PathBuf::from("target.txt")
+        );
+        assert_eq!(fs::read_link(&absolute).expect("absolute target"), source);
+        assert_eq!(fs::read(&relative).expect("read through link"), b"payload");
+        assert_eq!(fs::read(&absolute).expect("read through link"), b"payload");
+    }
+
+    #[test]
+    fn symlink_never_overwrites_an_existing_entry_including_a_broken_link() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::write(temp.path().join("target.txt"), b"new").expect("target");
+        fs::write(temp.path().join("existing.txt"), b"keep").expect("existing");
+        symlink("missing", temp.path().join("broken")).expect("broken link");
+
+        for name in ["existing.txt", "broken"] {
+            let error = backend()
+                .create_symlink(
+                    Path::new("target.txt"),
+                    temp.path(),
+                    OsStr::new(name),
+                    false,
+                )
+                .expect_err("existing path must be refused");
+            match error {
+                CoreError::Io { path, source } => {
+                    assert_eq!(path, temp.path().join(name));
+                    assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+                }
+                other => panic!("unexpected error: {other:?}"),
+            }
+        }
+
+        assert_eq!(
+            fs::read(temp.path().join("existing.txt")).expect("existing"),
+            b"keep"
+        );
+        assert_eq!(
+            fs::read_link(temp.path().join("broken")).expect("broken target"),
+            PathBuf::from("missing")
+        );
+    }
+
+    #[test]
+    fn dangling_symlink_requires_explicit_permission() {
+        let temp = tempfile::tempdir().expect("temp dir");
+
+        let error = backend()
+            .create_symlink(
+                Path::new("does-not-exist"),
+                temp.path(),
+                OsStr::new("broken"),
+                false,
+            )
+            .expect_err("dangling link must be refused by default");
+        assert!(
+            matches!(
+                &error,
+                CoreError::DanglingSymlink { target } if target == Path::new("does-not-exist")
+            ),
+            "unexpected error: {error:?}"
+        );
+        assert!(!temp.path().join("broken").exists());
+
+        let link = backend()
+            .create_symlink(
+                Path::new("does-not-exist"),
+                temp.path(),
+                OsStr::new("broken"),
+                true,
+            )
+            .expect("allowed dangling link");
+        assert_eq!(
+            fs::read_link(&link).expect("link target"),
+            PathBuf::from("does-not-exist")
+        );
+        assert!(!link.exists(), "broken link has no resolvable target");
+    }
+
+    #[test]
+    fn symlink_rejects_invalid_names_and_empty_targets() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::write(temp.path().join("target.txt"), b"x").expect("target");
+
+        for name in ["", ".", "..", "sub/link"] {
+            assert!(
+                backend()
+                    .create_symlink(
+                        Path::new("target.txt"),
+                        temp.path(),
+                        OsStr::new(name),
+                        false
+                    )
+                    .is_err(),
+                "name {name:?} must be rejected"
+            );
+        }
+        let error = backend()
+            .create_symlink(Path::new(""), temp.path(), OsStr::new("link"), false)
+            .expect_err("empty target must be refused");
+        assert!(matches!(error, CoreError::Refused { .. }));
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            1,
+            "no link may be created for invalid input"
+        );
+    }
+
+    #[test]
+    fn symlink_reports_permission_denied_with_the_link_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::write(temp.path().join("target.txt"), b"x").expect("target");
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).expect("locked dir");
+        fs::set_permissions(&locked, Permissions::from_mode(0o500)).expect("chmod");
+
+        if fs::write(locked.join("probe"), b"").is_ok() {
+            fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+            return;
+        }
+
+        let error = backend()
+            .create_symlink(
+                temp.path().join("target.txt").as_path(),
+                &locked,
+                OsStr::new("link"),
+                false,
+            )
+            .expect_err("creating in a read-only directory must fail");
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, locked.join("link"));
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(!locked.join("link").exists());
+    }
+
+    #[test]
+    fn symlink_and_hardlink_preserve_non_utf8_names() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        fs::write(&source, b"data").expect("source");
+        let symlink_name = OsString::from_vec(b"link-\xff".to_vec());
+        let hardlink_name = OsString::from_vec(b"hard-\xfe".to_vec());
+
+        let symlink_path = backend()
+            .create_symlink(&source, temp.path(), &symlink_name, false)
+            .expect("non-UTF-8 symlink");
+        let hardlink_path = backend()
+            .create_hardlink(&source, temp.path(), &hardlink_name)
+            .expect("non-UTF-8 hard link");
+
+        assert_eq!(symlink_path.file_name(), Some(symlink_name.as_os_str()));
+        assert_eq!(hardlink_path.file_name(), Some(hardlink_name.as_os_str()));
+        assert_eq!(fs::read(&symlink_path).expect("symlink content"), b"data");
+        assert_eq!(
+            fs::read(&hardlink_path).expect("hard link content"),
+            b"data"
+        );
+    }
+
+    #[test]
+    fn hardlink_creates_a_second_name_for_the_same_file() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let link = temp.path().join("hard.txt");
+        fs::write(&source, b"payload").expect("source");
+
+        let created = backend()
+            .create_hardlink(&source, temp.path(), OsStr::new("hard.txt"))
+            .expect("hard link");
+
+        assert_eq!(created, link);
+        let source_meta = fs::metadata(&source).expect("source metadata");
+        let link_meta = fs::metadata(&link).expect("link metadata");
+        assert_eq!(source_meta.dev(), link_meta.dev());
+        assert_eq!(source_meta.ino(), link_meta.ino());
+        assert_eq!(source_meta.nlink(), 2);
+        assert_eq!(fs::read(&link).expect("link content"), b"payload");
+    }
+
+    #[test]
+    fn hardlink_refuses_a_directory_before_writing() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let directory = temp.path().join("tree");
+        fs::create_dir(&directory).expect("directory");
+
+        let error = backend()
+            .create_hardlink(&directory, temp.path(), OsStr::new("hard"))
+            .expect_err("directory hard link must be refused");
+
+        match error {
+            CoreError::Refused { reason } => {
+                assert!(reason.contains("directory"), "reason: {reason}");
+                assert!(
+                    reason.contains(&directory.display().to_string()),
+                    "reason: {reason}"
+                );
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(!temp.path().join("hard").exists());
+    }
+
+    #[test]
+    fn hardlink_never_overwrites_an_existing_entry() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let existing = temp.path().join("existing.txt");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&existing, b"keep").expect("existing");
+
+        let error = backend()
+            .create_hardlink(&source, temp.path(), OsStr::new("existing.txt"))
+            .expect_err("existing target must be refused");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, existing);
+                assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(fs::read(&existing).expect("existing"), b"keep");
+        assert_eq!(fs::metadata(&source).expect("meta").nlink(), 1);
+    }
+
+    #[test]
+    fn hardlink_rejects_missing_source_and_invalid_names() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        fs::write(&source, b"x").expect("source");
+
+        let missing = temp.path().join("missing.txt");
+        let error = backend()
+            .create_hardlink(&missing, temp.path(), OsStr::new("link"))
+            .expect_err("missing source must fail");
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        for name in ["", ".", "..", "sub/link"] {
+            assert!(
+                backend()
+                    .create_hardlink(&source, temp.path(), OsStr::new(name))
+                    .is_err(),
+                "name {name:?} must be rejected"
+            );
+        }
+        assert_eq!(fs::read_dir(temp.path()).expect("listing").count(), 1);
+    }
+
+    #[test]
+    fn hardlink_across_filesystems_reports_a_clear_refusal() {
+        use std::os::unix::fs::MetadataExt;
+
+        let from = tempfile::tempdir().expect("temp dir");
+        let Ok(to) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let from_meta = fs::metadata(from.path()).expect("from metadata");
+        let to_meta = fs::metadata(to.path()).expect("to metadata");
+        if from_meta.dev() == to_meta.dev() {
+            return;
+        }
+        let source = from.path().join("source.txt");
+        fs::write(&source, b"cross").expect("source");
+
+        let error = backend()
+            .create_hardlink(&source, to.path(), OsStr::new("hard.txt"))
+            .expect_err("hard link across filesystems must fail");
+
+        match error {
+            CoreError::Refused { reason } => {
+                assert!(reason.contains("cross filesystems"), "reason: {reason}");
+                assert!(reason.contains("source.txt"), "reason: {reason}");
+                assert!(reason.contains("hard.txt"), "reason: {reason}");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(!to.path().join("hard.txt").exists());
+    }
+
+    #[test]
+    fn hardlink_reports_permission_denied_with_the_link_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        fs::write(&source, b"x").expect("source");
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).expect("locked dir");
+        fs::set_permissions(&locked, Permissions::from_mode(0o500)).expect("chmod");
+
+        if fs::write(locked.join("probe"), b"").is_ok() {
+            fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+            return;
+        }
+
+        let error = backend()
+            .create_hardlink(&source, &locked, OsStr::new("hard.txt"))
+            .expect_err("creating in a read-only directory must fail");
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, locked.join("hard.txt"));
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(!locked.join("hard.txt").exists());
     }
 }

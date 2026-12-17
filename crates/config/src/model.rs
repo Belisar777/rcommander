@@ -122,6 +122,20 @@ impl Config {
             })?;
 
         keymap
+            .bind_str(&self.keybindings.symlink, Action::Symlink)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.symlink".to_owned(),
+                source,
+            })?;
+
+        keymap
+            .bind_str(&self.keybindings.hardlink, Action::Hardlink)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.hardlink".to_owned(),
+                source,
+            })?;
+
+        keymap
             .bind_str(&self.keybindings.toggle_hidden, Action::ToggleHidden)
             .map_err(|source| ConfigError::Keymap {
                 field: "keybindings.toggle_hidden".to_owned(),
@@ -364,6 +378,10 @@ pub struct Keybindings {
     /// Key chord permanently deleting the current or marked entries
     /// (features 030 and 032).
     pub delete: String,
+    /// Key chord creating a symbolic link (feature 041).
+    pub symlink: String,
+    /// Key chord creating a hard link to the selected entry (feature 042).
+    pub hardlink: String,
     /// Key chord toggling hidden files in panels (feature 006).
     pub toggle_hidden: String,
     /// Key chord cycling the sort key of the active panel (feature 007).
@@ -400,6 +418,8 @@ impl Default for Keybindings {
             copy: "Alt+D".to_owned(),
             move_entry: "Alt+P".to_owned(),
             delete: "Delete".to_owned(),
+            symlink: "Ctrl+L".to_owned(),
+            hardlink: "Alt+L".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),
@@ -630,6 +650,8 @@ mod tests {
         assert_eq!(config.keybindings.copy, "Alt+D");
         assert_eq!(config.keybindings.move_entry, "Alt+P");
         assert_eq!(config.keybindings.delete, "Delete");
+        assert_eq!(config.keybindings.symlink, "Ctrl+L");
+        assert_eq!(config.keybindings.hardlink, "Alt+L");
         assert_eq!(config.keybindings.select_by_mask, "Alt+M");
         assert_eq!(config.keybindings.select_by_regex, "Alt+R");
         assert_eq!(config.keybindings.invert_selection, "Alt+V");
@@ -1097,6 +1119,24 @@ mod tests {
         assert!(message.contains("keybindings.delete"), "message: {message}");
         assert!(message.contains("already bound"), "message: {message}");
         assert!(message.contains("toggle selection"), "message: {message}");
+    }
+
+    #[test]
+    fn link_conflicts_are_reported_with_their_fields() {
+        let symlink = parse_error("[keybindings]\nsymlink = \"Space\"\n");
+        assert!(
+            symlink.contains("keybindings.symlink"),
+            "message: {symlink}"
+        );
+        assert!(symlink.contains("already bound"), "message: {symlink}");
+        assert!(symlink.contains("toggle selection"), "message: {symlink}");
+
+        let hardlink = parse_error("[keybindings]\nhardlink = \"Space\"\n");
+        assert!(
+            hardlink.contains("keybindings.hardlink"),
+            "message: {hardlink}"
+        );
+        assert!(hardlink.contains("already bound"), "message: {hardlink}");
     }
 
     #[test]
