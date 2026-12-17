@@ -416,7 +416,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
   - existující cíl vyžádá potvrzení s přesnou cestou; odmítnutí nic nezmění;
   - přejmenování v rámci stejného adresáře je atomické, selhání zachová zdroj;
   - testy pokryjí úspěch, kolizi, odmítnutí, neplatný název a chybu oprávnění.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T06 — Kopírování souborů a adresářů
 
@@ -436,7 +436,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
   - kolize se řeší potvrzením/odmítnutím, nikdy tichým přepsáním;
   - testy pokryjí soubor, adresář, symlink, kolizi, chybu uprostřed kopie,
     neexistující zdroj a zákaz rekurze do sebe.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T07 — Přesun souborů a adresářů
 

@@ -204,6 +204,15 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
     /// overwritten silently. With `replace == true` the caller has explicitly
     /// confirmed overwriting the exact target.
     fn rename(&self, source: &Path, new_name: &OsStr, replace: bool) -> Result<PathBuf>;
+
+    /// Copies `source` to `parent`/`name` and returns the new path.
+    ///
+    /// Writes the content to a temporary file in the same directory first,
+    /// then atomically renames it into place. If the operation fails the
+    /// original target is left untouched and the temporary file is cleaned up.
+    /// Returns `Err` when the target already exists and `replace` is false
+    /// (the dialog handles user confirmation separately).
+    fn copy(&self, source: &Path, parent: &Path, name: &OsStr, replace: bool) -> Result<PathBuf>;
 }
 
 #[cfg(test)]

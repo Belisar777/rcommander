@@ -6,5 +6,6 @@
 //! `PathBuf`/`OsString` values, including names that are not valid UTF-8.
 
 pub mod backend;
+mod copy;
 
 pub use backend::LocalBackend;

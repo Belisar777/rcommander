@@ -17,10 +17,13 @@ use rcommander_config::Column;
 use crate::app::App;
 use crate::columns::{self, ColumnSlot};
 use crate::config_dialog::ConfigDialog;
+use crate::confirm_dialog::ConfirmDialog;
+use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::CreateDialog;
 use crate::geometry;
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
+use crate::rename_dialog::RenameDialog;
 use crate::selection::SelectionDialog;
 use crate::theme::Theme;
 
@@ -36,6 +39,10 @@ const SELECTION_WIDTH: u16 = 64;
 const SELECTION_HEIGHT: u16 = 8;
 const CREATE_WIDTH: u16 = 64;
 const CREATE_HEIGHT: u16 = 8;
+const TEXT_DIALOG_WIDTH: u16 = 64;
+const TEXT_DIALOG_HEIGHT: u16 = 8;
+const CONFIRM_WIDTH: u16 = 68;
+const CONFIRM_HEIGHT: u16 = 10;
 const CONTEXT_MENU_WIDTH: u16 = 38;
 
 /// Draws the whole interface into the frame.
@@ -61,6 +68,12 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_selection_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.create_dialog() {
         render_create_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.rename_confirm().or_else(|| app.copy_confirm()) {
+        render_confirm_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.rename_dialog() {
+        render_rename_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.copy_dialog() {
+        render_copy_dialog(frame, dialog, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -275,6 +288,96 @@ fn render_create_dialog(frame: &mut Frame<'_>, dialog: &CreateDialog, theme: The
     };
     let lines = vec![
         Line::from(dialog.kind().prompt()),
+        Line::from(columns::fit(&format!("> {}_", dialog.input()), inner.width)),
+        footer,
+    ];
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_confirm_dialog(frame: &mut Frame<'_>, dialog: &ConfirmDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), CONFIRM_WIDTH, CONFIRM_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} (Enter confirm, Esc cancel) ", dialog.title()))
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let lines = vec![
+        Line::from(dialog.message()),
+        Line::from("Enter confirms; Esc changes nothing."),
+    ];
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_rename_dialog(frame: &mut Frame<'_>, dialog: &RenameDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), TEXT_DIALOG_WIDTH, TEXT_DIALOG_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Rename entry ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let footer = match dialog.error() {
+        Some(error) => Line::styled(error.to_owned(), theme.notice_style()),
+        None => Line::from("Enter renames within the source directory; Esc cancels."),
+    };
+    let lines = vec![
+        Line::from(format!("Source: {}", dialog.source().display())),
+        Line::from(format!("New name for {}:", dialog.original_name())),
+        Line::from(columns::fit(&format!("> {}_", dialog.input()), inner.width)),
+        footer,
+    ];
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_copy_dialog(frame: &mut Frame<'_>, dialog: &CopyDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), TEXT_DIALOG_WIDTH, TEXT_DIALOG_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Copy entry ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let footer = match dialog.error() {
+        Some(error) => Line::styled(error.to_owned(), theme.notice_style()),
+        None => Line::from("Enter copies next to the source; Esc cancels."),
+    };
+    let lines = vec![
+        Line::from(format!("Source: {}", dialog.source().display())),
+        Line::from(format!("Copy {} to name:", dialog.original_name())),
         Line::from(columns::fit(&format!("> {}_", dialog.input()), inner.width)),
         footer,
     ];
@@ -625,6 +728,7 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::style::{Color, Modifier};
     use rcommander_config::{Action, Config, KeyProfile};
+    use rcommander_core::CoreError;
 
     use super::*;
     use crate::app::{FavoriteDirectory, ShellOptions};
@@ -1401,5 +1505,100 @@ mod tests {
 
         assert!(rendered.contains("New file"), "buffer: {rendered}");
         assert!(rendered.contains("Invalid name"), "buffer: {rendered}");
+    }
+
+    fn app_with_file(directory: &str, name: &str) -> App {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).visit_directory(directory);
+        let mut entry = PanelEntry::new(name, EntryKind::Regular);
+        entry.path = PathBuf::from(directory).join(name);
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+        app
+    }
+
+    #[test]
+    fn rename_dialog_renders_source_input_and_hint() {
+        let mut app = app_with_file("/dir", "old.txt");
+        app.handle_action(Action::Rename);
+        for character in "new.txt".chars() {
+            app.handle_rename_input(FilterInput::Char(character));
+        }
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(rendered.contains("Rename entry"), "buffer: {rendered}");
+        assert!(rendered.contains("/dir/old.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("> new.txt_"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Enter renames within the source directory"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn rename_dialog_renders_validation_errors() {
+        let mut app = app_with_file("/dir", "old.txt");
+        app.handle_action(Action::Rename);
+        for character in "sub/new.txt".chars() {
+            app.handle_rename_input(FilterInput::Char(character));
+        }
+        app.handle_rename_input(FilterInput::Confirm);
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(rendered.contains("Invalid name"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn copy_dialog_renders_source_input_and_hint() {
+        let mut app = app_with_file("/dir", "orig.txt");
+        app.handle_action(Action::Copy);
+        for character in "copy.txt".chars() {
+            app.handle_copy_input(FilterInput::Char(character));
+        }
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(rendered.contains("Copy entry"), "buffer: {rendered}");
+        assert!(rendered.contains("/dir/orig.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("> copy.txt_"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Enter copies next to the source"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn replacement_confirmation_renders_exact_target_and_cancel_shows_reason() {
+        let mut app = app_with_file("/dir", "orig.txt");
+        app.handle_action(Action::Copy);
+        for character in "taken.txt".chars() {
+            app.handle_copy_input(FilterInput::Char(character));
+        }
+        app.handle_copy_input(FilterInput::Confirm);
+        let request = app.take_copy_request().expect("copy request");
+        let error = CoreError::io(
+            "/dir/taken.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+        app.finish_copy(&request, Err(error));
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Replace existing entry? (Enter confirm, Esc cancel)"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("/dir/taken.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("/dir/orig.txt"), "buffer: {rendered}");
+
+        app.handle_confirm_input(FilterInput::Cancel);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Copy entry"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Replacement cancelled; nothing was changed."),
+            "buffer: {rendered}"
+        );
     }
 }

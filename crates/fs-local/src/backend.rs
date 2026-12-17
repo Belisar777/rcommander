@@ -122,6 +122,10 @@ impl FileBackend for LocalBackend {
 
         Ok(target)
     }
+
+    fn copy(&self, source: &Path, parent: &Path, name: &OsStr, replace: bool) -> Result<PathBuf> {
+        crate::copy::copy_entry(source, parent, name, replace)
+    }
 }
 
 /// Reads metadata without following the final symbolic link.
@@ -161,10 +165,11 @@ fn read_metadata(path: &Path) -> io::Result<FileMetadata> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::fs::{self, File, Permissions};
+    use std::fs::{self, File, FileTimes, Permissions};
     use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::*;
 
@@ -547,11 +552,7 @@ mod tests {
                 source: cause,
             } => {
                 assert_eq!(path, source);
-                assert_eq!(
-                    cause.kind(),
-                    io::ErrorKind::AlreadyExists,
-                    "error: {cause}"
-                );
+                assert_eq!(cause.kind(), io::ErrorKind::AlreadyExists, "error: {cause}");
             }
             other => panic!("unexpected error: {other:?}"),
         }
@@ -646,5 +647,376 @@ mod tests {
             other => panic!("unexpected error: {other:?}"),
         }
         assert!(source.exists(), "failed rename must keep the source");
+    }
+
+    fn fixed_time() -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(1_600_000_000)
+    }
+
+    fn set_mtime(path: &Path, time: SystemTime) {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .or_else(|_| File::open(path))
+            .expect("open for times");
+        file.set_times(FileTimes::new().set_modified(time))
+            .expect("set times");
+    }
+
+    fn no_temp_leftovers(directory: &Path) {
+        let leftovers: Vec<String> = fs::read_dir(directory)
+            .expect("listing")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".rcommander_copy_tmp_"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary copy entries left behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn copy_regular_file_preserves_content_permissions_and_times() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.bin");
+        fs::write(&source, b"payload").expect("source");
+        fs::set_permissions(&source, Permissions::from_mode(0o751)).expect("chmod");
+        let modified = fixed_time();
+        set_mtime(&source, modified);
+
+        let target = backend()
+            .copy(&source, temp.path(), OsStr::new("copy.bin"), false)
+            .expect("copy");
+
+        assert_eq!(target, temp.path().join("copy.bin"));
+        assert!(source.exists(), "source must stay in place");
+        assert_eq!(fs::read(&target).expect("read"), b"payload");
+        let metadata = fs::metadata(&target).expect("metadata");
+        assert_eq!(metadata.permissions().mode() & 0o7777, 0o751);
+        assert_eq!(metadata.modified().expect("modified"), modified);
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            2,
+            "only source and copy exist"
+        );
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_refuses_existing_target_without_replace_and_keeps_it() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let target = temp.path().join("target.txt");
+        fs::write(&source, b"source").expect("source");
+        fs::write(&target, b"keep").expect("target");
+
+        let error = backend()
+            .copy(&source, temp.path(), OsStr::new("target.txt"), false)
+            .expect_err("existing target must fail");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, target);
+                assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(fs::read(&source).expect("source read"), b"source");
+        assert_eq!(fs::read(&target).expect("target read"), b"keep");
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_with_replace_overwrites_only_after_confirmation() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let target = temp.path().join("target.txt");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&target, b"old").expect("target");
+
+        let path = backend()
+            .copy(&source, temp.path(), OsStr::new("target.txt"), true)
+            .expect("replace copy");
+
+        assert_eq!(path, target);
+        assert_eq!(fs::read(&source).expect("source read"), b"new");
+        assert_eq!(fs::read(&target).expect("target read"), b"new");
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_directory_recursively_preserves_structure_permissions_and_times() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("tree");
+        fs::create_dir(&source).expect("source dir");
+        fs::write(source.join("a.txt"), b"alpha").expect("a");
+        let nested = source.join("sub");
+        fs::create_dir(&nested).expect("nested");
+        fs::write(nested.join("run.sh"), b"#!/bin/sh\n").expect("run");
+        symlink("../a.txt", nested.join("link")).expect("symlink");
+
+        let file_time = fixed_time();
+        let dir_time = fixed_time() + Duration::from_secs(60);
+        fs::set_permissions(source.join("a.txt"), Permissions::from_mode(0o640)).expect("chmod a");
+        fs::set_permissions(nested.join("run.sh"), Permissions::from_mode(0o755))
+            .expect("chmod run");
+        set_mtime(&source.join("a.txt"), file_time);
+        set_mtime(&nested.join("run.sh"), file_time);
+        set_mtime(&nested, dir_time);
+        fs::set_permissions(&nested, Permissions::from_mode(0o750)).expect("chmod nested");
+        set_mtime(&source, dir_time);
+        fs::set_permissions(&source, Permissions::from_mode(0o750)).expect("chmod tree");
+
+        let target = backend()
+            .copy(&source, temp.path(), OsStr::new("copy"), false)
+            .expect("copy directory");
+
+        assert_eq!(target, temp.path().join("copy"));
+        assert_eq!(fs::read(target.join("a.txt")).expect("read a"), b"alpha");
+        assert_eq!(
+            fs::read(target.join("sub").join("run.sh")).expect("read run"),
+            b"#!/bin/sh\n"
+        );
+        assert_eq!(
+            fs::metadata(target.join("a.txt"))
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o640
+        );
+        assert_eq!(
+            fs::metadata(target.join("sub").join("run.sh"))
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(target.join("a.txt"))
+                .expect("metadata")
+                .modified()
+                .expect("modified"),
+            file_time
+        );
+        let target_tree = fs::metadata(&target).expect("tree metadata");
+        assert_eq!(target_tree.permissions().mode() & 0o7777, 0o750);
+        assert_eq!(target_tree.modified().expect("modified"), dir_time);
+        let link_path = target.join("sub").join("link");
+        let link_metadata = fs::symlink_metadata(&link_path).expect("link metadata");
+        assert!(link_metadata.file_type().is_symlink());
+        assert_eq!(
+            fs::read_link(&link_path).expect("link target"),
+            PathBuf::from("../a.txt")
+        );
+        assert!(source.exists(), "source tree must stay in place");
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_symlink_copies_the_link_not_its_target() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        fs::write(temp.path().join("target.txt"), b"original").expect("target");
+        let link = temp.path().join("link");
+        symlink("target.txt", &link).expect("symlink");
+
+        let target = backend()
+            .copy(&link, temp.path(), OsStr::new("copy-link"), false)
+            .expect("copy symlink");
+
+        let metadata = fs::symlink_metadata(&target).expect("metadata");
+        assert!(metadata.file_type().is_symlink());
+        assert_eq!(
+            fs::read_link(&target).expect("link target"),
+            PathBuf::from("target.txt")
+        );
+        assert_eq!(fs::read(&link).expect("read through link"), b"original");
+
+        let broken = temp.path().join("broken");
+        symlink("missing", &broken).expect("broken symlink");
+        let broken_copy = backend()
+            .copy(&broken, temp.path(), OsStr::new("broken-copy"), false)
+            .expect("copy broken symlink");
+        assert!(
+            fs::symlink_metadata(&broken_copy)
+                .expect("metadata")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_link(&broken_copy).expect("link target"),
+            PathBuf::from("missing")
+        );
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_directory_into_itself_is_refused_before_writing() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("dir");
+        fs::create_dir(&source).expect("dir");
+        fs::write(source.join("file.txt"), b"x").expect("file");
+        let nested = source.join("sub");
+        fs::create_dir(&nested).expect("nested");
+
+        let error = backend()
+            .copy(&source, &source, OsStr::new("inside"), false)
+            .expect_err("copy into direct child must fail");
+        assert!(matches!(error, CoreError::Refused { .. }));
+        assert!(!source.join("inside").exists());
+
+        let error = backend()
+            .copy(&source, &nested, OsStr::new("inside"), false)
+            .expect_err("copy into nested child must fail");
+        assert!(matches!(error, CoreError::Refused { .. }));
+        assert!(!nested.join("inside").exists());
+
+        let error = backend()
+            .copy(&source, temp.path(), OsStr::new("dir"), false)
+            .expect_err("copy onto itself must fail");
+        assert!(matches!(error, CoreError::Refused { .. }));
+        no_temp_leftovers(temp.path());
+        assert_eq!(
+            fs::read_dir(&source).expect("listing").count(),
+            2,
+            "source directory is unchanged"
+        );
+    }
+
+    #[test]
+    fn copy_missing_source_reports_its_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let missing = temp.path().join("missing.txt");
+
+        let error = backend()
+            .copy(&missing, temp.path(), OsStr::new("copy.txt"), false)
+            .expect_err("missing source must fail");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_invalid_name_is_refused_before_any_write() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        fs::write(&source, b"x").expect("source");
+
+        for name in ["", ".", "..", "sub/file", "bad\0name"] {
+            let error = backend()
+                .copy(&source, temp.path(), OsStr::new(name), false)
+                .expect_err("invalid name must fail");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "name {name:?}: unexpected error {error:?}"
+            );
+        }
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            1,
+            "only the source exists"
+        );
+    }
+
+    #[test]
+    fn copy_failure_during_directory_leaves_no_target_or_temp() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("tree");
+        fs::create_dir(&source).expect("tree");
+        fs::write(source.join("good.txt"), b"ok").expect("good");
+        let locked = source.join("locked.txt");
+        fs::write(&locked, b"secret").expect("locked");
+        fs::set_permissions(&locked, Permissions::from_mode(0o000)).expect("chmod locked");
+
+        if fs::read(&locked).is_ok() {
+            fs::set_permissions(&locked, Permissions::from_mode(0o600)).expect("restore");
+            return;
+        }
+
+        let error = backend()
+            .copy(&source, temp.path(), OsStr::new("copy"), false)
+            .expect_err("unreadable entry must fail the directory copy");
+        fs::set_permissions(&locked, Permissions::from_mode(0o600)).expect("restore");
+
+        assert!(matches!(error, CoreError::Io { .. }), "error: {error:?}");
+        assert!(
+            !temp.path().join("copy").exists(),
+            "failed copy must not appear"
+        );
+        assert_eq!(fs::read(source.join("good.txt")).expect("good"), b"ok");
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_failure_preserves_existing_target_and_cleans_temp_file() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let target = temp.path().join("target.txt");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&target, b"old").expect("target");
+        fs::set_permissions(&source, Permissions::from_mode(0o000)).expect("chmod source");
+
+        if fs::read(&source).is_ok() {
+            fs::set_permissions(&source, Permissions::from_mode(0o600)).expect("restore");
+            return;
+        }
+
+        let error = backend()
+            .copy(&source, temp.path(), OsStr::new("target.txt"), true)
+            .expect_err("unreadable source must fail");
+        fs::set_permissions(&source, Permissions::from_mode(0o600)).expect("restore");
+
+        assert!(matches!(error, CoreError::Io { .. }), "error: {error:?}");
+        assert_eq!(fs::read(&target).expect("target read"), b"old");
+        assert_eq!(fs::read(&source).expect("source read"), b"new");
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn replace_directory_replaces_the_whole_target_without_merging() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("new");
+        let target = temp.path().join("dest");
+        fs::create_dir(&source).expect("source dir");
+        fs::write(source.join("new.txt"), b"new").expect("new file");
+        fs::create_dir(&target).expect("target dir");
+        fs::write(target.join("old.txt"), b"old").expect("old file");
+
+        backend()
+            .copy(&source, temp.path(), OsStr::new("dest"), true)
+            .expect("replace directory");
+
+        assert_eq!(fs::read(target.join("new.txt")).expect("new"), b"new");
+        assert!(
+            !target.join("old.txt").exists(),
+            "old target must not be merged"
+        );
+        assert!(source.exists());
+        no_temp_leftovers(temp.path());
+    }
+
+    #[test]
+    fn copy_non_utf8_names_keep_their_bytes() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp
+            .path()
+            .join(OsString::from_vec(b"bad-\xff.txt".to_vec()));
+        fs::write(&source, b"raw").expect("source");
+        let new_name = OsString::from_vec(b"copy-\xfe.txt".to_vec());
+
+        let target = backend()
+            .copy(&source, temp.path(), &new_name, false)
+            .expect("copy non-utf8");
+
+        assert_eq!(target.file_name(), Some(new_name.as_os_str()));
+        assert_eq!(fs::read(&target).expect("read"), b"raw");
     }
 }

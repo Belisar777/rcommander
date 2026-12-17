@@ -40,10 +40,10 @@ Read-only část je stabilizovaná v etapě 2 (`core::backend` + `fs-local`);
 zápisové metody přibývají průběžně s úkoly, které je implementují, a rozšíření
 pro vzdálené backends přinese etapa 6.
 
-- Implementované operace: `list`, `stat`, `create_dir`, `create_file`;
-  `Capabilities` deklarují jen skutečně hotové schopnosti (lokálně atomic
-  rename, chmod, chown, symlinky, hardlinky a streamování; resume až
-  v etapě 7).
+- Implementované operace: `list`, `stat`, `create_dir`, `create_file`,
+  `rename` a `copy`; `Capabilities` deklarují jen skutečně hotové
+  schopnosti (lokálně atomic rename, chmod, chown, symlinky, hardlinky
+  a streamování; resume až v etapě 7).
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.
@@ -52,9 +52,15 @@ pro vzdálené backends přinese etapa 6.
 - `LocalBackend` klasifikuje podle `symlink_metadata`, takže symlink zůstává
   symlinkem, přerušený odkaz zůstává viditelný a cíl odkazu nese příznak
   „adresář“ pro navigaci.
-- Zápisové operace (kopírování, přesun, mazání, odkazy, práva) přidají metody
-  do traitu až ve chvíli, kdy jsou implementované a testované; UI u chybějící
-  schopnosti uvede důvod, ne ji tiše obejde.
+- Zápisové operace (přesun, mazání, odkazy, práva) přidají metody do traitu
+  až ve chvíli, kdy jsou implementované a testované; UI u chybějící
+  schopnosti uvede důvod, ne ji tiše obejde. `copy` zapisuje běžný soubor
+  do dočasného souboru v cílové složce, adresář do dočasného stromu a symlink
+  jako symlink; po dokončení je výsledek instalován atomickým přejmenováním
+  (`RENAME_NOREPLACE` bez potvrzení, `rename` po potvrzení kolize). Rekurzivní
+  kopie zachová strukturu, práva a časy, odmítne kopii adresáře do sebe
+  (i přes symlinkovou aliasing) a při chybě uklidí dočasná data bez dotčení
+  existujícího cíle. Podrobnosti: ADR-027.
 - Vzdálený backend nemusí umět atomický rename, chmod, symlinky ani resume.
 - Přesun mezi backendy = nejprve úspěšné kopírování a ověření, potom odstranění
   zdroje.
@@ -116,6 +122,9 @@ jsou normalizované, viz ADR-015.
   a case-insensitive shoda; značky samotné drží `Panel` jako `PathBuf`;
 - `create_dialog.rs` — čistý model dialogu pro nový adresář nebo prázdný
   soubor; validuje jen syntaxi názvu, existenci cíle vynucuje backend;
+- `rename_dialog.rs`, `copy_dialog.rs` — čisté modely dialogů pro nový
+  název přejmenování a kopie; existenci cíle a nahrazení řeší backend
+  a potvrzovací `confirm_dialog.rs` s přesnou cílovou cestou;
 - `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
   a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
@@ -175,6 +184,15 @@ nepřepíše. Chyba zůstane v otevřeném dialogu, úspěch dialog zavře, vyž
 nový výpis a přesune kurzor na vzniklou položku přes `Panel::request_focus`.
 Podrobnosti: ADR-026.
 
+Přejmenování (`Ctrl+R`) a kopírování (`Alt+D`) otevírají modální dialog
+nového názvu vedle zdroje. `RenameRequest` a `CopyRequest` nesou přesnou
+cestu a `OsString` název; event loop zavolá `FileBackend::rename` nebo
+`copy`. Kolize bez `replace` vrací `AlreadyExists` a otevře potvrzovací
+dialog s přesnou cílovou cestou; `Esc` nebo jiné odmítnutí nezmění žádný
+soubor, `Enter` zopakuje operaci s `replace = true`. Úspěch oba overlaye
+zavře, vyžádá výpis panelu a zaměří výslednou položku. Podrobnosti:
+ADR-027.
+
 Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
 a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta
 stále odpovídá aktuálnímu adresáři panelu. Start načte pracovní adresář do
@@ -185,8 +203,9 @@ je v etapě 2 synchronní a krátký; dlouhé přenosy patří do fronty etapy 7
 Podrobnosti: ADR-024.
 
 TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
-sekvencí. `Esc` ukončuje aplikaci, dokud neexistují dialogy; `Ctrl+C` ukončuje
-vždy. Podrobnosti a důvody: ADR-016…ADR-021.
+sekvencí. `Esc` zavírá otevřený dialog nebo potvrzení a mimo modální režim
+ukončuje aplikaci; `Ctrl+C` ukončuje vždy. Podrobnosti a důvody:
+ADR-016…ADR-021.
 
 ## Konfigurace a reload
 

@@ -40,6 +40,8 @@ create_file = "Ctrl+N"
 create_directory = "Alt+N"
 # Přejmenování vybrané položky (Ctrl+R).
 rename = "Ctrl+R"
+# Kopírování vybrané položky vedle ní pod novým názvem (Alt+D).
+copy = "Alt+D"
 # Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
 toggle_hidden = "Alt+H"
 # Cyklení řazení aktivního panelu: name → size → date → extension.

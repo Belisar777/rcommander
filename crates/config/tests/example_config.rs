@@ -52,6 +52,7 @@ fn example_config_parses_and_validates() {
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
+            copy: "Alt+D".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),
@@ -83,6 +84,9 @@ fn example_config_never_uses_function_keys() {
     for chord in [
         &config.keybindings.command_palette,
         &config.keybindings.create_file,
+        &config.keybindings.create_directory,
+        &config.keybindings.rename,
+        &config.keybindings.copy,
         &config.keybindings.toggle_hidden,
         &config.keybindings.cycle_sort,
         &config.keybindings.quick_filter,
@@ -90,6 +94,9 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.history_forward,
         &config.keybindings.show_favorites,
         &config.keybindings.file_info,
+        &config.keybindings.select_by_mask,
+        &config.keybindings.select_by_regex,
+        &config.keybindings.invert_selection,
         &config.keybindings.config_dialog,
     ] {
         assert!(

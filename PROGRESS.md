@@ -2,18 +2,21 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 2 — Lokální soubory (zahájena po schválení pokračování;
-  rozpracované úkoly níže).
-- **Poslední dokončený úkol:** E2-T04 — vytvoření adresáře a prázdného
-  souboru (funkce 026, 027).
-- **Další úkol:** E2-T05 — přejmenování s kontrolou kolizí.
+- **Etapa:** 2 — Lokální soubory (E2-T01…E2-T06 hotové; E2-T07 čeká na
+  schválení pokračování).
+- **Poslední dokončený úkol:** E2-T06 — kopírování souborů a adresářů
+  (funkce 023, 041, 049); E2-T05 — přejmenování s kontrolou kolizí
+  (funkce 025, 049) je dokončené včetně TUI napojení.
+- **Další úkol:** E2-T07 — přesun souborů a adresářů (funkce 024, 049),
+  po schválení uživatelem.
 - **Stav etapy:** panely vypisují skutečný adresář, navigují `Enter`/
   `Backspace`, historie a oblíbené obnovují výpis, označovat lze i dávkově
-  maskou, regexem nebo inverzí a vytvoření adresáře či prázdného souboru
-  nikdy nepřepíše existující cíl. Značky a nové položky používají přesné
-  cesty. Otevírání souborů přes GIO (202), přejmenování, kopírování, přesun
-  a mazání jsou ještě před námi. Etapa 1 zůstává uzavřená, funkce 158 je
-  **Neimplementovat** (ADR-022).
+  maskou, regexem nebo inverzí, vytvoření adresáře či prázdného souboru
+  nikdy nepřepíše existující cíl, přejmenování i kopírování (soubor,
+  rekurzivní adresář, symlink) vyžadují potvrzení kolize s přesnou cestou
+  a při chybě zachovají cíl. Otevírání souborů přes GIO (202), přesun
+  a mazání patří do následujících úkolů. Etapa 1 zůstává uzavřená, funkce
+  158 je **Neimplementovat** (ADR-022).
 
 ## 2. Dokončeno
 
@@ -50,33 +53,75 @@
 | E2-T02 | Výpis adresáře v panelech (funkce 001, 002, 006, 012, 013 s reálnými daty; průřezově 007, 008, 016): `Panel` drží požadavek na výpis, event loop ho načte přes `FileBackend` a aplikuje jen když cesta stále odpovídá aktuálnímu adresáři; start v pracovním adresáři, `Enter` do adresáře/symlinku na adresář, `Backspace` do nadřazeného, chybová oznámení, mapování metadat a archivů, přesná cesta i pro non-UTF-8 názvy. |
 | E2-T03 | Výběr podle masky, regexu a inverze (funkce 033–036): značky klíčované `PathBuf`, maska `*`/`?` case-insensitive, validovaný case-insensitive regex přes crate `regex`, výběr jen viditelných položek podle skrytých souborů a filtru, inverze viditelných se zachováním ostatních značek, modální dialog `Alt+M`/`Alt+R` a akce `Alt+V`, konfigurovatelné vazby. |
 | E2-T04 | Vytvoření adresáře a prázdného souboru (funkce 026, 027): `validate_entry_name` v core nad bajty `OsStr`, `FileBackend::{create_dir,create_file}` s `create_dir`/`OpenOptions::create_new`, `LocalBackend` bez přepsání existujícího cíle, modální dialog `Ctrl+N`/`Alt+N`, `CreateRequest` zpracovaný event loopem, chyba zůstává v dialogu, úspěch obnoví panel a přesune kurzor na novou položku. |
+| E2-T05 | Přejmenování s kontrolou kolizí (funkce 025, 049): `FileBackend::rename` s `renameat2(RENAME_NOREPLACE)` bez potvrzení a `rename` po potvrzení, `RenameDialog`/`RenameRequest` vedené event loopem, potvrzovací dialog s přesnou cílovou cestou, odmítnutí nic nezmění a úspěch obnoví panel s fokusem na výsledek; výchozí vazba `Ctrl+R`. |
+| E2-T06 | Kopírování souborů a adresářů (funkce 023, 041, 049): `FileBackend::copy` a `LocalBackend::copy` zapisují soubor do dočasného souboru v cílové složce, adresář rekurzivně do dočasného stromu a symlink jako symlink; zachovávají práva a časy, odmítají kopii adresáře do sebe (i přes symlink), při chybě uklidí dočasná data a nechají cíl nedotčen; kolize vyžaduje potvrzení, jinak `RENAME_NOREPLACE`; `CopyDialog`/`CopyRequest`, potvrzovací overlay, vykreslení, výchozí vazba `Alt+D`. |
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
 E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
 E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`,
-E2-T02 `290bfdf`, E2-T03 `ddc2594`.
+E2-T02 `290bfdf`, E2-T03 `ddc2594`, E2-T04 `6fe22e2`, E2-T05 `964a611`;
+E2-T06 je dokončen v pracovním stromu (commit zatím nevytvořen).
 
 ## 3. Rozpracováno
 
-E2-T04 je hotový; navazuje E2-T05 (přejmenování s kontrolou kolizí).
-Žádný jiný úkol není rozpracovaný.
+Žádný úkol není rozpracovaný. E2-T05 je dokončen v commitu `964a611`
+(včetně TUI napojení v pracovním stromu spolu s E2-T06); E2-T06 čeká na
+vytvoření commitu po schválení. Navržená zpráva:
+`feat(fs-local,tui): copy files, directories and symlinks safely [023,041,049]`.
 
 ## 4. Výsledky posledních testů
 
 Prostředí: Ubuntu 26.04, `rustc 1.93.1`, `cargo 1.93.1`. Systém nemá
-nainstalovaný `rustfmt` ani `clippy` a není dostupné `sudo`; oba nástroje se
-spouštějí z balíčků Ubuntu 1.93 rozbalených do `/tmp/opencode/rust-tools`
-(`rustfmt 1.8.0`, `clippy 0.1.93`) přidaných do `PATH`. CI používá standardní
-toolchain s komponentami `rustfmt` a `clippy`.
+nainstalovaný `rustfmt` ani `clippy`; oba nástroje byly rozbaleny z balíčků
+`rustfmt-1.93` a `rust-1.93-clippy` do
+`/tmp/opencode/rust-tools/usr/lib/rust-1.93/bin` (`rustfmt 1.8.0`,
+`clippy 0.1.93`) a přidány do `PATH`. CI používá standardní toolchain
+s komponentami `rustfmt` a `clippy`.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **375 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **416 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
+
+Nové testy E2-T05:
+
+- `crates/fs-local/src/backend.rs`: přejmenování souboru i adresáře
+  s obsahem, kolize bez nahrazení se zachováním zdroje i cíle, potvrzené
+  nahrazení, přejmenování na stejný název jako no-op, neplatné názvy
+  a chybějící zdroj, chybějící právo zápisu s cestou zdroje;
+- `crates/tui/src/rename_dialog.rs`: validace názvu, editace vstupu
+  a mazání chyby;
+- `crates/tui/src/app.rs`: požadavek pro vybranou položku, neplatný název
+  bez požadavku, kolize s potvrzením přesné cesty, odmítnutí bez změny,
+  potvrzené nahrazení s fokusem výsledku, chyba oprávnění;
+- `crates/tui/src/ui.rs`: vykreslení dialogu zdroje, vstupu, nápovědy
+  a validační chyby;
+- `crates/tui/src/lib.rs`: přejmenování přes `LocalBackend` v event loopu
+  s obnovením panelu;
+- `crates/config`: výchozí vazba `Ctrl+R`.
+
+Nové testy E2-T06:
+
+- `crates/fs-local/src/backend.rs`: kopie souboru s právy a časy, kolize bez
+  přepsání, potvrzené přepsání, rekurzivní kopie adresáře se strukturou,
+  právy, časy a symlinkem, kopie symlinku včetně přerušeného, zákaz kopie
+  adresáře do sebe a vnořeného podadresáře, chybějící zdroj, neplatné názvy,
+  chyba během rekurzivní kopie i při kopii souboru s úklidem dočasných dat,
+  nahrazení adresáře bez sloučení, non-UTF-8 názvy;
+- `crates/tui/src/copy_dialog.rs`: validace názvu, editace vstupu a mazání
+  chyby;
+- `crates/tui/src/app.rs`: požadavek na aktivním pravém panelu, neplatný
+  název, kolize a odmítnutí bez změny, potvrzené přepsání s fokusem,
+  chyba oprávnění, modalita dialogu i potvrzení vůči akcím a myši;
+- `crates/tui/src/ui.rs`: vykreslení copy dialogu a potvrzovacího overlay
+  s přesnou cílovou cestou a chybou po zrušení;
+- `crates/tui/src/lib.rs`: kopie přes `LocalBackend` včetně kolize,
+  potvrzení a odmítnutí s nezměněným cílem;
+- `crates/config`: vazba `Alt+D` v keymapě, modelu a `config.example.toml`.
 
 Nové testy E2-T01:
 
@@ -188,14 +233,18 @@ Nálezy opravené v průběhu:
 - Žádný blokující rozpor: funkce 158 „Konfigurace příkazů“ byla rozhodnutím
   uživatele vypuštěna a v `SPEC.md` označena jako **Neimplementovat**
   (ADR-022).
-- Žádná chyba bránící E1-T09.
+- Žádná chyba bránící E2-T06.
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
 - Vědomá omezení:
   - panely už vypisují skutečný adresář a umí bezpečně vytvořit adresář
-    i prázdný soubor, ale otevření souboru systémovou aplikací (202), externí
-    editor (132), přejmenování, kopírování, přesun a mazání
-    (023–025, 030, 032–044, 049–050) patří do následujících úkolů etapy 2;
+    i prázdný soubor, přejmenovat a kopírovat soubory/adresáře/symlinky,
+    ale otevření souboru systémovou aplikací (202), externí editor (132),
+    přesun, mazání, odkazy a další operace (024, 030, 032–044, 049–050)
+    patří do následujících úkolů etapy 2;
+  - kopie je synchronní v event loopu a zachovává práva a časy souborů
+    a adresářů, ale ne vlastnictví (`chown`) ani časy symlinků; dočasné
+    názvy `.rcommander_copy_tmp_*` se při úspěchu i chybě uklízejí;
   - výpis je synchronní v event loopu; u velmi velkých adresářů může krátce
     zdržet překreslení, dlouhé operace budou mít frontu v etapě 7;
   - ne-UTF-8 název se zobrazuje lossy, přesná cesta zůstává v `PanelEntry`;
@@ -276,11 +325,16 @@ Viz `docs/decisions.md`: ADR-001…ADR-026. Nová v této etapě:
 - ADR-026 — validace názvu v core nad bajty `OsStr`, backendové
   `create_dir`/`create_file` s create-new sémantikou, `CreateRequest`
   zpracovaný event loopem, chyba v dialogu, `pending_focus` na novou položku,
-  vazby `Ctrl+N`/`Alt+N`.
+  vazby `Ctrl+N`/`Alt+N`;
+- ADR-027 — přejmenování a kopírování s potvrzenou kolizí, dočasný soubor
+  a atomická instalace (`RENAME_NOREPLACE`/`rename`), rekurzivní kopie
+  s právy, časy a symlinky, zákaz kopie do sebe včetně symlinkových aliasů,
+  úklid dočasných dat při chybě, `RenameRequest`/`CopyRequest`, potvrzovací
+  dialog s přesnou cestou a vazby `Ctrl+R`/`Alt+D`.
 
 ## 7. Další konkrétní krok
 
-Pokračovat úkolem **E2-T05**: přejmenovat jednu položku v aktivním panelu
-s dialogem nového názvu, kontrolou kolizí a potvrzením přesné náhrady.
-Selhání musí zachovat zdroj, neplatný název nic nezmění a testy pokryjí
-úspěch, kolizi, odmítnutí, neplatný název a chybu oprávnění.
+Po schválení pokračovat úkolem **E2-T07** — přesun souborů a adresářů
+(funkce 024, 049): nejprve atomický přesun v rámci jednoho systému
+s kontrolou kolizí, poté bezpečný přesun mezi systémy (nejprve ověřená
+kopie, teprve potom odstranění zdroje) a odpovídající TUI potvrzení.

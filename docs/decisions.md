@@ -714,3 +714,52 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   a existujícího cíle, oprávnění, zrušení, modality, fokusu a vykreslení.
   Manuální pty test vytvořil soubor i adresář, ověřil zamítnutí duplicitního
   názvu, nezměněný obsah existujícího souboru a čistý konec.
+
+## ADR-027 — Přejmenování a kopírování s potvrzenou kolizí a atomickou instalací
+
+- **Datum:** 2026-12-17
+- **Stav:** přijato
+- **Kontext:** E2-T05 a E2-T06 potřebují měnit soubory a adresáře bez
+  tichého přepsání a bez poškození cíle při selhání. Specifikace vyžaduje
+  u kopie dočasný soubor ve stejné cílové složce s atomickým přejmenováním
+  a zachování symlinků, práv a časů při rekurzi. `App` zůstává bez přístupu
+  k souborovému systému (ADR-024, ADR-026), takže validace dialogu nesmí
+  předstírat existenci cíle.
+- **Rozhodnutí:** `FileBackend` dostává `copy(source, parent, name, replace)`;
+  `LocalBackend` ji implementuje v `fs-local/src/copy.rs`. Běžný soubor se
+  kopíruje do jednoznačného dočasného souboru (`create_new`) v cílové
+  složce, adresář do dočasného stromu a symlink se vytvoří jako symlink
+  s přesným cílem (`read_link` + `symlink`, nikdy se nečte jeho cíl).
+  Po dokončení se dočasný výsledek nainstaluje atomicky: bez potvrzení
+  přes `renameat2(RENAME_NOREPLACE)`, po potvrzení přes `rename`. Rekurze
+  zachovává strukturu, práva a časy (soubory i adresáře); kopie adresáře
+  do sebe nebo do svého potomka se odmítne před zápisem, včetně cest přes
+  symlinky (kanonická kontrola). Při chybě se dočasný soubor/strom uklidí
+  a existující cíl zůstane nedotčen; nahrazení adresáře přesune původní cíl
+  nejprve bezpečně stranou a při selhání jej vrátí. TUI používá `RenameDialog`
+  / `CopyDialog` nad `RenameRequest` / `CopyRequest` (přesná cesta + `OsString`
+  název). Kolize otevře `ConfirmDialog` s přesnou cílovou cestou; `Esc`
+  potvrzení zruší bez jakékoli změny, `Enter` nastaví `replace = true`.
+  Výchozí vazby jsou `Ctrl+R` pro přejmenování a `Alt+D` pro kopii,
+  konfigurovatelné v TOML.
+- **Důvod:** Jediná cesta k cíli vede přes atomické přejmenování, takže
+  přerušení nebo chyba nemůže zanechat rozpracovaný cílový soubor. Potvrzení
+  s přesnou cestou brání tichému přepsání a zároveň drží `App` testovatelný
+  bez terminálu a bez souborového systému. Kopie symlinku jako symlinku
+  zachovává sémantiku odkazu i pro přerušené odkazy.
+- **Důsledky:** `FileBackend` má novou povinnou metodu `copy`; další backends
+  ji musí implementovat nebo poctivě vrátit `Unsupported`. Kopie je v etapě 2
+  synchronní (dlouhé přenosy dostane fronta etapy 7). Vlastnictví souborů
+  (`chown`) se nekopíruje a časy symlinku se nezachovávají; zachovávají se
+  práva a časy běžných souborů a adresářů. Dočasné názvy začínají
+  `.rcommander_copy_tmp_` a při úspěchu ani chybě nezůstávají.
+- **Ověření:** Testy `rcommander-fs-local` (soubor s právy a časy, kolize
+  bez přepsání, potvrzené přepsání, rekurzivní adresář se symlinkem, kopie
+  symlinku včetně přerušeného, zákaz kopie do sebe včetně vnořeného
+  podadresáře, chybějící zdroj, neplatné názvy, chyba během kopie adresáře
+  i souboru s úklidem dočasných dat, nahrazení adresáře bez sloučení,
+  non-UTF-8 názvy); testy `rcommander-tui` (dialog, požadavek, neplatný
+  název, kolize, odmítnutí, potvrzené přepsání, chyba oprávnění, modalita,
+  fokus, vykreslení dialogů a potvrzení, event loop s `LocalBackend`);
+  testy `rcommander-config` (vazby `Ctrl+R`/`Alt+D`, počet vazeb, příklad
+  konfigurace).

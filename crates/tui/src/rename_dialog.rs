@@ -97,14 +97,10 @@ mod tests {
 
     #[test]
     fn valid_names_pass_and_invalid_names_are_rejected() {
-        dialog_with("new.txt")
-            .validate_name()
-            .expect("valid name");
+        dialog_with("new.txt").validate_name().expect("valid name");
 
         for name in ["", ".", "..", "sub/file"] {
-            let error = dialog_with(name)
-                .validate_name()
-                .expect_err("invalid name");
+            let error = dialog_with(name).validate_name().expect_err("invalid name");
             assert!(error.starts_with("Invalid name:"), "name {name:?}");
         }
     }

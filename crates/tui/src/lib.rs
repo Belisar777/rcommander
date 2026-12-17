@@ -27,35 +27,37 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use rcommander_config::Keymap;
-use rcommander_core::FileBackend;
+use rcommander_core::{CoreError, FileBackend};
 use thiserror::Error;
 
 pub mod app;
 pub mod columns;
 pub mod config_dialog;
-pub mod create_dialog;
 pub mod confirm_dialog;
-pub mod rename_dialog;
+pub mod copy_dialog;
+pub mod create_dialog;
 pub mod geometry;
 pub mod history;
 pub mod info;
 pub mod input;
 pub mod palette;
 pub mod panel;
+pub mod rename_dialog;
 pub mod selection;
 pub mod theme;
 pub mod ui;
 
-pub use app::{App, CreateRequest, FavoriteDirectory, ShellOptions};
+pub use app::{App, CopyRequest, CreateRequest, FavoriteDirectory, RenameRequest, ShellOptions};
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
-pub use create_dialog::{CreateDialog, CreateKind};
 pub use confirm_dialog::ConfirmDialog;
-pub use rename_dialog::RenameDialog;
+pub use copy_dialog::CopyDialog;
+pub use create_dialog::{CreateDialog, CreateKind};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
+pub use rename_dialog::RenameDialog;
 pub use selection::{Matcher, SelectionDialog, SelectionMode};
 pub use theme::{EntryKind, Theme};
 
@@ -134,6 +136,8 @@ fn event_loop(
 
     loop {
         run_pending_create(&mut app, backend);
+        run_pending_rename(&mut app, backend);
+        run_pending_copy(&mut app, backend);
         load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
@@ -184,6 +188,27 @@ fn event_loop(
                     continue;
                 }
 
+                if app.confirm_open() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_confirm_input(input);
+                    }
+                    continue;
+                }
+
+                if app.rename_dialog_open() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_rename_input(input);
+                    }
+                    continue;
+                }
+
+                if app.copy_dialog_open() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_copy_input(input);
+                    }
+                    continue;
+                }
+
                 if let Some(chord) = input::chord_for(key) {
                     if let Some(action) = keymap.action_for(&chord) {
                         app.handle_action(action);
@@ -214,6 +239,31 @@ fn run_pending_create(app: &mut App, backend: &dyn FileBackend) {
         CreateKind::File => backend.create_file(&request.directory, &request.name),
     };
     app.finish_create(&request, result);
+}
+
+/// Performs a validated rename request and reports the result back.
+fn run_pending_rename(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_rename_request() else {
+        return;
+    };
+
+    let result = backend.rename(&request.source, &request.new_name, request.replace);
+    app.finish_rename(&request, result);
+}
+
+/// Performs a validated copy request and reports the result back.
+fn run_pending_copy(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_copy_request() else {
+        return;
+    };
+
+    let result = match request.source.parent() {
+        Some(parent) => backend.copy(&request.source, parent, &request.new_name, request.replace),
+        None => Err(CoreError::Refused {
+            reason: "the source has no parent directory".to_owned(),
+        }),
+    };
+    app.finish_copy(&request, result);
 }
 
 /// Loads directories requested by the application state.
@@ -334,5 +384,127 @@ mod tests {
             app.notice()
         );
         assert!(app.panel(panel::PanelId::Left).is_empty(true));
+    }
+
+    fn app_listing(directory: &std::path::Path) -> App {
+        let mut app = App::new();
+        app.panel_mut(panel::PanelId::Left)
+            .visit_directory(directory);
+        load_pending_listings(&mut app, &rcommander_fs_local::LocalBackend::new());
+        app
+    }
+
+    fn select_entry(app: &mut App, name: &str) {
+        let index = app
+            .panel(panel::PanelId::Left)
+            .visible_entries(true)
+            .iter()
+            .position(|entry| entry.name == name)
+            .unwrap_or_else(|| panic!("entry {name} not listed"));
+        app.panel_mut(panel::PanelId::Left).set_cursor(index, true);
+    }
+
+    #[test]
+    fn pending_copy_runs_through_the_backend_and_confirms_collisions() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("orig.txt");
+        let target = temp.path().join("copy.txt");
+        std::fs::write(&source, b"new content").expect("source");
+        std::fs::write(&target, b"old content").expect("target");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "orig.txt");
+
+        app.handle_action(rcommander_config::Action::Copy);
+        for character in "copy.txt".chars() {
+            app.handle_copy_input(FilterInput::Char(character));
+        }
+        app.handle_copy_input(FilterInput::Confirm);
+        run_pending_copy(&mut app, &backend);
+
+        assert!(app.copy_confirm_open(), "collision must ask first");
+        assert_eq!(std::fs::read(&target).expect("target"), b"old content");
+        assert_eq!(std::fs::read(&source).expect("source"), b"new content");
+
+        app.handle_confirm_input(FilterInput::Confirm);
+        run_pending_copy(&mut app, &backend);
+
+        assert!(!app.copy_confirm_open());
+        assert!(!app.copy_dialog_open());
+        assert_eq!(std::fs::read(&target).expect("target"), b"new content");
+        assert_eq!(std::fs::read(&source).expect("source"), b"new content");
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Copied to")),
+            "notice: {:?}",
+            app.notice()
+        );
+        load_pending_listings(&mut app, &backend);
+        assert_eq!(
+            app.panel(panel::PanelId::Left)
+                .current_entry(true)
+                .map(|entry| entry.name.as_str()),
+            Some("copy.txt")
+        );
+    }
+
+    #[test]
+    fn pending_copy_rejection_leaves_the_existing_target_untouched() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("orig.txt");
+        let target = temp.path().join("copy.txt");
+        std::fs::write(&source, b"new").expect("source");
+        std::fs::write(&target, b"keep").expect("target");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "orig.txt");
+
+        app.handle_action(rcommander_config::Action::Copy);
+        for character in "copy.txt".chars() {
+            app.handle_copy_input(FilterInput::Char(character));
+        }
+        app.handle_copy_input(FilterInput::Confirm);
+        run_pending_copy(&mut app, &backend);
+        app.handle_confirm_input(FilterInput::Cancel);
+
+        assert!(!app.copy_confirm_open());
+        assert!(app.copy_dialog_open());
+        assert!(app.take_copy_request().is_none());
+        assert_eq!(std::fs::read(&target).expect("target"), b"keep");
+    }
+
+    #[test]
+    fn pending_rename_runs_through_the_backend_and_focuses_the_result() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("old.txt");
+        let renamed = temp.path().join("new.txt");
+        std::fs::write(&source, b"content").expect("source");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "old.txt");
+
+        app.handle_action(rcommander_config::Action::Rename);
+        for character in "new.txt".chars() {
+            app.handle_rename_input(FilterInput::Char(character));
+        }
+        app.handle_rename_input(FilterInput::Confirm);
+        run_pending_rename(&mut app, &backend);
+
+        assert!(!app.rename_dialog_open());
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&renamed).expect("renamed"), b"content");
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Renamed to")),
+            "notice: {:?}",
+            app.notice()
+        );
+        load_pending_listings(&mut app, &backend);
+        assert_eq!(
+            app.panel(panel::PanelId::Left)
+                .current_entry(true)
+                .map(|entry| entry.name.as_str()),
+            Some("new.txt")
+        );
     }
 }

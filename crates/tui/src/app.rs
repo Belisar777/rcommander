@@ -18,6 +18,7 @@ use rcommander_core::{CoreError, Result};
 
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
 use crate::confirm_dialog::ConfirmDialog;
+use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::{CreateDialog, CreateKind};
 use crate::geometry;
 use crate::info::FileInfo;
@@ -26,8 +27,8 @@ use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
 };
 use crate::panel::{Motion, Panel, PanelEntry, PanelId};
-use crate::selection::{SelectionDialog, SelectionMode};
 use crate::rename_dialog::RenameDialog;
+use crate::selection::{SelectionDialog, SelectionMode};
 
 /// One configured favorite directory shown in the favorites overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +77,27 @@ pub struct RenameRequest {
     pub replace: bool,
 }
 
+/// A validated request to copy one entry next to itself under a new name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyRequest {
+    /// Panel the source entry belongs to.
+    pub panel: PanelId,
+    /// Exact source path.
+    pub source: PathBuf,
+    /// Exact target name next to the source.
+    pub new_name: OsString,
+    /// True only after the user explicitly confirmed replacing the target.
+    pub replace: bool,
+}
+
+impl CopyRequest {
+    /// Target path next to the source.
+    #[must_use]
+    pub fn target(&self) -> PathBuf {
+        self.source.with_file_name(&self.new_name)
+    }
+}
+
 impl RenameRequest {
     /// Target path next to the source.
     #[must_use]
@@ -91,6 +113,15 @@ pub struct RenameConfirmation {
     pub dialog: ConfirmDialog,
     /// Request that will run when the user confirms.
     pub request: RenameRequest,
+}
+
+/// A pending copy together with the confirmation overlay shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyConfirmation {
+    /// Dialog describing the exact replacement.
+    pub dialog: ConfirmDialog,
+    /// Request that will run when the user confirms.
+    pub request: CopyRequest,
 }
 
 /// Startup options derived from the configuration file.
@@ -143,8 +174,11 @@ pub struct App {
     create_dialog: Option<CreateDialog>,
     pending_create: Option<CreateRequest>,
     rename_dialog: Option<RenameDialog>,
+    copy_dialog: Option<CopyDialog>,
     pending_rename: Option<RenameRequest>,
+    pending_copy: Option<CopyRequest>,
     rename_confirm: Option<RenameConfirmation>,
+    copy_confirm: Option<CopyConfirmation>,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -198,8 +232,11 @@ impl App {
             create_dialog: None,
             pending_create: None,
             rename_dialog: None,
+            copy_dialog: None,
             pending_rename: None,
+            pending_copy: None,
             rename_confirm: None,
+            copy_confirm: None,
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
@@ -358,6 +395,42 @@ impl App {
     #[must_use]
     pub fn take_rename_request(&mut self) -> Option<RenameRequest> {
         self.pending_rename.take()
+    }
+
+    /// Open copy dialog, if any (feature 023).
+    #[must_use]
+    pub fn copy_dialog(&self) -> Option<&CopyDialog> {
+        self.copy_dialog.as_ref()
+    }
+
+    /// True while the copy dialog owns the keyboard.
+    #[must_use]
+    pub fn copy_dialog_open(&self) -> bool {
+        self.copy_dialog.is_some()
+    }
+
+    /// Open copy replacement confirmation, if any.
+    #[must_use]
+    pub fn copy_confirm(&self) -> Option<&ConfirmDialog> {
+        self.copy_confirm.as_ref().map(|pending| &pending.dialog)
+    }
+
+    /// True while a copy replacement confirmation owns the keyboard.
+    #[must_use]
+    pub fn copy_confirm_open(&self) -> bool {
+        self.copy_confirm.is_some()
+    }
+
+    /// True while any replacement confirmation owns the keyboard.
+    #[must_use]
+    pub fn confirm_open(&self) -> bool {
+        self.rename_confirm.is_some() || self.copy_confirm.is_some()
+    }
+
+    /// Takes the pending copy request for the event loop.
+    #[must_use]
+    pub fn take_copy_request(&mut self) -> Option<CopyRequest> {
+        self.pending_copy.take()
     }
 
     /// Effective configuration currently used by the shell.
@@ -524,6 +597,20 @@ impl App {
             return;
         }
 
+        if self.rename_confirm.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_rename_confirmation();
+            }
+            return;
+        }
+
+        if self.copy_confirm.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_copy_confirmation();
+            }
+            return;
+        }
+
         if self.rename_dialog.is_some() {
             if matches!(action, Action::Cancel) {
                 self.cancel_rename_dialog();
@@ -531,9 +618,9 @@ impl App {
             return;
         }
 
-        if self.rename_confirm.is_some() {
+        if self.copy_dialog.is_some() {
             if matches!(action, Action::Cancel) {
-                self.cancel_rename_confirmation();
+                self.cancel_copy_dialog();
             }
             return;
         }
@@ -568,6 +655,7 @@ impl App {
             Action::CreateFile => self.open_create_dialog(CreateKind::File),
             Action::CreateDirectory => self.open_create_dialog(CreateKind::Directory),
             Action::Rename => self.open_rename_dialog(),
+            Action::Copy => self.open_copy_dialog(),
             Action::Cancel => self.quit(),
         }
     }
@@ -784,20 +872,45 @@ impl App {
 
     fn open_rename_dialog(&mut self) {
         let show_hidden = self.show_hidden;
-        let panel = self.active_panel_mut();
-        let entry = panel.current_entry(show_hidden)
-            .cloned()
-            .expect("rename needs a selected entry");
-
-        let source = entry.path.clone();
-        let original_name = panel.visible_entries(show_hidden)
-            .get(panel.cursor())
-            .map(|e| e.name.clone())
+        let entry = self.panels[self.active_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_notice("There is no entry to rename.");
+            return;
+        };
+        let original_name = self.panels[self.active_panel.index()]
+            .visible_entries(show_hidden)
+            .get(self.panels[self.active_panel.index()].cursor())
+            .map(|entry| entry.name.clone())
             .unwrap_or_else(|| entry.name.clone());
+        let source = entry.path;
 
         self.rename_dialog = Some(RenameDialog::new(source, original_name));
         self.pending_rename = None;
         self.rename_confirm = None;
+        self.notice = None;
+    }
+
+    fn open_copy_dialog(&mut self) {
+        let show_hidden = self.show_hidden;
+        let entry = self.panels[self.active_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_notice("There is no entry to copy.");
+            return;
+        };
+        let original_name = self.panels[self.active_panel.index()]
+            .visible_entries(show_hidden)
+            .get(self.panels[self.active_panel.index()].cursor())
+            .map(|entry| entry.name.clone())
+            .unwrap_or_else(|| entry.name.clone());
+        let source = entry.path;
+
+        self.copy_dialog = Some(CopyDialog::new(source, original_name));
+        self.pending_copy = None;
+        self.copy_confirm = None;
         self.notice = None;
     }
 
@@ -808,8 +921,26 @@ impl App {
         self.notice = None;
     }
 
+    fn cancel_copy_dialog(&mut self) {
+        self.copy_dialog = None;
+        self.pending_copy = None;
+        self.copy_confirm = None;
+        self.notice = None;
+    }
+
     fn cancel_rename_confirmation(&mut self) {
         self.rename_confirm = None;
+        if let Some(dialog) = self.rename_dialog.as_mut() {
+            dialog.set_error("Replacement cancelled; nothing was changed.");
+        }
+        self.notice = None;
+    }
+
+    fn cancel_copy_confirmation(&mut self) {
+        self.copy_confirm = None;
+        if let Some(dialog) = self.copy_dialog.as_mut() {
+            dialog.set_error("Replacement cancelled; nothing was changed.");
+        }
         self.notice = None;
     }
 
@@ -820,6 +951,9 @@ impl App {
     pub fn handle_rename_input(&mut self, input: FilterInput) -> bool {
         if self.rename_dialog.is_none() {
             return false;
+        }
+        if self.rename_confirm.is_some() {
+            return true;
         }
 
         match input {
@@ -840,7 +974,72 @@ impl App {
         true
     }
 
+    /// Applies one copy-dialog keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_copy_input(&mut self, input: FilterInput) -> bool {
+        if self.copy_dialog.is_none() {
+            return false;
+        }
+        if self.copy_confirm.is_some() {
+            return true;
+        }
+
+        match input {
+            FilterInput::Char(character) => {
+                if let Some(dialog) = self.copy_dialog.as_mut() {
+                    dialog.push(character);
+                }
+            }
+            FilterInput::Backspace => {
+                if let Some(dialog) = self.copy_dialog.as_mut() {
+                    dialog.backspace();
+                }
+            }
+            FilterInput::Confirm => self.submit_copy(),
+            FilterInput::Cancel => self.cancel_copy_dialog(),
+        }
+
+        true
+    }
+
+    /// Applies one keystroke while a replacement confirmation is open.
+    ///
+    /// Returns false when no confirmation is open. Enter runs the pending
+    /// operation with explicit replacement; Esc cancels it without touching
+    /// the filesystem.
+    pub fn handle_confirm_input(&mut self, input: FilterInput) -> bool {
+        if !self.confirm_open() {
+            return false;
+        }
+
+        match input {
+            FilterInput::Confirm => {
+                if let Some(confirm) = self.rename_confirm.take() {
+                    self.pending_rename = Some(confirm.request);
+                } else if let Some(confirm) = self.copy_confirm.take() {
+                    self.pending_copy = Some(confirm.request);
+                }
+                self.notice = None;
+            }
+            FilterInput::Cancel => {
+                if self.rename_confirm.is_some() {
+                    self.cancel_rename_confirmation();
+                } else if self.copy_confirm.is_some() {
+                    self.cancel_copy_confirmation();
+                }
+            }
+            FilterInput::Char(_) | FilterInput::Backspace => {}
+        }
+
+        true
+    }
+
     fn submit_rename(&mut self) {
+        if self.pending_rename.is_some() {
+            return;
+        }
         let Some(dialog) = self.rename_dialog.as_mut() else {
             return;
         };
@@ -849,19 +1048,44 @@ impl App {
             return;
         }
         let new_name = OsString::from(dialog.input());
-        let source = dialog.source().clone();
+        let source = dialog.source().to_path_buf();
         let panel = self.active_panel;
-        let Some(directory) = self.panels[panel.index()]
-            .current_directory()
-            .map(Path::to_path_buf)
-        else {
+        if self.panels[panel.index()].current_directory().is_none() {
             dialog.set_error("The panel has no directory to rename in.");
             return;
-        };
+        }
 
         self.pending_rename = Some(RenameRequest {
             panel,
-            source: source.to_path_buf(),
+            source,
+            new_name,
+            replace: false,
+        });
+        self.notice = None;
+    }
+
+    fn submit_copy(&mut self) {
+        if self.pending_copy.is_some() {
+            return;
+        }
+        let Some(dialog) = self.copy_dialog.as_mut() else {
+            return;
+        };
+        if let Err(message) = dialog.validate_name() {
+            dialog.set_error(message.as_str());
+            return;
+        }
+        let new_name = OsString::from(dialog.input());
+        let source = dialog.source().to_path_buf();
+        let panel = self.active_panel;
+        if self.panels[panel.index()].current_directory().is_none() {
+            dialog.set_error("The panel has no directory to copy in.");
+            return;
+        }
+
+        self.pending_copy = Some(CopyRequest {
+            panel,
+            source,
             new_name,
             replace: false,
         });
@@ -870,8 +1094,9 @@ impl App {
 
     /// Applies the backend result of a pending rename.
     ///
-    /// A failure keeps the dialog open with the reason; success closes the
-    /// dialog, reloads the panel and repositions the cursor.
+    /// A collision without explicit replacement opens a confirmation with the
+    /// exact target path. Success closes the dialog, reloads the panel and
+    /// focuses the renamed entry.
     pub fn finish_rename(&mut self, request: &RenameRequest, result: Result<PathBuf>) {
         self.pending_rename = None;
         let target = request.target();
@@ -881,20 +1106,79 @@ impl App {
                 self.rename_dialog = None;
                 self.rename_confirm = None;
                 let panel = &mut self.panels[request.panel.index()];
+                panel.request_focus(path.clone());
                 panel.request_reload();
-                // Po úspěšném přejmenování jen obnovíme výpis;
-                // kurzor necháme na současné poloze.
-                self.notice = Some(format!(
-                    "Renamed to {} {}.",
-                    request.new_name.to_string_lossy(),
-                    target.display()
-                ));
+                self.notice = Some(format!("Renamed to {}.", path.display()));
             }
             Err(error) => {
-                let message = rename_error_message(&target, &error);
-                match self.rename_confirm.as_mut() {
-                    Some(confirm) => confirm.dialog.set_error(&message),
-                    None => self.notice = Some(message),
+                if is_target_exists_error(&error) && !request.replace {
+                    self.rename_confirm = Some(RenameConfirmation {
+                        dialog: replacement_confirmation(
+                            &target,
+                            &format!("replace it with {}", request.source.display()),
+                        ),
+                        request: RenameRequest {
+                            replace: true,
+                            ..request.clone()
+                        },
+                    });
+                    self.notice = None;
+                } else {
+                    let message = rename_error_message(&target, &error);
+                    if let Some(dialog) = self.rename_dialog.as_mut() {
+                        dialog.set_error(&message);
+                    } else {
+                        self.notice = Some(message.clone());
+                    }
+                    if let Some(confirm) = self.rename_confirm.as_mut() {
+                        confirm.dialog.set_error(&message);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies the backend result of a pending copy.
+    ///
+    /// A collision without explicit replacement opens a confirmation with the
+    /// exact target path. Success closes the dialog, reloads the panel and
+    /// focuses the copied entry.
+    pub fn finish_copy(&mut self, request: &CopyRequest, result: Result<PathBuf>) {
+        self.pending_copy = None;
+        let target = request.target();
+
+        match result {
+            Ok(path) => {
+                self.copy_dialog = None;
+                self.copy_confirm = None;
+                let panel = &mut self.panels[request.panel.index()];
+                panel.request_focus(path.clone());
+                panel.request_reload();
+                self.notice = Some(format!("Copied to {}.", path.display()));
+            }
+            Err(error) => {
+                if is_target_exists_error(&error) && !request.replace {
+                    self.copy_confirm = Some(CopyConfirmation {
+                        dialog: replacement_confirmation(
+                            &target,
+                            &format!("replace it with a copy of {}", request.source.display()),
+                        ),
+                        request: CopyRequest {
+                            replace: true,
+                            ..request.clone()
+                        },
+                    });
+                    self.notice = None;
+                } else {
+                    let message = copy_error_message(&target, &error);
+                    if let Some(dialog) = self.copy_dialog.as_mut() {
+                        dialog.set_error(&message);
+                    } else {
+                        self.notice = Some(message.clone());
+                    }
+                    if let Some(confirm) = self.copy_confirm.as_mut() {
+                        confirm.dialog.set_error(&message);
+                    }
                 }
             }
         }
@@ -908,6 +1192,9 @@ impl App {
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
             || self.create_dialog.is_some()
+            || self.rename_dialog.is_some()
+            || self.copy_dialog.is_some()
+            || self.confirm_open()
         {
             return;
         }
@@ -993,6 +1280,9 @@ impl App {
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
             || self.create_dialog.is_some()
+            || self.rename_dialog.is_some()
+            || self.copy_dialog.is_some()
+            || self.confirm_open()
         {
             return;
         }
@@ -1371,19 +1661,50 @@ fn create_error_message(kind: CreateKind, target: &Path, error: &CoreError) -> S
     }
 }
 
+/// True when a backend rejected the operation because the target exists.
+fn is_target_exists_error(error: &CoreError) -> bool {
+    matches!(
+        error,
+        CoreError::Io { source, .. } if source.kind() == ErrorKind::AlreadyExists
+    )
+}
+
+/// Builds the replacement confirmation with the exact target path.
+fn replacement_confirmation(target: &Path, replacement: &str) -> ConfirmDialog {
+    ConfirmDialog::new(
+        "Replace existing entry?",
+        format!(
+            "{} already exists. Do you want to {replacement}?",
+            target.display()
+        ),
+    )
+}
+
 /// User-facing reason for a failed rename.
 fn rename_error_message(target: &Path, error: &CoreError) -> String {
     match error {
         CoreError::Io { source, .. } if source.kind() == ErrorKind::AlreadyExists => {
             format!(
-                "A soubor nebo adresář s názvem {} již existuje.",
-                target.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown"),
+                "A file or directory named {} already exists.",
+                target.display()
             )
         }
-        CoreError::Refused { reason } => format!("Přejmenování zamítnuto: {reason}."),
-        _ => format!("Přejmenování selhalo: {error}"),
+        CoreError::Refused { reason } => format!("Rename refused: {reason}."),
+        _ => format!("Cannot rename to {}: {error}", target.display()),
+    }
+}
+
+/// User-facing reason for a failed copy.
+fn copy_error_message(target: &Path, error: &CoreError) -> String {
+    match error {
+        CoreError::Io { source, .. } if source.kind() == ErrorKind::AlreadyExists => {
+            format!(
+                "A file or directory named {} already exists.",
+                target.display()
+            )
+        }
+        CoreError::Refused { reason } => format!("Copy refused: {reason}."),
+        _ => format!("Cannot copy to {}: {error}", target.display()),
     }
 }
 
@@ -2896,6 +3217,391 @@ mod tests {
 
         app.handle_action(Action::Cancel);
         assert!(!app.create_dialog_open());
+        assert!(!app.is_quitting());
+    }
+
+    fn app_with_selected_file(directory: &str, name: &str) -> App {
+        let mut app = app_in_directory(directory);
+        let path = Path::new(directory).join(name);
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            name,
+            EntryKind::Regular,
+            path.to_str().expect("utf8"),
+        )]);
+        app
+    }
+
+    fn type_into_rename(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_rename_input(FilterInput::Char(character));
+        }
+    }
+
+    fn type_into_copy(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_copy_input(FilterInput::Char(character));
+        }
+    }
+
+    #[test]
+    fn rename_submits_a_request_for_the_selected_entry() {
+        let mut app = app_with_selected_file("/dir", "old.txt");
+
+        app.handle_action(Action::Rename);
+        assert!(app.rename_dialog_open());
+        let dialog = app.rename_dialog().expect("rename dialog");
+        assert_eq!(dialog.source(), Path::new("/dir/old.txt"));
+        assert_eq!(dialog.original_name(), "old.txt");
+
+        type_into_rename(&mut app, "new.txt");
+        app.handle_rename_input(FilterInput::Confirm);
+
+        let request = app.take_rename_request().expect("rename request");
+        assert_eq!(request.panel, PanelId::Left);
+        assert_eq!(request.source, PathBuf::from("/dir/old.txt"));
+        assert_eq!(request.new_name, OsString::from("new.txt"));
+        assert_eq!(request.target(), PathBuf::from("/dir/new.txt"));
+        assert!(!request.replace);
+        assert!(app.rename_dialog_open(), "dialog waits for the backend");
+        assert!(app.take_rename_request().is_none());
+    }
+
+    #[test]
+    fn invalid_rename_names_keep_the_dialog_open_without_a_request() {
+        let mut app = app_with_selected_file("/dir", "old.txt");
+        app.handle_action(Action::Rename);
+
+        type_into_rename(&mut app, "sub/new.txt");
+        app.handle_rename_input(FilterInput::Confirm);
+
+        assert!(app.rename_dialog_open());
+        assert!(app.take_rename_request().is_none());
+        assert!(
+            app.rename_dialog()
+                .and_then(RenameDialog::error)
+                .is_some_and(|error| error.starts_with("Invalid name:")),
+            "error: {:?}",
+            app.rename_dialog().and_then(RenameDialog::error)
+        );
+    }
+
+    #[test]
+    fn rename_collision_requires_confirmation_and_rejection_changes_nothing() {
+        let mut app = app_with_selected_file("/dir", "old.txt");
+        app.handle_action(Action::Rename);
+        type_into_rename(&mut app, "taken.txt");
+        app.handle_rename_input(FilterInput::Confirm);
+        let request = app.take_rename_request().expect("rename request");
+        let error = CoreError::io(
+            "/dir/taken.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+
+        app.finish_rename(&request, Err(error));
+
+        assert!(app.rename_confirm_open());
+        assert!(app.rename_dialog_open());
+        let confirm = app.rename_confirm().expect("confirmation");
+        assert!(confirm.message().contains("/dir/taken.txt"));
+        assert!(confirm.message().contains("/dir/old.txt"));
+        assert!(app.notice().is_none());
+        assert!(app.take_listing_requests().is_empty());
+
+        app.handle_confirm_input(FilterInput::Cancel);
+
+        assert!(!app.rename_confirm_open());
+        assert!(app.rename_dialog_open());
+        assert!(
+            app.rename_dialog()
+                .and_then(RenameDialog::error)
+                .is_some_and(|error| error.contains("nothing was changed")),
+            "error: {:?}",
+            app.rename_dialog().and_then(RenameDialog::error)
+        );
+        assert!(app.take_rename_request().is_none());
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn confirmed_rename_replaces_the_target_and_focuses_the_result() {
+        let mut app = app_with_selected_file("/dir", "old.txt");
+        app.handle_action(Action::Rename);
+        type_into_rename(&mut app, "taken.txt");
+        app.handle_rename_input(FilterInput::Confirm);
+        let request = app.take_rename_request().expect("rename request");
+        let error = CoreError::io(
+            "/dir/taken.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+        app.finish_rename(&request, Err(error));
+
+        app.handle_confirm_input(FilterInput::Confirm);
+
+        assert!(!app.rename_confirm_open());
+        let replacement = app.take_rename_request().expect("confirmed request");
+        assert!(replacement.replace, "only confirmation sets replace");
+        let target = PathBuf::from("/dir/taken.txt");
+        app.finish_rename(&replacement, Ok(target.clone()));
+
+        assert!(!app.rename_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Renamed to /dir/taken.txt")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))]
+        );
+        app.apply_listing(
+            PanelId::Left,
+            Path::new("/dir"),
+            vec![listing_entry(
+                "taken.txt",
+                EntryKind::Regular,
+                "/dir/taken.txt",
+            )],
+        );
+        assert_eq!(
+            app.panel(PanelId::Left)
+                .current_entry(false)
+                .map(|entry| entry.name.as_str()),
+            Some("taken.txt")
+        );
+    }
+
+    #[test]
+    fn rename_permission_failure_keeps_the_dialog_open_with_the_path() {
+        let mut app = app_with_selected_file("/dir", "old.txt");
+        app.handle_action(Action::Rename);
+        type_into_rename(&mut app, "denied.txt");
+        app.handle_rename_input(FilterInput::Confirm);
+        let request = app.take_rename_request().expect("rename request");
+        let error = CoreError::io(
+            "/dir/denied.txt",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.finish_rename(&request, Err(error));
+
+        assert!(app.rename_dialog_open());
+        assert!(!app.rename_confirm_open());
+        assert!(
+            app.rename_dialog()
+                .and_then(RenameDialog::error)
+                .is_some_and(|error| {
+                    error.contains("Cannot rename to") && error.contains("/dir/denied.txt")
+                }),
+            "error: {:?}",
+            app.rename_dialog().and_then(RenameDialog::error)
+        );
+        assert!(app.notice().is_none());
+    }
+
+    #[test]
+    fn copy_submits_a_request_for_the_active_right_panel() {
+        let mut app = app_in_directory("/dir");
+        app.switch_panel();
+        app.panel_mut(PanelId::Right)
+            .set_entries(vec![listing_entry(
+                "orig.txt",
+                EntryKind::Regular,
+                "/dir/orig.txt",
+            )]);
+
+        app.handle_action(Action::Copy);
+        assert!(app.copy_dialog_open());
+        let dialog = app.copy_dialog().expect("copy dialog");
+        assert_eq!(dialog.source(), Path::new("/dir/orig.txt"));
+        assert_eq!(dialog.original_name(), "orig.txt");
+
+        type_into_copy(&mut app, "copy.txt");
+        app.handle_copy_input(FilterInput::Confirm);
+
+        let request = app.take_copy_request().expect("copy request");
+        assert_eq!(request.panel, PanelId::Right);
+        assert_eq!(request.source, PathBuf::from("/dir/orig.txt"));
+        assert_eq!(request.new_name, OsString::from("copy.txt"));
+        assert_eq!(request.target(), PathBuf::from("/dir/copy.txt"));
+        assert!(!request.replace);
+        assert!(app.copy_dialog_open(), "dialog waits for the backend");
+        assert!(app.take_copy_request().is_none());
+    }
+
+    #[test]
+    fn invalid_copy_names_keep_the_dialog_open_without_a_request() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.handle_action(Action::Copy);
+
+        type_into_copy(&mut app, "sub/copy.txt");
+        app.handle_copy_input(FilterInput::Confirm);
+
+        assert!(app.copy_dialog_open());
+        assert!(app.take_copy_request().is_none());
+        assert!(
+            app.copy_dialog()
+                .and_then(CopyDialog::error)
+                .is_some_and(|error| error.starts_with("Invalid name:")),
+            "error: {:?}",
+            app.copy_dialog().and_then(CopyDialog::error)
+        );
+    }
+
+    #[test]
+    fn copy_collision_requires_confirmation_and_rejection_changes_nothing() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.handle_action(Action::Copy);
+        type_into_copy(&mut app, "taken.txt");
+        app.handle_copy_input(FilterInput::Confirm);
+        let request = app.take_copy_request().expect("copy request");
+        let error = CoreError::io(
+            "/dir/taken.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+
+        app.finish_copy(&request, Err(error));
+
+        assert!(app.copy_confirm_open());
+        assert!(app.copy_dialog_open());
+        let confirm = app.copy_confirm().expect("confirmation");
+        assert!(confirm.message().contains("/dir/taken.txt"));
+        assert!(confirm.message().contains("/dir/orig.txt"));
+        assert!(app.notice().is_none());
+        assert!(app.take_listing_requests().is_empty());
+
+        app.handle_confirm_input(FilterInput::Cancel);
+
+        assert!(!app.copy_confirm_open());
+        assert!(app.copy_dialog_open());
+        assert!(
+            app.copy_dialog()
+                .and_then(CopyDialog::error)
+                .is_some_and(|error| error.contains("nothing was changed")),
+            "error: {:?}",
+            app.copy_dialog().and_then(CopyDialog::error)
+        );
+        assert!(app.take_copy_request().is_none());
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn confirmed_copy_replaces_the_target_and_focuses_the_result() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.handle_action(Action::Copy);
+        type_into_copy(&mut app, "taken.txt");
+        app.handle_copy_input(FilterInput::Confirm);
+        let request = app.take_copy_request().expect("copy request");
+        let error = CoreError::io(
+            "/dir/taken.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+        app.finish_copy(&request, Err(error));
+
+        app.handle_confirm_input(FilterInput::Confirm);
+
+        assert!(!app.copy_confirm_open());
+        let replacement = app.take_copy_request().expect("confirmed request");
+        assert!(replacement.replace, "only confirmation sets replace");
+        let target = PathBuf::from("/dir/taken.txt");
+        app.finish_copy(&replacement, Ok(target.clone()));
+
+        assert!(!app.copy_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Copied to /dir/taken.txt")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))]
+        );
+        app.apply_listing(
+            PanelId::Left,
+            Path::new("/dir"),
+            vec![
+                listing_entry("orig.txt", EntryKind::Regular, "/dir/orig.txt"),
+                listing_entry("taken.txt", EntryKind::Regular, "/dir/taken.txt"),
+            ],
+        );
+        assert_eq!(
+            app.panel(PanelId::Left)
+                .current_entry(false)
+                .map(|entry| entry.name.as_str()),
+            Some("taken.txt")
+        );
+    }
+
+    #[test]
+    fn copy_permission_failure_keeps_the_dialog_open_with_the_path() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.handle_action(Action::Copy);
+        type_into_copy(&mut app, "denied.txt");
+        app.handle_copy_input(FilterInput::Confirm);
+        let request = app.take_copy_request().expect("copy request");
+        let error = CoreError::io(
+            "/dir/denied.txt",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.finish_copy(&request, Err(error));
+
+        assert!(app.copy_dialog_open());
+        assert!(!app.copy_confirm_open());
+        assert!(
+            app.copy_dialog()
+                .and_then(CopyDialog::error)
+                .is_some_and(|error| {
+                    error.contains("Cannot copy to") && error.contains("/dir/denied.txt")
+                }),
+            "error: {:?}",
+            app.copy_dialog().and_then(CopyDialog::error)
+        );
+        assert!(app.notice().is_none());
+    }
+
+    #[test]
+    fn copy_dialog_and_confirmation_are_modal_for_actions_and_pointer() {
+        let mut app = app_with_selected_file("/dir", "orig.txt");
+        app.set_viewport(viewport());
+        app.handle_action(Action::Copy);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        assert!(app.copy_dialog_open());
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+
+        type_into_copy(&mut app, "taken.txt");
+        app.handle_copy_input(FilterInput::Confirm);
+        let request = app.take_copy_request().expect("copy request");
+        let error = CoreError::io(
+            "/dir/taken.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+        app.finish_copy(&request, Err(error));
+        assert!(app.copy_confirm_open());
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Cancel);
+        assert!(
+            !app.copy_confirm_open(),
+            "Cancel closes only the confirmation"
+        );
+        assert!(app.copy_dialog_open());
+        assert!(!app.is_quitting());
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.copy_dialog_open());
         assert!(!app.is_quitting());
     }
 }
