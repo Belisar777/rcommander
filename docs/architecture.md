@@ -41,8 +41,8 @@ zápisové metody přibývají průběžně s úkoly, které je implementují, a
 pro vzdálené backends přinese etapa 6.
 
 - Implementované operace: `list`, `stat`, `create_dir`, `create_file`,
-  `rename`, `copy` a `move_entry`; `Capabilities` deklarují jen skutečně
-  hotové schopnosti (lokálně atomic rename, chmod, chown, symlinky,
+  `rename`, `copy`, `move_entry` a `remove_entry`; `Capabilities` deklarují
+  jen skutečně hotové schopnosti (lokálně atomic rename, chmod, chown, symlinky,
   hardlinky a streamování; resume až v etapě 7).
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
@@ -52,7 +52,7 @@ pro vzdálené backends přinese etapa 6.
 - `LocalBackend` klasifikuje podle `symlink_metadata`, takže symlink zůstává
   symlinkem, přerušený odkaz zůstává viditelný a cíl odkazu nese příznak
   „adresář“ pro navigaci.
-- Zápisové operace (mazání, odkazy, práva) přidají metody do traitu až ve
+- Zápisové operace (odkazy, práva) přidají další metody do traitu až ve
   chvíli, kdy jsou implementované a testované; UI u chybějící schopnosti
   uvede důvod, ne ji tiše obejde. `copy` zapisuje běžný soubor do dočasného
   souboru v cílové složce, adresář do dočasného stromu a symlink jako symlink;
@@ -70,6 +70,14 @@ pro vzdálené backends přinese etapa 6.
   potvrzení a přesun adresáře do sebe (i přes symlinkový alias) se odmítnou
   před zápisem a stejná entita pod jiným jménem se nezkouší přepsat.
   Podrobnosti: ADR-028.
+- `remove_entry(path, recursive)` maže trvale bez koše a bez Undo. Cesta musí
+  mít běžný koncový komponent (prázdná cesta, `/`, `.` a `..` se odmítnou
+  před zásahem); symlink se odstraňuje jen sám bez následování cíle, adresář
+  vyžaduje výslovně `recursive = true` a maže se rekurzivně přes
+  `symlink_metadata`. Chyba nese přesnou cestu. Čistá funkce
+  `core::operation::remove_in_order` volá backend postupně a při první chybě
+  zastaví dávku, takže žádná další položka nezmizí bez vědomí uživatele.
+  Podrobnosti: ADR-029.
 - Vzdálený backend nemusí umět atomický rename, chmod, symlinky ani resume.
 - Přesun mezi backendy = nejprve úspěšné kopírování a ověření, potom odstranění
   zdroje.
@@ -135,6 +143,8 @@ jsou normalizované, viz ADR-015.
   název přejmenování a kopie; existenci cíle a nahrazení řeší backend
   a potvrzovací `confirm_dialog.rs` s přesnou cílovou cestou; přesun
   dialog názvu nepotřebuje, jeho cílem je adresář druhého panelu;
+- `delete_dialog.rs` — čistý model potvrzení trvalého mazání s počtem
+  položek, seznamem přesných cest a příznakem rekurzivního mazání adresáře;
 - `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
   a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
@@ -211,6 +221,17 @@ sebe a kolize se řeší před zápisem nebo potvrzením s přesnou cílovou ces
 `Esc` potvrzení zruší bez změny. Úspěch zavře potvrzení, vyžádá výpis obou
 panelů a zaměří výslednou položku v cílovém panelu. Podrobnosti: ADR-028.
 
+Trvalé mazání (`Delete`, funkce 030 a 032) otevře modální potvrzení
+s počtem položek, jejich přesnými cestami a výslovně zvýrazněným varováním
+pro rekurzivní mazání adresáře; neexistuje koš ani Undo. Označené položky mají
+přednost před aktuální položkou, prázdný panel jen oznámí, že není co mazat.
+`DeleteRequest` nese přesné cílové cesty a příznak rekurze; event loop zavolá
+`FileBackend::remove_entry` přes `core::operation::remove_in_order`, která při
+první chybě zastaví dávku. `Esc` nebo zrušení nic nesmažou, `Ctrl+C` ukončí
+aplikaci bez mazání; potvrzení je vynucené vždy bez ohledu na
+`general.confirm_delete`. Po úspěchu i chybě se panel obnoví, chyba ukáže
+přesnou cestu a že zbývající položky nebyly smazány. Podrobnosti: ADR-029.
+
 Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
 a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta
 stále odpovídá aktuálnímu adresáři panelu. Start načte pracovní adresář do
@@ -234,7 +255,8 @@ ADR-016…ADR-021.
 - Reload je explicitní volání (TUI ho vyvolá při změně souboru): `Changed`,
   `Unchanged`, nebo `FileMissing`. Při jakékoli chybě zůstává aktivní poslední
   úspěšně načtená konfigurace — překlep ani dočasná nepřítomnost souboru nesmí
-  změnit chování, zejména vypnout potvrzení mazání.
+  změnit chování; potvrzení trvalého mazání je vždy vynucené podle `SPEC.md`
+  §6 a hodnota `general.confirm_delete = false` jej nevypíná.
 - Reload mění pouze konfiguraci; obnovení obsahu panelů není jeho součástí
   (funkce 162 a 017).
 

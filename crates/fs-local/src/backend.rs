@@ -136,6 +136,51 @@ impl FileBackend for LocalBackend {
     ) -> Result<PathBuf> {
         crate::move_entry::move_local_entry(source, parent, name, replace)
     }
+
+    fn remove_entry(&self, path: &Path, recursive: bool) -> Result<()> {
+        validate_deletable_path(path)?;
+        let metadata = fs::symlink_metadata(path).map_err(|error| CoreError::io(path, error))?;
+
+        if metadata.file_type().is_dir() {
+            if !recursive {
+                return Err(CoreError::Refused {
+                    reason: format!(
+                        "{} is a directory; recursive deletion was not confirmed",
+                        path.display()
+                    ),
+                });
+            }
+            crate::move_entry::remove_tree(path)
+        } else {
+            // remove_file unlinks symbolic links without following them.
+            fs::remove_file(path).map_err(|error| CoreError::io(path, error))
+        }
+    }
+}
+
+/// Rejects paths that must never be passed to a deletion call.
+///
+/// The final component must be an ordinary name, so `/`, `.`, `..` and empty
+/// paths cannot remove a directory tree by accident. Non-UTF-8 names pass
+/// unchanged because the check only inspects path components.
+fn validate_deletable_path(path: &Path) -> Result<()> {
+    use std::path::Component;
+
+    let valid = path
+        .components()
+        .next_back()
+        .is_some_and(|component| matches!(component, Component::Normal(_)));
+
+    if !valid {
+        return Err(CoreError::Refused {
+            reason: format!(
+                "{} is not a deletable entry path",
+                path.as_os_str().to_string_lossy()
+            ),
+        });
+    }
+
+    Ok(())
 }
 
 /// Reads metadata without following the final symbolic link.
@@ -1346,5 +1391,165 @@ mod tests {
             PathBuf::from("../a.txt")
         );
         no_temp_leftovers(to.path());
+    }
+
+    #[test]
+    fn remove_entry_deletes_a_regular_file() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("gone.txt");
+        fs::write(&file, b"payload").expect("file");
+
+        backend().remove_entry(&file, false).expect("file removal");
+
+        assert!(!file.exists());
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            0,
+            "nothing else may be removed"
+        );
+    }
+
+    #[test]
+    fn remove_entry_deletes_a_non_empty_directory_recursively() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let tree = temp.path().join("tree");
+        let nested = tree.join("sub");
+        fs::create_dir_all(&nested).expect("tree");
+        fs::write(tree.join("a.txt"), b"alpha").expect("a");
+        fs::write(nested.join("b.txt"), b"beta").expect("b");
+        symlink("../a.txt", nested.join("link")).expect("symlink");
+
+        let error = backend()
+            .remove_entry(&tree, false)
+            .expect_err("directory needs explicit recursive confirmation");
+        assert!(matches!(error, CoreError::Refused { .. }));
+        assert!(
+            tree.exists(),
+            "refused deletion must not touch the directory"
+        );
+        assert_eq!(fs::read(tree.join("a.txt")).expect("a"), b"alpha");
+
+        backend()
+            .remove_entry(&tree, true)
+            .expect("recursive removal");
+
+        assert!(!tree.exists());
+        assert_eq!(fs::read_dir(temp.path()).expect("listing").count(), 0);
+    }
+
+    #[test]
+    fn remove_entry_unlinks_symbolic_links_without_following_them() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside).expect("outside");
+        let keep = outside.join("keep.txt");
+        fs::write(&keep, b"keep").expect("keep");
+        let tree = temp.path().join("tree");
+        fs::create_dir(&tree).expect("tree");
+        symlink(&outside, tree.join("link-to-outside")).expect("symlink in tree");
+        let top_link = temp.path().join("top-link");
+        symlink(&outside, &top_link).expect("top link");
+
+        backend()
+            .remove_entry(&top_link, false)
+            .expect("top symlink removal");
+        assert!(!top_link.exists(), "the link itself must be gone");
+        assert_eq!(fs::read(&keep).expect("keep"), b"keep");
+
+        backend()
+            .remove_entry(&tree, true)
+            .expect("recursive tree removal");
+        assert!(!tree.exists());
+        assert!(outside.exists(), "symlink target must survive");
+        assert_eq!(fs::read(&keep).expect("keep"), b"keep");
+    }
+
+    #[test]
+    fn remove_entry_refuses_root_and_non_entry_paths() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let keep = temp.path().join("keep.txt");
+        fs::write(&keep, b"keep").expect("keep");
+
+        for path in [
+            Path::new(""),
+            Path::new("/"),
+            Path::new("."),
+            Path::new(".."),
+            &temp.path().join(".."),
+        ] {
+            let error = backend()
+                .remove_entry(path, true)
+                .expect_err("unsafe path must be refused");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "path {path:?}: unexpected error {error:?}"
+            );
+        }
+        assert_eq!(fs::read(&keep).expect("keep"), b"keep");
+    }
+
+    #[test]
+    fn remove_entry_reports_a_missing_target_with_its_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let missing = temp.path().join("missing.txt");
+
+        let error = backend()
+            .remove_entry(&missing, false)
+            .expect_err("missing target must fail");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn remove_entry_reports_permission_denied_with_the_exact_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).expect("locked dir");
+        let file = locked.join("keep.txt");
+        fs::write(&file, b"keep").expect("file");
+        fs::set_permissions(&locked, Permissions::from_mode(0o500)).expect("chmod");
+
+        // CAP_DAC_OVERRIDE (for example as root) bypasses the check.
+        if fs::write(locked.join("probe"), b"").is_ok() {
+            fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+            return;
+        }
+
+        let error = backend()
+            .remove_entry(&file, false)
+            .expect_err("removal must fail");
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("restore");
+
+        match error {
+            CoreError::Io {
+                path,
+                source: cause,
+            } => {
+                assert_eq!(path, file);
+                assert_eq!(cause.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(file.exists(), "failed removal must keep the file");
+    }
+
+    #[test]
+    fn remove_entry_handles_a_non_utf8_name() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let name = OsString::from_vec(b"bad-\xff.bin".to_vec());
+        let path = temp.path().join(&name);
+        fs::write(&path, b"x").expect("non-UTF-8 file");
+
+        backend()
+            .remove_entry(&path, false)
+            .expect("non-UTF-8 removal");
+
+        assert!(!path.exists());
     }
 }

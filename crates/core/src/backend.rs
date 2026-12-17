@@ -229,6 +229,15 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
         name: &OsStr,
         replace: bool,
     ) -> Result<PathBuf>;
+
+    /// Permanently removes `path`.
+    ///
+    /// A symbolic link is removed itself, never its target. A directory is
+    /// removed recursively, including all contents, only when
+    /// `recursive == true`; otherwise the backend refuses before touching
+    /// anything. There is no trash and no undo. Invalid or root paths are
+    /// refused before any filesystem change.
+    fn remove_entry(&self, path: &Path, recursive: bool) -> Result<()>;
 }
 
 #[cfg(test)]

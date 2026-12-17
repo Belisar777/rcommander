@@ -148,8 +148,8 @@ fn non_interactive_notice() -> String {
          The interactive interface needs a terminal. Standard output is not a\n\
          terminal, so the TUI was not started; no escape sequences were written.\n\n\
          Local browsing, selection, directory and file creation, renaming,\n\
-         copying and moving are available in the terminal UI. Opening files\n\
-         via GIO and deletion are still in progress.\n\n\
+         copying, moving and permanent deletion are available in the terminal\n\
+         UI. Opening files via GIO and further operations are still in progress.\n\n\
          Run 'rcommander --help' for available options.\n\
          See TASKS.md and PROGRESS.md for the current stage.\n",
         cli::version_text()

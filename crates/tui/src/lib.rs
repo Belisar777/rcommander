@@ -9,8 +9,8 @@
 //! favorite directories, a file information overlay, a fuzzy command palette
 //! and a configuration dialog. Stage 2 adds real directory listings through
 //! `FileBackend`, `Enter` navigation, mask/regex selection, safe creation of
-//! directories and empty files, renaming, copying and moving. Remaining file
-//! mutations and dialogs arrive later.
+//! directories and empty files, renaming, copying, moving and permanent
+//! deletion. Remaining file mutations and dialogs arrive later.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
@@ -36,6 +36,7 @@ pub mod config_dialog;
 pub mod confirm_dialog;
 pub mod copy_dialog;
 pub mod create_dialog;
+pub mod delete_dialog;
 pub mod geometry;
 pub mod history;
 pub mod info;
@@ -48,12 +49,14 @@ pub mod theme;
 pub mod ui;
 
 pub use app::{
-    App, CopyRequest, CreateRequest, FavoriteDirectory, MoveRequest, RenameRequest, ShellOptions,
+    App, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory, MoveRequest, RenameRequest,
+    ShellOptions,
 };
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use confirm_dialog::ConfirmDialog;
 pub use copy_dialog::CopyDialog;
 pub use create_dialog::{CreateDialog, CreateKind};
+pub use delete_dialog::{DeleteDialog, DeleteTarget};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
@@ -141,6 +144,7 @@ fn event_loop(
         run_pending_rename(&mut app, backend);
         run_pending_copy(&mut app, backend);
         run_pending_move(&mut app, backend);
+        run_pending_delete(&mut app, backend);
         load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
@@ -187,6 +191,13 @@ fn event_loop(
                 if app.create_dialog_open() {
                     if let Some(input) = input::filter_input(key) {
                         app.handle_create_input(input);
+                    }
+                    continue;
+                }
+
+                if app.delete_dialog_open() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_delete_input(input);
                     }
                     continue;
                 }
@@ -282,6 +293,22 @@ fn run_pending_move(app: &mut App, backend: &dyn FileBackend) {
         request.replace,
     );
     app.finish_move(&request, result);
+}
+
+/// Performs a validated permanent-deletion request and reports the result.
+///
+/// Targets are removed in order and the first failure stops the batch, so no
+/// later entry disappears without the user's knowledge. Every backend error
+/// carries the exact path that failed.
+fn run_pending_delete(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_delete_request() else {
+        return;
+    };
+
+    let result = rcommander_core::operation::remove_in_order(&request.targets, |target| {
+        backend.remove_entry(&target.path, target.recursive)
+    });
+    app.finish_delete(&request, result);
 }
 
 /// Loads directories requested by the application state.
@@ -712,5 +739,227 @@ mod tests {
             b"keep"
         );
         assert!(!nested.join("tree").exists(), "no target may be written");
+    }
+
+    #[test]
+    fn pending_delete_removes_a_file_and_refreshes_the_panel() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("gone.txt");
+        std::fs::write(&file, b"payload").expect("file");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "gone.txt");
+
+        app.handle_action(rcommander_config::Action::Delete);
+        assert!(app.delete_dialog_open());
+        app.handle_delete_input(FilterInput::Confirm);
+        run_pending_delete(&mut app, &backend);
+
+        assert!(!file.exists(), "confirmed file must be deleted");
+        assert!(!app.delete_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Permanently deleted")),
+            "notice: {:?}",
+            app.notice()
+        );
+        load_pending_listings(&mut app, &backend);
+        assert!(
+            app.panel(panel::PanelId::Left)
+                .entries()
+                .iter()
+                .all(|entry| entry.name != "gone.txt"),
+            "panel must refresh after deletion"
+        );
+    }
+
+    #[test]
+    fn pending_delete_removes_a_non_empty_directory_without_following_links() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let tree = temp.path().join("tree");
+        let nested = tree.join("sub");
+        std::fs::create_dir_all(&nested).expect("tree");
+        std::fs::write(tree.join("a.txt"), b"alpha").expect("a");
+        std::fs::write(nested.join("b.txt"), b"beta").expect("b");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir(&outside).expect("outside");
+        let keep = outside.join("keep.txt");
+        std::fs::write(&keep, b"keep").expect("keep");
+        std::os::unix::fs::symlink(&outside, tree.join("link")).expect("link");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "tree");
+
+        app.handle_action(rcommander_config::Action::Delete);
+        let dialog = app.delete_dialog().expect("delete dialog");
+        assert!(
+            dialog.recursive(),
+            "directory needs explicit recursive warning"
+        );
+        app.handle_delete_input(FilterInput::Confirm);
+        run_pending_delete(&mut app, &backend);
+
+        assert!(!tree.exists(), "confirmed directory tree must be gone");
+        assert!(outside.exists(), "symlink target must survive");
+        assert_eq!(std::fs::read(&keep).expect("keep"), b"keep");
+    }
+
+    #[test]
+    fn pending_delete_removes_marked_entries_including_non_utf8() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let a = temp.path().join("a.txt");
+        let c = temp.path().join("c.txt");
+        let keep = temp.path().join("keep.txt");
+        let non_utf8 = temp
+            .path()
+            .join(OsString::from_vec(b"bad-\xff.bin".to_vec()));
+        for path in [&a, &c, &keep, &non_utf8] {
+            std::fs::write(path, b"x").expect("file");
+        }
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        for path in [&a, &c, &non_utf8] {
+            let index = app
+                .panel(panel::PanelId::Left)
+                .visible_entries(true)
+                .iter()
+                .position(|entry| &entry.path == path)
+                .unwrap_or_else(|| panic!("entry {} not listed", path.display()));
+            app.panel_mut(panel::PanelId::Left).set_cursor(index, true);
+            app.panel_mut(panel::PanelId::Left).toggle_mark(true);
+        }
+
+        app.handle_action(rcommander_config::Action::Delete);
+        assert_eq!(app.delete_dialog().expect("dialog").count(), 3);
+        app.handle_delete_input(FilterInput::Confirm);
+        run_pending_delete(&mut app, &backend);
+
+        assert!(!a.exists());
+        assert!(!c.exists());
+        assert!(!non_utf8.exists());
+        assert!(keep.exists(), "unmarked entry must remain");
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Permanently deleted 3 items")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn pending_delete_escape_cancels_without_deleting() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("keep.txt");
+        std::fs::write(&file, b"keep").expect("file");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "keep.txt");
+
+        app.handle_action(rcommander_config::Action::Delete);
+        let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let input = input::filter_input(escape).expect("Esc is a filter input");
+        assert_eq!(input, FilterInput::Cancel);
+        app.handle_delete_input(input);
+        run_pending_delete(&mut app, &backend);
+
+        assert!(file.exists(), "Esc must leave the file untouched");
+        assert!(!app.delete_dialog_open());
+        assert!(app.take_delete_request().is_none());
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn control_c_during_delete_confirmation_quits_without_deleting() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("keep.txt");
+        std::fs::write(&file, b"keep").expect("file");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "keep.txt");
+        app.handle_action(rcommander_config::Action::Delete);
+
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(is_force_quit(&ctrl_c));
+        app.quit();
+        run_pending_delete(&mut app, &backend);
+
+        assert!(file.exists(), "Ctrl+C must leave the file untouched");
+        assert!(app.take_delete_request().is_none());
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn pending_delete_stops_at_permission_error_and_keeps_later_targets() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let first = temp.path().join("a.txt");
+        let locked = temp.path().join("locked");
+        let keep = locked.join("keep.txt");
+        let last = temp.path().join("z.txt");
+        std::fs::write(&first, b"a").expect("first");
+        std::fs::create_dir(&locked).expect("locked");
+        std::fs::write(&keep, b"keep").expect("keep");
+        std::fs::write(&last, b"z").expect("last");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        for name in ["a.txt", "locked", "z.txt"] {
+            select_entry(&mut app, name);
+            app.panel_mut(panel::PanelId::Left).toggle_mark(true);
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+            .expect("remove read permission");
+
+        // CAP_DAC_OVERRIDE (for example as root) bypasses the check.
+        if std::fs::read_dir(&locked).is_ok() {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700))
+                .expect("restore");
+            return;
+        }
+
+        app.handle_action(rcommander_config::Action::Delete);
+        assert_eq!(app.delete_dialog().expect("dialog").count(), 3);
+        app.handle_delete_input(FilterInput::Confirm);
+        run_pending_delete(&mut app, &backend);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("restore");
+
+        assert!(!first.exists(), "entries before the failure were removed");
+        assert!(locked.exists(), "failed directory must stay");
+        assert_eq!(std::fs::read(&keep).expect("keep"), b"keep");
+        assert!(
+            last.exists(),
+            "later target must not be deleted after a failure"
+        );
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Deletion stopped")
+                    && notice.contains(&locked.display().to_string())
+                    && notice.contains("Remaining entries were not deleted")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn pending_delete_with_an_empty_panel_deletes_nothing() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+
+        app.handle_action(rcommander_config::Action::Delete);
+        run_pending_delete(&mut app, &backend);
+
+        assert!(!app.delete_dialog_open());
+        assert!(app.take_delete_request().is_none());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("no entry to delete")),
+            "notice: {:?}",
+            app.notice()
+        );
     }
 }

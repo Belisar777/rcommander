@@ -820,3 +820,65 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   a fokus cíle, chyba oprávnění, modalita, vymezení přes `LocalBackend`
   včetně symlinkového aliasu); testy `rcommander-config` (vazba `Alt+P`,
   konflikt s názvem pole `keybindings.move`, příklad konfigurace).
+
+## ADR-029 — Trvalé mazání s přesným potvrzením a zastavením při první chybě
+
+- **Datum:** 2026-12-17
+- **Stav:** přijato
+- **Kontext:** E2-T08 (funkce 030, 032) přidává trvalé mazání souborů
+  i neprázdných adresářů. `SPEC.md` §6 vyžaduje vždy potvrzení počtu položek
+  a přesného cíle, výslovné zvýraznění rekurzivního mazání a trvalost bez koše
+  a bez Undo. Rekurzivní mazání nesmí následovat symlinky mimo mazaný strom
+  a selhání uprostřed dávky nesmí tiše pokračovat dalšími položkami.
+- **Rozhodnutí:** `FileBackend` dostává `remove_entry(path, recursive)`.
+  `LocalBackend` nejprve odmítne cesty bez běžného koncového komponentu
+  (prázdnou cestu, `/`, `.`, `..`) ještě před zásahem; přes `symlink_metadata`
+  rozliší adresář od souboru či symlinku. Symlink se odstraňuje jen sám
+  (`remove_file` bez následování cíle); adresář vyžaduje `recursive = true`,
+  jinak backend vrátí `Refused` bez změny. Rekurzivní mazání používá
+  `remove_tree`, který čte adresář přes `symlink_metadata` a každý symlink
+  odstraní jen jako odkaz; chyby jsou `CoreError::Io` s přesnou cestou.
+  Core v `operation.rs` drží čistou funkci `remove_in_order(targets, remove)`,
+  která položky maže v pořadí, vrací počet smazaných a při první chybě
+  okamžitě skončí, takže pozdější položky zůstanou nedotčené.
+  TUI přidává akci `Action::Delete` s výchozí vazbou `Delete`
+  (konfigurovatelnou jako `keybindings.delete`, bez F1–F10), která je
+  dostupná i z příkazové palety. Označené položky mají přednost před aktuální
+  položkou; cíle seřadí podle přesné `PathBuf` cesty, prázdný panel jen
+  oznámí, že není co mazat. `DeleteDialog` nese počet, přesné cíle a příznak
+  rekurze; render používá varovný styl (`Theme::danger_style()` – tučně
+  červeně, při `NO_COLOR` tučně), vypíše „Permanently delete N item(s)“,
+  přesné cesty, výslovné upozornění „No trash and no Undo are available.“
+  a při adresáři zvýrazněný řádek `RECURSIVE DELETE`. Potvrzení `Enter`
+  vytvoří `DeleteRequest`; `run_pending_delete` zavolá `remove_in_order`
+  s backendem. `Esc`, zrušení i `Ctrl+C` při otevřeném dialogu nic nesmažou
+  (`Ctrl+C` ukončí aplikaci před modálním zpracováním). Potvrzení je vždy
+  vynucené podle `SPEC.md` §6 i při `general.confirm_delete = false`; pole
+  zůstává ve schématu kvůli zpětné kompatibilitě, ale nemůže bezpečnost
+  vypnout. Po úspěchu i chybě se panel obnoví; úspěch ohlásí počet (u jedné
+  položky přesnou cestu), chyba cestu selhání a že zbývající položky nebyly
+  smazány. Žádný koš ani Undo krok neexistuje.
+- **Důvod:** Kontrola koncového komponentu a symlinků chrání před omylem
+  smazaným kořenem nebo cílem odkazu. Zastavení při první chybě nechává
+  uživateli přesný obraz stavu a přesnou cestu k nápravě; čistá orchestrátorka
+  v core umožňuje tento invariant testovat bez souborového systému. Vždy
+  vynucené potvrzení odpovídá doslovnému požadavku specifikace a zabraňuje
+  tichému vypnutí bezpečnostní pojistky konfigurací.
+- **Důsledky:** `FileBackend` má novou povinnou metodu `remove_entry`; každý
+  další backend ji musí implementovat nebo poctivě vrátit `Unsupported`.
+  Rekurzivní mazání je v etapě 2 synchronní v event loopu (dlouhé operace
+  dostane fronta etapy 7). Při selhání uvnitř stromu mohou být již dříve
+  smazané položky nenávratně pryč; chyba však nese přesnou cestu a další cíle
+  dávky se nemažou. `general.confirm_delete = false` se přijímá kvůli
+  kompatibilitě schématu, ale nemá bezpečnostní účinek.
+- **Ověření:** Testy `rcommander-core` (`remove_in_order`: pořadí a počet,
+  zastavení při první chybě bez dotčení dalších položek, prázdný seznam);
+  testy `rcommander-fs-local` (soubor, neprázdný adresář jen s rekurzí,
+  symlinky bez následování cíle, odmítnutí `/`, `.`, `..` a prázdné cesty,
+  chybějící cíl s cestou, chyba oprávnění s přesnou cestou, non-UTF-8 název);
+  testy `rcommander-tui` (dialog, potvrzení, zvýrazněné rekurzivní varování,
+  označené položky, prázdný panel, zrušení, `Esc`, `Ctrl+C`, úspěch, refresh,
+  chyba uprostřed dávky se zastavením, vynucené potvrzení při
+  `confirm_delete = false`, modalita, vykreslení); testy `rcommander-config`
+  (vazba `Delete`, konflikt s polem `keybindings.delete`, příklad konfigurace,
+  počet vazeb).

@@ -2,13 +2,14 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 2 — Lokální soubory (E2-T01…E2-T07 hotové; E2-T08 čeká na
+- **Etapa:** 2 — Lokální soubory (E2-T01…E2-T08 hotové; E2-T09 čeká na
   schválení pokračování).
-- **Poslední dokončený úkol:** E2-T07 — přesun souborů a adresářů
-  (funkce 024, 049); E2-T06 — kopírování souborů a adresářů
+- **Poslední dokončený úkol:** E2-T08 — trvalé mazání s potvrzením
+  (funkce 030, 032); předtím E2-T07 — přesun souborů a adresářů
+  (funkce 024, 049), E2-T06 — kopírování souborů a adresářů
   (funkce 023, 041, 049) a E2-T05 — přejmenování s kontrolou kolizí
-  (funkce 025, 049) jsou dokončené včetně TUI napojení.
-- **Další úkol:** E2-T08 — trvalé mazání s potvrzením (funkce 030, 032),
+  (funkce 025, 049) včetně TUI napojení.
+- **Další úkol:** E2-T09 — symbolické a pevné odkazy (funkce 041, 042),
   po schválení uživatelem.
 - **Stav etapy:** panely vypisují skutečný adresář, navigují `Enter`/
   `Backspace`, historie a oblíbené obnovují výpis, označovat lze i dávkově
@@ -19,8 +20,12 @@
   panelu do adresáře druhého panelu: v rámci jednoho systému atomickým
   rename, mezi systémy nejprve ověřenou kopií a teprve potom odstraněním
   zdroje; kolize a přesun adresáře do sebe jsou odmítnuty před zápisem.
-  Otevírání souborů přes GIO (202) a mazání patří do následujících úkolů.
-  Etapa 1 zůstává uzavřená, funkce 158 je **Neimplementovat** (ADR-022).
+  Trvalé mazání (`Delete`) vždy ukáže počet položek a přesné cíle, zvýrazní
+  rekurzivní mazání adresáře, nabízí koš ani Undo, při odmítnutí, `Esc` nebo
+  `Ctrl+C` nic nesmaže a dávku při první chybě zastaví s přesnou cestou.
+  Otevírání souborů přes GIO (202) a další zápisy etapy 2 patří do
+  následujících úkolů. Etapa 1 zůstává uzavřená, funkce 158 je
+  **Neimplementovat** (ADR-022).
 
 ## 2. Dokončeno
 
@@ -60,19 +65,19 @@
 | E2-T05 | Přejmenování s kontrolou kolizí (funkce 025, 049): `FileBackend::rename` s `renameat2(RENAME_NOREPLACE)` bez potvrzení a `rename` po potvrzení, `RenameDialog`/`RenameRequest` vedené event loopem, potvrzovací dialog s přesnou cílovou cestou, odmítnutí nic nezmění a úspěch obnoví panel s fokusem na výsledek; výchozí vazba `Ctrl+R`. |
 | E2-T06 | Kopírování souborů a adresářů (funkce 023, 041, 049): `FileBackend::copy` a `LocalBackend::copy` zapisují soubor do dočasného souboru v cílové složce, adresář rekurzivně do dočasného stromu a symlink jako symlink; zachovávají práva a časy, odmítají kopii adresáře do sebe (i přes symlink), při chybě uklidí dočasná data a nechají cíl nedotčen; kolize vyžaduje potvrzení, jinak `RENAME_NOREPLACE`; `CopyDialog`/`CopyRequest`, potvrzovací overlay, vykreslení, výchozí vazba `Alt+D`. |
 | E2-T07 | Přesun souborů a adresářů (funkce 024, 049): `FileBackend::move_entry` a `LocalBackend` používají v rámci jednoho systému `renameat2(RENAME_NOREPLACE)`/`rename`, při `EXDEV` čistou orchestratorku `core::operation::move_with_copy_fallback`, bezpečnou kopii, rekurzivní ověření stromu (jména, typy, velikosti, symlinky) a teprve potom odstranění zdroje bez následování symlinků; kolize, stejná entita pod jiným jménem a přesun adresáře do sebe (i přes symlinkový alias) se odmítnou před zápisem; `MoveRequest`/`MoveConfirmation` přesouvají položku aktivního panelu do druhého panelu, potvrzovací overlay ukáže přesnou cílovou cestu, úspěch obnoví oba panely s fokusem cíle, výchozí vazba `Alt+P`. |
+| E2-T08 | Trvalé mazání s potvrzením (funkce 030, 032): `FileBackend::remove_entry` a `LocalBackend` odmítnou kořen/`.`/`..`/prázdnou cestu před zásahem, symlink odstraní jen sám, adresář jen s výslovně potvrzenou rekurzí bez následování symlinků a chybu vrátí s přesnou cestou; `core::operation::remove_in_order` maže v pořadí a při první chybě zastaví dávku; `DeleteDialog` vypíše počet a přesné cíle, zvýrazní rekurzivní mazání a nabízí jen trvalé potvrzení bez koše a Undo; `Action::Delete` (`Delete`, konfigurovatelné) s předností označených položek, prázdným výběrem bez akce, obnovením panelu a hlášením přesné chyby; potvrzení vynucené i při `general.confirm_delete = false`. |
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
 E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
 E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`,
 E2-T02 `290bfdf`, E2-T03 `ddc2594`, E2-T04 `6fe22e2`, E2-T05 `964a611`,
-E2-T06 `2344e2a` (spolu s TUI napojením E2-T05).
+E2-T06 `2344e2a` (spolu s TUI napojením E2-T05), E2-T07 `da425c0`.
 
 ## 3. Rozpracováno
 
-Žádný úkol není rozpracovaný. E2-T07 je dokončený a ověřený; změny jsou
-v pracovním stromu připravené k commitu (E2-T05 a E2-T06 jsou commitnuté
-v `2344e2a`).
+Žádný úkol není rozpracovaný. E2-T08 je dokončený a ověřený; změny jsou
+v pracovním stromu připravené k commitu (E2-T07 je commitnutý v `da425c0`).
 
 ## 4. Výsledky posledních testů
 
@@ -88,8 +93,35 @@ s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **449 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **482 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
+
+Nové testy E2-T08:
+
+- `crates/core/src/operation.rs`: pořadí mazání a počet smazaných, zastavení
+  při první chybě bez dotčení dalších položek, prázdný seznam;
+- `crates/fs-local/src/backend.rs`: smazání souboru, neprázdného adresáře
+  jen s výslovnou rekurzí, symlinků bez následování cíle (shora i uvnitř
+  stromu), odmítnutí `/`, `.`, `..`, prázdné a nadřazené cesty, chybějící
+  cíl s přesnou cestou, chyba oprávnění s přesnou cestou (s přeskočením při
+  `CAP_DAC_OVERRIDE`) a non-UTF-8 název;
+- `crates/tui/src/delete_dialog.rs`: počet, přesné cíle, příznak rekurze,
+  titulek pro jednu i více položek;
+- `crates/tui/src/app.rs`: potvrzení pro aktuální soubor i adresář, přednost
+  označených položek seřazených podle cesty, prázdný panel bez požadavku,
+  zrušení bez změny, úspěch s cestou i počtem a refreshem panelu, chyba
+  s přesnou cestou a hláškou o nesmazaných zbývajících položkách, vynucené
+  potvrzení i při `confirm_delete = false`, modalita vůči akcím i myši;
+- `crates/tui/src/ui.rs`: vykreslení počtu, přesného cíle, varování o absenci
+  koše a Undo, zvýrazněné rekurzivní varování a oznámení po zrušení;
+- `crates/tui/src/theme.rs`: `danger_style` tučně červeně a tučně bez barev;
+- `crates/tui/src/lib.rs`: mazání souboru a neprázdného adresáře se symlinkem
+  přes `LocalBackend`, označené položky včetně non-UTF-8, `Esc` a `Ctrl+C`
+  bez mazání, zastavení dávky při chybě oprávnění s přesnou cestou
+  a nedotčenými pozdějšími položkami, prázdný panel;
+- `crates/config`: akce `Delete`, výchozí vazba `Delete`, konflikt hlášený
+  s polem `keybindings.delete`, počet vazeb 29 a klíč `delete`
+  v `config.example.toml`.
 
 Nové testy E2-T07:
 

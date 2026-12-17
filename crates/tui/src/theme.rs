@@ -133,6 +133,17 @@ impl Theme {
             Style::new()
         }
     }
+
+    /// Emphasized warning style for irreversible actions.
+    #[must_use]
+    pub fn danger_style(self) -> Style {
+        let style = Style::new().add_modifier(Modifier::BOLD);
+        if self.colors_enabled {
+            style.fg(Color::Red)
+        } else {
+            style
+        }
+    }
 }
 
 impl Default for Theme {
@@ -254,6 +265,17 @@ mod tests {
 
         assert_eq!(style.fg, None);
         assert!(style.add_modifier.is_empty());
+    }
+
+    #[test]
+    fn danger_style_is_bold_red_with_colors_and_bold_without() {
+        let colored = Theme::new(true).danger_style();
+        assert_eq!(colored.fg, Some(Color::Red));
+        assert!(colored.add_modifier.contains(Modifier::BOLD));
+
+        let plain = Theme::new(false).danger_style();
+        assert_eq!(plain.fg, None);
+        assert!(plain.add_modifier.contains(Modifier::BOLD));
     }
 
     #[test]

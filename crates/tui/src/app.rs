@@ -1,5 +1,6 @@
 //! Application state for the two-panel shell (features 001, 002, 003, 004,
-//! 006, 007, 008, 009, 012, 013, 016, 020, 023, 024, 025, 026, 027, 164).
+//! 006, 007, 008, 009, 012, 013, 016, 020, 023, 024, 025, 026, 027, 030, 032,
+//! 164).
 //!
 //! State is kept independent of the terminal so navigation, marking, sorting,
 //! quick filtering, history, favorites, file information, the command palette,
@@ -20,6 +21,7 @@ use crate::config_dialog::{ChangeDirection, ConfigDialog};
 use crate::confirm_dialog::ConfirmDialog;
 use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::{CreateDialog, CreateKind};
+use crate::delete_dialog::{DeleteDialog, DeleteTarget};
 use crate::geometry;
 use crate::info::FileInfo;
 use crate::input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
@@ -124,6 +126,23 @@ impl MoveRequest {
     }
 }
 
+/// A validated request to permanently delete one or more exact paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteRequest {
+    /// Panel whose entries are being deleted.
+    pub panel: PanelId,
+    /// Exact targets in deletion order.
+    pub targets: Vec<DeleteTarget>,
+}
+
+impl DeleteRequest {
+    /// Number of items in the batch.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.targets.len()
+    }
+}
+
 impl RenameRequest {
     /// Target path next to the source.
     #[must_use]
@@ -208,6 +227,8 @@ pub struct App {
     selection_dialog: Option<SelectionDialog>,
     create_dialog: Option<CreateDialog>,
     pending_create: Option<CreateRequest>,
+    delete_dialog: Option<DeleteDialog>,
+    pending_delete: Option<DeleteRequest>,
     rename_dialog: Option<RenameDialog>,
     copy_dialog: Option<CopyDialog>,
     pending_rename: Option<RenameRequest>,
@@ -268,6 +289,8 @@ impl App {
             selection_dialog: None,
             create_dialog: None,
             pending_create: None,
+            delete_dialog: None,
+            pending_delete: None,
             rename_dialog: None,
             copy_dialog: None,
             pending_rename: None,
@@ -404,6 +427,24 @@ impl App {
     #[must_use]
     pub fn take_create_request(&mut self) -> Option<CreateRequest> {
         self.pending_create.take()
+    }
+
+    /// Open permanent-deletion confirmation, if any (features 030 and 032).
+    #[must_use]
+    pub fn delete_dialog(&self) -> Option<&DeleteDialog> {
+        self.delete_dialog.as_ref()
+    }
+
+    /// True while permanent-deletion confirmation owns the keyboard.
+    #[must_use]
+    pub fn delete_dialog_open(&self) -> bool {
+        self.delete_dialog.is_some()
+    }
+
+    /// Takes the pending deletion request for the event loop.
+    #[must_use]
+    pub fn take_delete_request(&mut self) -> Option<DeleteRequest> {
+        self.pending_delete.take()
     }
 
     /// Open rename dialog, if any (feature 025).
@@ -654,6 +695,13 @@ impl App {
             return;
         }
 
+        if self.delete_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_delete_dialog();
+            }
+            return;
+        }
+
         if self.rename_confirm.is_some() {
             if matches!(action, Action::Cancel) {
                 self.cancel_rename_confirmation();
@@ -721,6 +769,7 @@ impl App {
             Action::Rename => self.open_rename_dialog(),
             Action::Copy => self.open_copy_dialog(),
             Action::Move => self.start_move(),
+            Action::Delete => self.start_delete(),
             Action::Cancel => self.quit(),
         }
     }
@@ -1025,6 +1074,49 @@ impl App {
         self.notice = None;
     }
 
+    fn start_delete(&mut self) {
+        let show_hidden = self.show_hidden;
+        let targets: Vec<DeleteTarget> = {
+            let panel = &self.panels[self.active_panel.index()];
+            if panel.marked_count() > 0 {
+                panel
+                    .marked_paths()
+                    .map(|path| {
+                        let recursive = panel
+                            .entries()
+                            .iter()
+                            .find(|entry| entry.path == path)
+                            .is_some_and(|entry| entry.kind == EntryKind::Directory);
+                        DeleteTarget::new(path.to_path_buf(), recursive)
+                    })
+                    .collect()
+            } else {
+                panel
+                    .current_entry(show_hidden)
+                    .map(|entry| {
+                        DeleteTarget::new(entry.path.clone(), entry.kind == EntryKind::Directory)
+                    })
+                    .into_iter()
+                    .collect()
+            }
+        };
+
+        if targets.is_empty() {
+            self.set_notice("There is no entry to delete.");
+            return;
+        }
+
+        self.delete_dialog = Some(DeleteDialog::new(targets));
+        self.pending_delete = None;
+        self.notice = None;
+    }
+
+    fn cancel_delete_dialog(&mut self) {
+        self.delete_dialog = None;
+        self.pending_delete = None;
+        self.notice = Some("Deletion cancelled; nothing was deleted.".to_owned());
+    }
+
     fn cancel_rename_dialog(&mut self) {
         self.rename_dialog = None;
         self.pending_rename = None;
@@ -1120,6 +1212,29 @@ impl App {
         true
     }
 
+    /// Applies one permanent-deletion confirmation keystroke.
+    ///
+    /// Returns false when no deletion confirmation is open, so the caller can
+    /// fall back to the configured keymap. Enter submits the exact pending
+    /// targets to the event loop; Esc or Cancel closes the dialog without
+    /// deleting anything.
+    pub fn handle_delete_input(&mut self, input: FilterInput) -> bool {
+        if self.delete_dialog.is_none() {
+            return false;
+        }
+        if self.pending_delete.is_some() {
+            return true;
+        }
+
+        match input {
+            FilterInput::Confirm => self.submit_delete(),
+            FilterInput::Cancel => self.cancel_delete_dialog(),
+            FilterInput::Char(_) | FilterInput::Backspace => {}
+        }
+
+        true
+    }
+
     /// Applies one keystroke while a replacement confirmation is open.
     ///
     /// Returns false when no confirmation is open. Enter runs the pending
@@ -1154,6 +1269,24 @@ impl App {
         }
 
         true
+    }
+
+    fn submit_delete(&mut self) {
+        if self.pending_delete.is_some() {
+            return;
+        }
+        let Some(dialog) = self.delete_dialog.as_ref() else {
+            return;
+        };
+        if dialog.is_empty() {
+            self.cancel_delete_dialog();
+            return;
+        }
+        self.pending_delete = Some(DeleteRequest {
+            panel: self.active_panel,
+            targets: dialog.targets().to_vec(),
+        });
+        self.notice = None;
     }
 
     fn submit_rename(&mut self) {
@@ -1349,6 +1482,34 @@ impl App {
         }
     }
 
+    /// Applies the backend result of a pending permanent deletion.
+    ///
+    /// The confirmation closes in both cases and the panel reloads so a
+    /// partial failure shows exactly what remains. Success reports the count
+    /// (and the exact path for a single item); failure keeps the backend
+    /// error with its path and states that remaining entries were not
+    /// deleted. No trash or Undo step exists.
+    pub fn finish_delete(&mut self, request: &DeleteRequest, result: Result<usize>) {
+        self.pending_delete = None;
+        self.delete_dialog = None;
+        self.panels[request.panel.index()].request_reload();
+
+        match result {
+            Ok(count) => {
+                let notice = match request.targets.as_slice() {
+                    [only] => format!("Permanently deleted {}.", only.path.display()),
+                    _ => format!("Permanently deleted {count} items."),
+                };
+                self.notice = Some(notice);
+            }
+            Err(error) => {
+                self.notice = Some(format!(
+                    "Deletion stopped: {error}. Remaining entries were not deleted."
+                ));
+            }
+        }
+    }
+
     /// Starts typing into the quick filter of the active panel.
     pub fn start_filter(&mut self) {
         if self.favorites_open
@@ -1357,6 +1518,7 @@ impl App {
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
             || self.create_dialog.is_some()
+            || self.delete_dialog.is_some()
             || self.rename_dialog.is_some()
             || self.copy_dialog.is_some()
             || self.confirm_open()
@@ -1445,6 +1607,7 @@ impl App {
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
             || self.create_dialog.is_some()
+            || self.delete_dialog.is_some()
             || self.rename_dialog.is_some()
             || self.copy_dialog.is_some()
             || self.confirm_open()
@@ -4069,5 +4232,244 @@ mod tests {
         app.handle_action(Action::Cancel);
         assert!(!app.move_confirm_open());
         assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn delete_dialog_submits_a_request_for_the_current_file() {
+        let mut app = app_with_selected_file("/dir", "gone.txt");
+
+        app.handle_action(Action::Delete);
+
+        assert!(app.delete_dialog_open());
+        let dialog = app.delete_dialog().expect("delete dialog");
+        assert_eq!(dialog.count(), 1);
+        assert!(!dialog.recursive());
+        assert_eq!(dialog.targets()[0].path, PathBuf::from("/dir/gone.txt"));
+        assert!(!dialog.targets()[0].recursive);
+        assert_eq!(dialog.title(), "Permanently delete 1 item?");
+
+        app.handle_delete_input(FilterInput::Confirm);
+
+        let request = app.take_delete_request().expect("delete request");
+        assert_eq!(request.panel, PanelId::Left);
+        assert_eq!(request.count(), 1);
+        assert_eq!(request.targets[0].path, PathBuf::from("/dir/gone.txt"));
+        assert!(!request.targets[0].recursive);
+        assert!(app.delete_dialog_open(), "dialog waits for the backend");
+        assert!(app.take_delete_request().is_none());
+    }
+
+    #[test]
+    fn delete_dialog_marks_directories_as_recursive() {
+        let mut app = App::new();
+        app.start_both(Path::new("/dir"));
+        let _ = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "tree",
+            EntryKind::Directory,
+            "/dir/tree",
+        )]);
+
+        app.handle_action(Action::Delete);
+
+        let dialog = app.delete_dialog().expect("delete dialog");
+        assert!(dialog.recursive());
+        assert!(dialog.targets()[0].recursive);
+        app.handle_delete_input(FilterInput::Confirm);
+        let request = app.take_delete_request().expect("delete request");
+        assert!(request.targets[0].recursive);
+    }
+
+    #[test]
+    fn marked_entries_are_deleted_instead_of_the_current_entry() {
+        let mut app = app_in_directory("/dir");
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            listing_entry("a.txt", EntryKind::Regular, "/dir/a.txt"),
+            listing_entry("b.txt", EntryKind::Regular, "/dir/b.txt"),
+            listing_entry("c.txt", EntryKind::Regular, "/dir/c.txt"),
+        ]);
+        app.panel_mut(PanelId::Left).set_cursor(0, false);
+        app.panel_mut(PanelId::Left).toggle_mark(false);
+        app.panel_mut(PanelId::Left).set_cursor(2, false);
+        app.panel_mut(PanelId::Left).toggle_mark(false);
+        app.panel_mut(PanelId::Left).set_cursor(1, false);
+
+        app.handle_action(Action::Delete);
+
+        let dialog = app.delete_dialog().expect("delete dialog");
+        assert_eq!(dialog.count(), 2);
+        let paths: Vec<PathBuf> = dialog
+            .targets()
+            .iter()
+            .map(|target| target.path.clone())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![PathBuf::from("/dir/a.txt"), PathBuf::from("/dir/c.txt")],
+            "only marked paths are deleted, sorted by exact path"
+        );
+        assert!(
+            paths.iter().all(|path| path != Path::new("/dir/b.txt")),
+            "the unmarked current entry must stay"
+        );
+
+        app.handle_delete_input(FilterInput::Confirm);
+        let request = app.take_delete_request().expect("delete request");
+        assert_eq!(request.count(), 2);
+    }
+
+    #[test]
+    fn empty_panel_delete_reports_nothing_to_delete() {
+        let mut app = App::new();
+
+        app.handle_action(Action::Delete);
+
+        assert!(!app.delete_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("no entry to delete")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(!app.handle_delete_input(FilterInput::Confirm));
+        assert!(app.take_delete_request().is_none());
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn delete_cancel_leaves_nothing_pending_and_changes_nothing() {
+        let mut app = app_with_selected_file("/dir", "keep.txt");
+
+        app.handle_action(Action::Delete);
+        assert!(app.delete_dialog_open());
+        assert!(app.handle_delete_input(FilterInput::Cancel));
+
+        assert!(!app.delete_dialog_open());
+        assert!(app.take_delete_request().is_none());
+        assert!(app.take_listing_requests().is_empty());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("nothing was deleted")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn delete_success_reports_the_path_and_reloads_the_panel() {
+        let mut app = app_with_selected_file("/dir", "gone.txt");
+        app.handle_action(Action::Delete);
+        app.handle_delete_input(FilterInput::Confirm);
+        let request = app.take_delete_request().expect("delete request");
+
+        app.finish_delete(&request, Ok(1));
+
+        assert!(!app.delete_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Permanently deleted /dir/gone.txt")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))]
+        );
+    }
+
+    #[test]
+    fn delete_batch_success_reports_the_count() {
+        let mut app = app_in_directory("/dir");
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            listing_entry("a.txt", EntryKind::Regular, "/dir/a.txt"),
+            listing_entry("b.txt", EntryKind::Regular, "/dir/b.txt"),
+        ]);
+        app.panel_mut(PanelId::Left).toggle_mark(false);
+        app.panel_mut(PanelId::Left).set_cursor(1, false);
+        app.panel_mut(PanelId::Left).toggle_mark(false);
+        app.handle_action(Action::Delete);
+        app.handle_delete_input(FilterInput::Confirm);
+        let request = app.take_delete_request().expect("delete request");
+
+        app.finish_delete(&request, Ok(2));
+
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Permanently deleted 2 items")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn delete_failure_reports_the_exact_path_and_reloads() {
+        let mut app = app_with_selected_file("/dir", "gone.txt");
+        app.handle_action(Action::Delete);
+        app.handle_delete_input(FilterInput::Confirm);
+        let request = app.take_delete_request().expect("delete request");
+        let error = CoreError::io(
+            "/dir/gone.txt",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.finish_delete(&request, Err(error));
+
+        assert!(!app.delete_dialog_open());
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Deletion stopped")
+                    && notice.contains("/dir/gone.txt")
+                    && notice.contains("Remaining entries were not deleted")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))],
+            "a partial batch must refresh the panel to show what remains"
+        );
+    }
+
+    #[test]
+    fn delete_dialog_is_always_shown_even_when_confirm_delete_is_false() {
+        let mut app = app_with_selected_file("/dir", "gone.txt");
+        app.config.general.confirm_delete = false;
+
+        app.handle_action(Action::Delete);
+
+        assert!(
+            app.delete_dialog_open(),
+            "permanent deletion must always ask for confirmation"
+        );
+        assert!(app.take_delete_request().is_none());
+    }
+
+    #[test]
+    fn delete_dialog_is_modal_for_actions_and_pointer() {
+        let mut app = app_with_selected_file("/dir", "gone.txt");
+        app.set_viewport(viewport());
+        app.handle_action(Action::Delete);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        app.handle_action(Action::Delete);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        assert!(app.delete_dialog_open());
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+        assert!(app.take_delete_request().is_none());
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.delete_dialog_open());
+        assert!(!app.is_quitting());
+        assert!(app.take_delete_request().is_none());
     }
 }

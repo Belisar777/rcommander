@@ -20,6 +20,7 @@ use crate::config_dialog::ConfigDialog;
 use crate::confirm_dialog::ConfirmDialog;
 use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::CreateDialog;
+use crate::delete_dialog::DeleteDialog;
 use crate::geometry;
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
@@ -43,6 +44,7 @@ const TEXT_DIALOG_WIDTH: u16 = 64;
 const TEXT_DIALOG_HEIGHT: u16 = 8;
 const CONFIRM_WIDTH: u16 = 68;
 const CONFIRM_HEIGHT: u16 = 10;
+const DELETE_WIDTH: u16 = 72;
 const CONTEXT_MENU_WIDTH: u16 = 38;
 
 /// Draws the whole interface into the frame.
@@ -68,6 +70,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_selection_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.create_dialog() {
         render_create_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.delete_dialog() {
+        render_delete_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app
         .rename_confirm()
         .or_else(|| app.copy_confirm())
@@ -322,6 +326,60 @@ fn render_confirm_dialog(frame: &mut Frame<'_>, dialog: &ConfirmDialog, theme: T
         Line::from("Enter confirms; Esc changes nothing."),
     ];
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_delete_dialog(frame: &mut Frame<'_>, dialog: &DeleteDialog, theme: Theme) {
+    let preferred_height = dialog
+        .count()
+        .saturating_mul(2)
+        .saturating_add(if dialog.recursive() { 11 } else { 9 });
+    let height = u16::try_from(preferred_height).unwrap_or(u16::MAX);
+    let area = geometry::dialog_area(frame.area(), DELETE_WIDTH, height);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} (Enter confirm, Esc cancel) ", dialog.title()))
+        .border_style(theme.danger_style())
+        .title_style(theme.danger_style());
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let noun = if dialog.count() == 1 { "item" } else { "items" };
+    let mut lines = vec![
+        Line::from(format!(
+            "{} {noun} will be permanently deleted.",
+            dialog.count()
+        )),
+        Line::from("No trash and no Undo are available."),
+        Line::from("Exact target(s):"),
+    ];
+    for target in dialog.targets() {
+        let suffix = if target.recursive {
+            " (recursive directory)"
+        } else {
+            ""
+        };
+        lines.push(Line::from(format!("  {}{suffix}", target.path.display())));
+    }
+    if dialog.recursive() {
+        lines.push(Line::styled(
+            "RECURSIVE DELETE: directories and all their contents will be removed.".to_owned(),
+            theme.danger_style(),
+        ));
+    }
+    lines.push(Line::from(
+        "Enter confirms permanent deletion; Esc cancels.",
+    ));
+
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_rename_dialog(frame: &mut Frame<'_>, dialog: &RenameDialog, theme: Theme) {
@@ -1640,6 +1698,66 @@ mod tests {
         assert!(
             rendered.contains("Move cancelled; nothing was changed."),
             "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn delete_confirmation_renders_count_target_and_permanent_warning() {
+        let mut app = app_with_file("/dir", "gone.txt");
+        app.handle_action(Action::Delete);
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Permanently delete 1 item? (Enter confirm, Esc cancel)"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("1 item will be permanently deleted."),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("No trash and no Undo are available."),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("/dir/gone.txt"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Enter confirms permanent deletion; Esc cancels."),
+            "buffer: {rendered}"
+        );
+
+        app.handle_delete_input(FilterInput::Cancel);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(
+            rendered.contains("Deletion cancelled; nothing was deleted."),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn delete_confirmation_highlights_recursive_directory_removal() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).visit_directory("/dir");
+        let _ = app.take_listing_requests();
+        let mut entry = PanelEntry::new("tree", EntryKind::Directory);
+        entry.path = PathBuf::from("/dir/tree");
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+        app.handle_action(Action::Delete);
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Permanently delete 1 item? (Enter confirm, Esc cancel)"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("/dir/tree (recursive directory)"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("RECURSIVE DELETE"),
+            "recursive deletion must be explicitly highlighted: {rendered}"
         );
     }
 }

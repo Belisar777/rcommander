@@ -468,7 +468,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     vědomí uživatele;
   - testy pokryjí soubor, neprázdný adresář, označené položky, odmítnutí,
     chybu oprávnění a prázdný výběr.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T09 — Symbolické a pevné odkazy
 
