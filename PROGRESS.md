@@ -60,15 +60,13 @@ Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
 E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
 E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`,
-E2-T02 `290bfdf`, E2-T03 `ddc2594`, E2-T04 `6fe22e2`, E2-T05 `964a611`;
-E2-T06 je dokončen v pracovním stromu (commit zatím nevytvořen).
+E2-T02 `290bfdf`, E2-T03 `ddc2594`, E2-T04 `6fe22e2`, E2-T05 `964a611`,
+E2-T06 `2344e2a` (spolu s TUI napojením E2-T05).
 
 ## 3. Rozpracováno
 
-Žádný úkol není rozpracovaný. E2-T05 je dokončen v commitu `964a611`
-(včetně TUI napojení v pracovním stromu spolu s E2-T06); E2-T06 čeká na
-vytvoření commitu po schválení. Navržená zpráva:
-`feat(fs-local,tui): copy files, directories and symlinks safely [023,041,049]`.
+Žádný úkol není rozpracovaný. E2-T05 a E2-T06 jsou dokončené a commitnuté
+v `2344e2a` (TUI napojení přejmenování i kopírování včetně testů).
 
 ## 4. Výsledky posledních testů
 
