@@ -42,6 +42,8 @@ create_directory = "Alt+N"
 rename = "Ctrl+R"
 # Kopírování vybrané položky vedle ní pod novým názvem (Alt+D).
 copy = "Alt+D"
+# Přesun vybrané položky do adresáře druhého panelu (Alt+P).
+move = "Alt+P"
 # Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
 toggle_hidden = "Alt+H"
 # Cyklení řazení aktivního panelu: name → size → date → extension.

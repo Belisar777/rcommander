@@ -763,3 +763,60 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   fokus, vykreslení dialogů a potvrzení, event loop s `LocalBackend`);
   testy `rcommander-config` (vazby `Ctrl+R`/`Alt+D`, počet vazeb, příklad
   konfigurace).
+
+## ADR-028 — Přesun s atomickým rename a ověřenou kopií přes souborové systémy
+
+- **Datum:** 2026-12-17
+- **Stav:** přijato
+- **Kontext:** E2-T07 (funkce 024, 049) musí přesunout soubor i celý adresář
+  bez tichého přepsání a bez ztráty dat. V rámci jednoho souborového systému
+  stačí atomický rename; mezi systémy rename selže (`EXDEV`) a je nutné
+  nejprve vytvořit úplnou kopii, ověřit ji a teprve potom odstranit zdroj.
+  Přesun v dvoupanelovém správci má přirozený cíl v adresáři druhého panelu,
+  `App` však zůstává čistý stav bez souborového systému (ADR-024, ADR-027).
+- **Rozhodnutí:** `FileBackend` dostává `move_entry(source, parent, name,
+  replace)`. Core v `operation.rs` drží čistou funkci
+  `move_with_copy_fallback(rename, copy, verify, remove)`, která zaručuje
+  pořadí kroků a testuje, že selhání rename, copy ani verify k odstranění
+  zdroje nikdy nedojde. `LocalBackend` ji používá v
+  `fs-local/src/move_entry.rs`: před zápisem validuje název, odmítne stejný
+  zdroj a cíl (i stejnou entitu přes jiné jméno/hardlink), kolizi bez
+  `replace` a přesun adresáře do sebe nebo potomka včetně symlinkových aliasů
+  (kanonická kontrola). Stejný systém použije `renameat2(RENAME_NOREPLACE)`
+  bez potvrzení a `fs::rename` po potvrzení; `EXDEV` spustí kopii existujícím
+  bezpečným `copy_entry`, rekurzivní ověření stromu (jména, typy, velikosti
+  souborů, cíle symlinků) a `remove_tree` zdroje bez následování symlinků.
+  TUI `MoveRequest`/`MoveConfirmation` přesouvají aktuální položku aktivního
+  panelu do adresáře druhého panelu; event loop volá `move_entry`, kolize
+  otevře `ConfirmDialog` s přesnou cílovou cestou, `Esc` nic nezmění a úspěch
+  vyžádá výpis obou panelů s fokusem na výsledek v cílovém panelu. Výchozí
+  vazba je `Alt+P`, konfigurovatelná v `[keybindings]` jako `move` bez
+  F1–F10.
+- **Důvod:** Oddělení pořadí operací do core umožňuje dokázat invariant
+  „zdroj se odstraní až po ověření“ nezávisle na systému a backendu. Stejná
+  souborová složka cíle a zdroje pro kopii zaručuje, že instalace cíle může
+  být atomická a že selhání nechá zdroj i původní cíl nedotčené. Přesun bez
+  dialogu názvu odpovídá dvoupanelovému modelu a minimalizuje počet kroků.
+- **Důsledky:** `FileBackend` má novou povinnou metodu `move_entry`; další
+  backendy ji musí implementovat nebo poctivě vrátit `Unsupported`. Přesun
+  je v etapě 2 synchronní v event loopu (dlouhé přenosy dostane fronta
+  etapy 7). Ověření kopie kontroluje strukturu, typy, velikosti a symlinky,
+  neporovnává bajty obsahu (ten zapsal `io::copy`, které při chybě skončí
+  chybou). Selhání odstranění zdroje po úspěšné ověřené kopii se ohlásí
+  chybou; zdroj ani cíl se v takovém případě automaticky nemažou. Přesun
+  adresáře s potvrzeným nahrazením cílového adresáře používá stejný
+  bezpečný mechanismus instalace jako kopie.
+- **Ověření:** Testy `rcommander-core` (pořadí rename/copy/verify/remove,
+  chyba rename nezastaví kopii omylem, chyba copy ani verify neodstraní
+  zdroj, chyba odstranění se ohlásí); testy `rcommander-fs-local` (rename
+  souboru i adresáře v jednom systému, rekurzivní obsah a symlinky, kolize
+  bez přepsání i potvrzené přepsání, zákaz přesunu adresáře do sebe včetně
+  symlinkového aliasu, stejná entita pod jiným jménem, neplatné názvy
+  a chybějící zdroj, non-UTF-8 název, přesun souboru i stromu mezi `/tmp`
+  a `/dev/shm` s ověřením práv a úklidu dočasných dat, chyba kopie speciálního
+  souboru se zachováním zdroje); testy `rcommander-tui` (požadavek z levého
+  i pravého panelu, prázdný panel, stejná cesta, adresář do sebe, potvrzení
+  kolize, odmítnutí bez změny, potvrzené nahrazení, refresh obou panelů
+  a fokus cíle, chyba oprávnění, modalita, vymezení přes `LocalBackend`
+  včetně symlinkového aliasu); testy `rcommander-config` (vazba `Alt+P`,
+  konflikt s názvem pole `keybindings.move`, příklad konfigurace).

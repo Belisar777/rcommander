@@ -1,4 +1,4 @@
-//! End-to-end checks of the stage 1 binary interface.
+//! End-to-end checks of the binary command-line interface.
 
 use std::process::{Command, Output};
 
@@ -47,8 +47,8 @@ fn bare_invocation_reports_the_skeleton_honestly() {
     let text = stdout(&output);
     assert!(text.contains("work in progress"), "stdout: {text}");
     assert!(
-        text.contains("not implemented yet"),
-        "the skeleton must not pretend features exist: {text}"
+        text.contains("still in progress"),
+        "unimplemented features must be named honestly: {text}"
     );
     assert!(
         !text.contains('\u{1b}'),

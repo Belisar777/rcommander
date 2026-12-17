@@ -126,6 +126,16 @@ impl FileBackend for LocalBackend {
     fn copy(&self, source: &Path, parent: &Path, name: &OsStr, replace: bool) -> Result<PathBuf> {
         crate::copy::copy_entry(source, parent, name, replace)
     }
+
+    fn move_entry(
+        &self,
+        source: &Path,
+        parent: &Path,
+        name: &OsStr,
+        replace: bool,
+    ) -> Result<PathBuf> {
+        crate::move_entry::move_local_entry(source, parent, name, replace)
+    }
 }
 
 /// Reads metadata without following the final symbolic link.
@@ -1018,5 +1028,323 @@ mod tests {
 
         assert_eq!(target.file_name(), Some(new_name.as_os_str()));
         assert_eq!(fs::read(&target).expect("read"), b"raw");
+    }
+
+    #[test]
+    fn move_renames_a_file_within_one_filesystem_and_removes_the_source() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        fs::create_dir(&from).expect("from");
+        fs::create_dir(&to).expect("to");
+        let source = from.join("item.txt");
+        fs::write(&source, b"payload").expect("source");
+
+        let target = backend()
+            .move_entry(&source, &to, OsStr::new("item.txt"), false)
+            .expect("move");
+
+        assert_eq!(target, to.join("item.txt"));
+        assert!(!source.exists(), "source must be gone after the move");
+        assert_eq!(fs::read(&target).expect("target"), b"payload");
+        assert!(from.exists(), "the source directory must stay");
+        assert_eq!(fs::read_dir(&from).expect("listing").count(), 0);
+        no_temp_leftovers(&to);
+    }
+
+    #[test]
+    fn move_directory_recursively_keeps_contents_symlinks_and_removes_source() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        fs::create_dir(&from).expect("from");
+        fs::create_dir(&to).expect("to");
+        let source = from.join("tree");
+        fs::create_dir(&source).expect("tree");
+        fs::write(source.join("a.txt"), b"alpha").expect("a");
+        let nested = source.join("sub");
+        fs::create_dir(&nested).expect("nested");
+        symlink("../a.txt", nested.join("link")).expect("symlink");
+
+        let target = backend()
+            .move_entry(&source, &to, OsStr::new("tree"), false)
+            .expect("move dir");
+
+        assert!(!source.exists(), "source tree must be gone");
+        assert_eq!(fs::read(target.join("a.txt")).expect("a"), b"alpha");
+        assert_eq!(
+            fs::read_link(target.join("sub").join("link")).expect("link"),
+            PathBuf::from("../a.txt")
+        );
+        no_temp_leftovers(&to);
+    }
+
+    #[test]
+    fn move_refuses_collision_without_replace_and_keeps_both_entries() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        fs::create_dir(&from).expect("from");
+        fs::create_dir(&to).expect("to");
+        let source = from.join("item.txt");
+        let target = to.join("item.txt");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&target, b"old").expect("target");
+
+        let error = backend()
+            .move_entry(&source, &to, OsStr::new("item.txt"), false)
+            .expect_err("collision must fail without replace");
+
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, target);
+                assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(fs::read(&source).expect("source"), b"new");
+        assert_eq!(fs::read(&target).expect("target"), b"old");
+        no_temp_leftovers(&to);
+
+        backend()
+            .move_entry(&source, &to, OsStr::new("item.txt"), true)
+            .expect("confirmed replacement");
+        assert!(!source.exists());
+        assert_eq!(fs::read(&target).expect("target"), b"new");
+        no_temp_leftovers(&to);
+    }
+
+    #[test]
+    fn move_refuses_a_directory_into_itself_or_its_descendant() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("tree");
+        let nested = source.join("sub");
+        fs::create_dir(&source).expect("tree");
+        fs::create_dir(&nested).expect("sub");
+        fs::write(nested.join("keep.txt"), b"keep").expect("keep");
+        let alias = temp.path().join("alias");
+        symlink(&source, &alias).expect("alias");
+
+        for parent in [&source, &nested, &alias.join("sub")] {
+            let error = backend()
+                .move_entry(&source, parent, OsStr::new("tree"), false)
+                .expect_err("directory must not move into itself");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "parent {}: unexpected error {error:?}",
+                parent.display()
+            );
+            assert!(source.exists(), "source must stay intact");
+            assert_eq!(fs::read(nested.join("keep.txt")).expect("keep"), b"keep");
+        }
+
+        let error = backend()
+            .move_entry(&source, temp.path(), OsStr::new("tree"), false)
+            .expect_err("moving onto itself must be refused");
+        assert!(matches!(error, CoreError::Refused { .. }));
+    }
+
+    #[test]
+    fn move_refuses_invalid_names_and_a_missing_source() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        fs::write(&source, b"x").expect("source");
+
+        for name in ["", ".", "..", "sub/file", "bad\0name"] {
+            let error = backend()
+                .move_entry(&source, temp.path(), OsStr::new(name), false)
+                .expect_err("invalid name must fail");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "name {name:?}: unexpected error {error:?}"
+            );
+        }
+        assert!(source.exists());
+
+        let missing = temp.path().join("missing.txt");
+        let error = backend()
+            .move_entry(&missing, temp.path(), OsStr::new("other.txt"), false)
+            .expect_err("missing source must fail");
+        assert!(matches!(error, CoreError::Io { .. }));
+    }
+
+    #[test]
+    fn move_non_utf8_names_keep_their_bytes() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        fs::create_dir(&from).expect("from");
+        fs::create_dir(&to).expect("to");
+        let name = OsString::from_vec(b"raw-\xff.txt".to_vec());
+        let source = from.join(&name);
+        fs::write(&source, b"raw").expect("source");
+
+        let target = backend()
+            .move_entry(&source, &to, &name, false)
+            .expect("move non-utf8");
+
+        assert_eq!(target.file_name(), Some(name.as_os_str()));
+        assert!(!source.exists());
+        assert_eq!(fs::read(&target).expect("read"), b"raw");
+    }
+
+    #[test]
+    fn move_across_filesystems_copies_verifies_and_then_removes_source() {
+        use std::os::unix::fs::MetadataExt;
+
+        let from = tempfile::tempdir().expect("temp dir");
+        let Ok(to) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let from_meta = fs::metadata(from.path()).expect("from metadata");
+        let to_meta = fs::metadata(to.path()).expect("to metadata");
+        if from_meta.dev() == to_meta.dev() {
+            return;
+        }
+        let source = from.path().join("cross.txt");
+        fs::write(&source, b"cross-device payload").expect("source");
+        fs::set_permissions(&source, Permissions::from_mode(0o640)).expect("chmod");
+
+        let target = backend()
+            .move_entry(&source, to.path(), OsStr::new("cross.txt"), false)
+            .expect("cross-device move");
+
+        assert_eq!(target, to.path().join("cross.txt"));
+        assert!(
+            !source.exists(),
+            "source must be removed after verified copy"
+        );
+        assert_eq!(fs::read(&target).expect("target"), b"cross-device payload");
+        let target_meta = fs::metadata(&target).expect("target metadata");
+        assert_eq!(target_meta.permissions().mode() & 0o7777, 0o640);
+        no_temp_leftovers(to.path());
+    }
+
+    #[test]
+    fn move_refuses_a_target_that_is_the_same_entry_through_another_name() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        fs::create_dir(&from).expect("from");
+        fs::create_dir(&to).expect("to");
+        let source = from.join("item.txt");
+        let alias = to.join("alias.txt");
+        fs::write(&source, b"payload").expect("source");
+        fs::hard_link(&source, &alias).expect("hard link");
+
+        let error = backend()
+            .move_entry(&source, &to, OsStr::new("alias.txt"), true)
+            .expect_err("moving onto the same entry must be refused even with replace");
+
+        assert!(matches!(error, CoreError::Refused { .. }));
+        assert_eq!(fs::read(&source).expect("source"), b"payload");
+        assert_eq!(fs::read(&alias).expect("alias"), b"payload");
+    }
+
+    #[test]
+    fn move_across_filesystems_copy_failure_keeps_the_source() {
+        use std::os::unix::fs::MetadataExt;
+
+        let from = tempfile::tempdir().expect("temp dir");
+        let Ok(to) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let from_meta = fs::metadata(from.path()).expect("from metadata");
+        let to_meta = fs::metadata(to.path()).expect("to metadata");
+        if from_meta.dev() == to_meta.dev() {
+            return;
+        }
+        // A socket is a special file the copier refuses to copy. It forces a
+        // cross-device move to fail in the copy phase after the rename
+        // attempt reported a different filesystem.
+        let source = from.path().join("socket");
+        let listener = std::os::unix::net::UnixListener::bind(&source).expect("socket");
+
+        let error = backend()
+            .move_entry(&source, to.path(), OsStr::new("socket"), false)
+            .expect_err("special file must not be copied");
+
+        assert!(
+            matches!(error, CoreError::Refused { .. }),
+            "unexpected error: {error:?}"
+        );
+        assert!(
+            fs::symlink_metadata(&source).is_ok(),
+            "source must survive a failed copy"
+        );
+        assert!(!to.path().join("socket").exists());
+        no_temp_leftovers(to.path());
+        drop(listener);
+    }
+
+    #[test]
+    fn move_across_filesystems_requires_confirmation_before_replacing() {
+        use std::os::unix::fs::MetadataExt;
+
+        let from = tempfile::tempdir().expect("temp dir");
+        let Ok(to) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let from_meta = fs::metadata(from.path()).expect("from metadata");
+        let to_meta = fs::metadata(to.path()).expect("to metadata");
+        if from_meta.dev() == to_meta.dev() {
+            return;
+        }
+        let source = from.path().join("same.txt");
+        let target = to.path().join("same.txt");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&target, b"old").expect("target");
+
+        let error = backend()
+            .move_entry(&source, to.path(), OsStr::new("same.txt"), false)
+            .expect_err("collision must fail without replace");
+        assert!(matches!(error, CoreError::Io { .. }));
+        assert_eq!(fs::read(&source).expect("source"), b"new");
+        assert_eq!(fs::read(&target).expect("target"), b"old");
+        no_temp_leftovers(to.path());
+
+        backend()
+            .move_entry(&source, to.path(), OsStr::new("same.txt"), true)
+            .expect("confirmed replacement");
+        assert!(!source.exists());
+        assert_eq!(fs::read(&target).expect("target"), b"new");
+        no_temp_leftovers(to.path());
+    }
+
+    #[test]
+    fn move_across_filesystems_handles_a_directory_tree() {
+        use std::os::unix::fs::MetadataExt;
+
+        let from = tempfile::tempdir().expect("temp dir");
+        let Ok(to) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let from_meta = fs::metadata(from.path()).expect("from metadata");
+        let to_meta = fs::metadata(to.path()).expect("to metadata");
+        if from_meta.dev() == to_meta.dev() {
+            return;
+        }
+        let source = from.path().join("tree");
+        let nested = source.join("sub");
+        fs::create_dir_all(&nested).expect("tree");
+        fs::write(source.join("a.txt"), b"alpha").expect("a");
+        fs::write(nested.join("b.txt"), b"beta").expect("b");
+        symlink("../a.txt", nested.join("link")).expect("symlink");
+
+        let target = backend()
+            .move_entry(&source, to.path(), OsStr::new("tree"), false)
+            .expect("cross-device directory move");
+
+        assert!(!source.exists(), "source tree must be removed");
+        assert_eq!(fs::read(target.join("a.txt")).expect("a"), b"alpha");
+        assert_eq!(
+            fs::read(target.join("sub").join("b.txt")).expect("b"),
+            b"beta"
+        );
+        assert_eq!(
+            fs::read_link(target.join("sub").join("link")).expect("link"),
+            PathBuf::from("../a.txt")
+        );
+        no_temp_leftovers(to.path());
     }
 }

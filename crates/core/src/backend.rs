@@ -213,6 +213,22 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
     /// Returns `Err` when the target already exists and `replace` is false
     /// (the dialog handles user confirmation separately).
     fn copy(&self, source: &Path, parent: &Path, name: &OsStr, replace: bool) -> Result<PathBuf>;
+
+    /// Moves `source` to `parent`/`name` and returns the new path.
+    ///
+    /// Within one filesystem the entry is renamed atomically. Across
+    /// filesystems the entry is first copied and the completed copy verified,
+    /// and only then is the source removed; a failed copy leaves the source
+    /// untouched. `replace == false` never overwrites an existing target.
+    /// Moving a directory into itself or one of its descendants is refused
+    /// before any write, including aliases through symbolic links.
+    fn move_entry(
+        &self,
+        source: &Path,
+        parent: &Path,
+        name: &OsStr,
+        replace: bool,
+    ) -> Result<PathBuf>;
 }
 
 #[cfg(test)]

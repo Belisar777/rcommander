@@ -1,5 +1,5 @@
 //! Application state for the two-panel shell (features 001, 002, 003, 004,
-//! 006, 007, 008, 009, 012, 013, 016, 020, 026, 027, 164).
+//! 006, 007, 008, 009, 012, 013, 016, 020, 023, 024, 025, 026, 027, 164).
 //!
 //! State is kept independent of the terminal so navigation, marking, sorting,
 //! quick filtering, history, favorites, file information, the command palette,
@@ -8,7 +8,7 @@
 //! requested from `FileBackend` by the event loop and applied here only when
 //! the result still belongs to the panel's current directory.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,7 @@ use crate::palette::{
 use crate::panel::{Motion, Panel, PanelEntry, PanelId};
 use crate::rename_dialog::RenameDialog;
 use crate::selection::{SelectionDialog, SelectionMode};
+use crate::theme::EntryKind;
 
 /// One configured favorite directory shown in the favorites overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +99,31 @@ impl CopyRequest {
     }
 }
 
+/// A validated request to move one entry into the other panel's directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveRequest {
+    /// Panel the source entry belongs to.
+    pub source_panel: PanelId,
+    /// Panel whose directory receives the entry.
+    pub destination_panel: PanelId,
+    /// Exact source path.
+    pub source: PathBuf,
+    /// Exact destination directory.
+    pub destination: PathBuf,
+    /// Exact name kept in the destination directory.
+    pub name: OsString,
+    /// True only after the user explicitly confirmed replacing the target.
+    pub replace: bool,
+}
+
+impl MoveRequest {
+    /// Target path inside the destination directory.
+    #[must_use]
+    pub fn target(&self) -> PathBuf {
+        self.destination.join(&self.name)
+    }
+}
+
 impl RenameRequest {
     /// Target path next to the source.
     #[must_use]
@@ -122,6 +148,15 @@ pub struct CopyConfirmation {
     pub dialog: ConfirmDialog,
     /// Request that will run when the user confirms.
     pub request: CopyRequest,
+}
+
+/// A pending move together with the confirmation overlay shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveConfirmation {
+    /// Dialog describing the exact replacement.
+    pub dialog: ConfirmDialog,
+    /// Request that will run when the user confirms.
+    pub request: MoveRequest,
 }
 
 /// Startup options derived from the configuration file.
@@ -177,8 +212,10 @@ pub struct App {
     copy_dialog: Option<CopyDialog>,
     pending_rename: Option<RenameRequest>,
     pending_copy: Option<CopyRequest>,
+    pending_move: Option<MoveRequest>,
     rename_confirm: Option<RenameConfirmation>,
     copy_confirm: Option<CopyConfirmation>,
+    move_confirm: Option<MoveConfirmation>,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -235,8 +272,10 @@ impl App {
             copy_dialog: None,
             pending_rename: None,
             pending_copy: None,
+            pending_move: None,
             rename_confirm: None,
             copy_confirm: None,
+            move_confirm: None,
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
@@ -421,16 +460,34 @@ impl App {
         self.copy_confirm.is_some()
     }
 
+    /// Open move replacement confirmation, if any.
+    #[must_use]
+    pub fn move_confirm(&self) -> Option<&ConfirmDialog> {
+        self.move_confirm.as_ref().map(|pending| &pending.dialog)
+    }
+
+    /// True while a move replacement confirmation owns the keyboard.
+    #[must_use]
+    pub fn move_confirm_open(&self) -> bool {
+        self.move_confirm.is_some()
+    }
+
     /// True while any replacement confirmation owns the keyboard.
     #[must_use]
     pub fn confirm_open(&self) -> bool {
-        self.rename_confirm.is_some() || self.copy_confirm.is_some()
+        self.rename_confirm.is_some() || self.copy_confirm.is_some() || self.move_confirm.is_some()
     }
 
     /// Takes the pending copy request for the event loop.
     #[must_use]
     pub fn take_copy_request(&mut self) -> Option<CopyRequest> {
         self.pending_copy.take()
+    }
+
+    /// Takes the pending move request for the event loop.
+    #[must_use]
+    pub fn take_move_request(&mut self) -> Option<MoveRequest> {
+        self.pending_move.take()
     }
 
     /// Effective configuration currently used by the shell.
@@ -611,6 +668,13 @@ impl App {
             return;
         }
 
+        if self.move_confirm.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_move_confirmation();
+            }
+            return;
+        }
+
         if self.rename_dialog.is_some() {
             if matches!(action, Action::Cancel) {
                 self.cancel_rename_dialog();
@@ -656,6 +720,7 @@ impl App {
             Action::CreateDirectory => self.open_create_dialog(CreateKind::Directory),
             Action::Rename => self.open_rename_dialog(),
             Action::Copy => self.open_copy_dialog(),
+            Action::Move => self.start_move(),
             Action::Cancel => self.quit(),
         }
     }
@@ -914,6 +979,52 @@ impl App {
         self.notice = None;
     }
 
+    fn start_move(&mut self) {
+        let show_hidden = self.show_hidden;
+        let source_panel = self.active_panel;
+        let entry = self.panels[source_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_notice("There is no entry to move.");
+            return;
+        };
+        let destination_panel = source_panel.other();
+        let Some(destination) = self.panels[destination_panel.index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            self.set_notice("The other panel has no directory to move to.");
+            return;
+        };
+        let Some(name) = entry.path.file_name().map(OsStr::to_os_string) else {
+            self.set_notice("The selected entry has no name to move.");
+            return;
+        };
+        let target = destination.join(&name);
+        if target == entry.path {
+            self.set_notice("Source and destination are the same; nothing was moved.");
+            return;
+        }
+        if entry.kind == EntryKind::Directory
+            && (destination == entry.path || destination.starts_with(&entry.path))
+        {
+            self.set_notice("Cannot move a directory into itself.");
+            return;
+        }
+
+        self.pending_move = Some(MoveRequest {
+            source_panel,
+            destination_panel,
+            source: entry.path,
+            destination,
+            name,
+            replace: false,
+        });
+        self.move_confirm = None;
+        self.notice = None;
+    }
+
     fn cancel_rename_dialog(&mut self) {
         self.rename_dialog = None;
         self.pending_rename = None;
@@ -942,6 +1053,11 @@ impl App {
             dialog.set_error("Replacement cancelled; nothing was changed.");
         }
         self.notice = None;
+    }
+
+    fn cancel_move_confirmation(&mut self) {
+        self.move_confirm = None;
+        self.notice = Some("Move cancelled; nothing was changed.".to_owned());
     }
 
     /// Applies one rename-dialog keystroke.
@@ -1020,6 +1136,8 @@ impl App {
                     self.pending_rename = Some(confirm.request);
                 } else if let Some(confirm) = self.copy_confirm.take() {
                     self.pending_copy = Some(confirm.request);
+                } else if let Some(confirm) = self.move_confirm.take() {
+                    self.pending_move = Some(confirm.request);
                 }
                 self.notice = None;
             }
@@ -1028,6 +1146,8 @@ impl App {
                     self.cancel_rename_confirmation();
                 } else if self.copy_confirm.is_some() {
                     self.cancel_copy_confirmation();
+                } else if self.move_confirm.is_some() {
+                    self.cancel_move_confirmation();
                 }
             }
             FilterInput::Char(_) | FilterInput::Backspace => {}
@@ -1178,6 +1298,51 @@ impl App {
                     }
                     if let Some(confirm) = self.copy_confirm.as_mut() {
                         confirm.dialog.set_error(&message);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies the backend result of a pending move.
+    ///
+    /// A collision without explicit replacement opens a confirmation with the
+    /// exact target path. Success reloads both panels so the old panel drops
+    /// the entry and the destination panel shows it, focusing the moved entry
+    /// in the destination panel.
+    pub fn finish_move(&mut self, request: &MoveRequest, result: Result<PathBuf>) {
+        self.pending_move = None;
+        let target = request.target();
+
+        match result {
+            Ok(path) => {
+                self.move_confirm = None;
+                let source_panel = &mut self.panels[request.source_panel.index()];
+                source_panel.request_reload();
+                let destination_panel = &mut self.panels[request.destination_panel.index()];
+                destination_panel.request_focus(path.clone());
+                destination_panel.request_reload();
+                self.notice = Some(format!("Moved to {}.", path.display()));
+            }
+            Err(error) => {
+                if is_target_exists_error(&error) && !request.replace {
+                    self.move_confirm = Some(MoveConfirmation {
+                        dialog: replacement_confirmation(
+                            &target,
+                            &format!("move {} over it", request.source.display()),
+                        ),
+                        request: MoveRequest {
+                            replace: true,
+                            ..request.clone()
+                        },
+                    });
+                    self.notice = None;
+                } else {
+                    let message = move_error_message(&target, &error);
+                    if let Some(confirm) = self.move_confirm.as_mut() {
+                        confirm.dialog.set_error(&message);
+                    } else {
+                        self.notice = Some(message);
                     }
                 }
             }
@@ -1705,6 +1870,20 @@ fn copy_error_message(target: &Path, error: &CoreError) -> String {
         }
         CoreError::Refused { reason } => format!("Copy refused: {reason}."),
         _ => format!("Cannot copy to {}: {error}", target.display()),
+    }
+}
+
+/// User-facing reason for a failed move.
+fn move_error_message(target: &Path, error: &CoreError) -> String {
+    match error {
+        CoreError::Io { source, .. } if source.kind() == ErrorKind::AlreadyExists => {
+            format!(
+                "A file or directory named {} already exists.",
+                target.display()
+            )
+        }
+        CoreError::Refused { reason } => format!("Move refused: {reason}."),
+        _ => format!("Cannot move to {}: {error}", target.display()),
     }
 }
 
@@ -3602,6 +3781,293 @@ mod tests {
 
         app.handle_action(Action::Cancel);
         assert!(!app.copy_dialog_open());
+        assert!(!app.is_quitting());
+    }
+
+    fn app_for_move(source_dir: &str, destination_dir: &str, name: &str) -> App {
+        let mut app = App::new();
+        app.start_both(Path::new(source_dir));
+        let _ = app.take_listing_requests();
+        app.panel_mut(PanelId::Right)
+            .visit_directory(Path::new(destination_dir));
+        let _ = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            name,
+            EntryKind::Regular,
+            &format!("{source_dir}/{name}"),
+        )]);
+        app
+    }
+
+    #[test]
+    fn move_submits_a_request_to_the_other_panel_directory() {
+        let mut app = app_for_move("/from", "/to", "item.txt");
+
+        app.handle_action(Action::Move);
+
+        let request = app.take_move_request().expect("move request");
+        assert_eq!(request.source_panel, PanelId::Left);
+        assert_eq!(request.destination_panel, PanelId::Right);
+        assert_eq!(request.source, PathBuf::from("/from/item.txt"));
+        assert_eq!(request.destination, PathBuf::from("/to"));
+        assert_eq!(request.name, OsString::from("item.txt"));
+        assert_eq!(request.target(), PathBuf::from("/to/item.txt"));
+        assert!(!request.replace);
+        assert!(app.notice().is_none());
+        assert!(app.take_move_request().is_none());
+    }
+
+    #[test]
+    fn move_from_the_right_panel_targets_the_left_panel() {
+        let mut app = app_for_move("/from", "/to", "item.txt");
+        app.switch_panel();
+        app.panel_mut(PanelId::Right)
+            .set_entries(vec![listing_entry(
+                "right.txt",
+                EntryKind::Regular,
+                "/to/right.txt",
+            )]);
+
+        app.handle_action(Action::Move);
+
+        let request = app.take_move_request().expect("move request");
+        assert_eq!(request.source_panel, PanelId::Right);
+        assert_eq!(request.destination_panel, PanelId::Left);
+        assert_eq!(request.source, PathBuf::from("/to/right.txt"));
+        assert_eq!(request.destination, PathBuf::from("/from"));
+        assert_eq!(request.target(), PathBuf::from("/from/right.txt"));
+    }
+
+    #[test]
+    fn move_without_an_entry_or_destination_explains_why_nothing_started() {
+        let mut empty = App::new();
+        empty.handle_action(Action::Move);
+        assert!(
+            empty
+                .notice()
+                .is_some_and(|notice| notice.contains("no entry to move")),
+            "notice: {:?}",
+            empty.notice()
+        );
+        assert!(empty.take_move_request().is_none());
+
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left)
+            .visit_directory(Path::new("/from"));
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "item.txt",
+            EntryKind::Regular,
+            "/from/item.txt",
+        )]);
+        app.handle_action(Action::Move);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("other panel has no directory")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.take_move_request().is_none());
+    }
+
+    #[test]
+    fn move_refuses_the_same_path_and_directory_into_itself_before_a_request() {
+        let mut same = App::new();
+        same.start_both(Path::new("/same"));
+        let _ = same.take_listing_requests();
+        same.panel_mut(PanelId::Left)
+            .set_entries(vec![listing_entry(
+                "item.txt",
+                EntryKind::Regular,
+                "/same/item.txt",
+            )]);
+        same.handle_action(Action::Move);
+        assert!(
+            same.notice()
+                .is_some_and(|notice| notice.contains("same") && notice.contains("nothing")),
+            "notice: {:?}",
+            same.notice()
+        );
+        assert!(same.take_move_request().is_none());
+
+        let mut nested = app_for_move("/tree", "/tree/sub", "tree");
+        nested
+            .panel_mut(PanelId::Left)
+            .set_entries(vec![listing_entry("tree", EntryKind::Directory, "/tree")]);
+        nested.handle_action(Action::Move);
+        assert!(
+            nested
+                .notice()
+                .is_some_and(|notice| notice.contains("directory into itself")),
+            "notice: {:?}",
+            nested.notice()
+        );
+        assert!(nested.take_move_request().is_none());
+    }
+
+    #[test]
+    fn move_collision_requires_confirmation_and_rejection_changes_nothing() {
+        let mut app = app_for_move("/from", "/to", "item.txt");
+        app.handle_action(Action::Move);
+        let request = app.take_move_request().expect("move request");
+        let error = CoreError::io(
+            "/to/item.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+
+        app.finish_move(&request, Err(error));
+
+        assert!(app.move_confirm_open());
+        let confirm = app.move_confirm().expect("confirmation");
+        assert!(confirm.message().contains("/to/item.txt"));
+        assert!(confirm.message().contains("/from/item.txt"));
+        assert!(app.notice().is_none());
+        assert!(app.take_listing_requests().is_empty());
+
+        app.handle_confirm_input(FilterInput::Cancel);
+
+        assert!(!app.move_confirm_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Move cancelled")
+                    && notice.contains("nothing was changed")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.take_move_request().is_none());
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn confirmed_move_replaces_the_target_and_refreshes_both_panels() {
+        let mut app = app_for_move("/from", "/to", "item.txt");
+        app.handle_action(Action::Move);
+        let request = app.take_move_request().expect("move request");
+        let error = CoreError::io(
+            "/to/item.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+        app.finish_move(&request, Err(error));
+
+        app.handle_confirm_input(FilterInput::Confirm);
+
+        assert!(!app.move_confirm_open());
+        let replacement = app.take_move_request().expect("confirmed request");
+        assert!(replacement.replace, "only confirmation sets replace");
+        let target = PathBuf::from("/to/item.txt");
+        app.finish_move(&replacement, Ok(target.clone()));
+
+        assert!(!app.move_confirm_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Moved to /to/item.txt")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![
+                (PanelId::Left, PathBuf::from("/from")),
+                (PanelId::Right, PathBuf::from("/to")),
+            ]
+        );
+        app.apply_listing(
+            PanelId::Right,
+            Path::new("/to"),
+            vec![listing_entry(
+                "item.txt",
+                EntryKind::Regular,
+                "/to/item.txt",
+            )],
+        );
+        assert_eq!(
+            app.panel(PanelId::Right)
+                .current_entry(false)
+                .map(|entry| entry.name.as_str()),
+            Some("item.txt")
+        );
+    }
+
+    #[test]
+    fn move_failure_reports_the_exact_target_without_refreshing() {
+        let mut app = app_for_move("/from", "/to", "item.txt");
+        app.handle_action(Action::Move);
+        let request = app.take_move_request().expect("move request");
+        let error = CoreError::io(
+            "/to/item.txt",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.finish_move(&request, Err(error));
+
+        assert!(!app.move_confirm_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Cannot move to /to/item.txt")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn move_refusal_is_reported_without_a_confirmation() {
+        let mut app = app_for_move("/tree", "/alias/sub", "tree");
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "tree",
+            EntryKind::Directory,
+            "/tree",
+        )]);
+        app.handle_action(Action::Move);
+        let request = app.take_move_request().expect("move request");
+        let error = CoreError::Refused {
+            reason: "cannot move a directory into itself".to_owned(),
+        };
+
+        app.finish_move(&request, Err(error));
+
+        assert!(!app.move_confirm_open());
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Move refused")
+                    && notice.contains("cannot move a directory into itself")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn move_confirmation_is_modal_for_actions_and_pointer() {
+        let mut app = app_for_move("/from", "/to", "item.txt");
+        app.set_viewport(viewport());
+        app.handle_action(Action::Move);
+        let request = app.take_move_request().expect("move request");
+        let error = CoreError::io(
+            "/to/item.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+        app.finish_move(&request, Err(error));
+        assert!(app.move_confirm_open());
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        app.handle_action(Action::Move);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        assert!(app.move_confirm_open());
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+        assert!(app.take_move_request().is_none());
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.move_confirm_open());
         assert!(!app.is_quitting());
     }
 }

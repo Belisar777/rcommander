@@ -9,8 +9,10 @@ vývoje popisuje [`AGENTS.md`](AGENTS.md).
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
 backend lokálního souborového systému (E2-T01), skutečný výpis adresáře
-v obou panelech (E2-T02), dávkový výběr (E2-T03) a bezpečné vytváření
-adresářů a prázdných souborů (E2-T04):
+v obou panelech (E2-T02), dávkový výběr (E2-T03), bezpečné vytváření
+adresářů a prázdných souborů (E2-T04), přejmenování s potvrzením kolizí
+(E2-T05), kopírování souborů a adresářů (E2-T06) a bezpečný přesun mezi
+panely (E2-T07):
 
 - schéma TOML, výchozí hodnoty, validace, načtení
   z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload;
@@ -40,14 +42,19 @@ adresářů a prázdných souborů (E2-T04):
   nadřazeného; `Alt+M` vybere podle masky, `Alt+R` podle regexu a `Alt+V`
   invertuje viditelný výběr; `Ctrl+N` vytvoří prázdný soubor a `Alt+N`
   adresář. Vytvoření nikdy nepřepíše existující cíl a nová položka zůstane
-  vybraná.
+  vybraná;
+- přejmenování (`Ctrl+R`), kopírování (`Alt+D`) a přesun (`Alt+P`) v etapě 2:
+  přejmenování a kopie otevřou dialog s novým názvem, přesun přenese
+  vybranou položku aktivního panelu do adresáře druhého panelu. Kolize
+  vyžaduje potvrzení s přesnou cílovou cestou; kopie a přesun mezi
+  souborovými systémy nejprve ověří dokončenou kopii a teprve potom odstraní
+  zdroj.
 
 Co zatím **není** implementované: otevírání souborů systémovou aplikací přes
 GIO, externí editor, ukládání změn z konfiguračního dialogu do souboru
-a další zápisové operace (přejmenování, kopírování, přesun, mazání). Panely
-už vypisují skutečný adresář, navigují a umí vytvořit adresář i prázdný
-soubor; otevírání souborů a ostatní zápisy začínají následujícími úkoly
-etapy 2.
+a trvalé mazání. Panely už vypisují skutečný adresář, navigují, umí vytvořit
+adresář i prázdný soubor, přejmenovat, zkopírovat a přesunout položku;
+otevírání souborů a další zápisy začínají následujícími úkoly etapy 2.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 
@@ -59,8 +66,8 @@ Co v projektu existuje:
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001, 002, 003, 004, 005, 006, 007, 008, 009,
-  010, 012, 013, 016, 020, 022, 164) s testy vykreslení přes `TestBackend` a
-  korektním obnovením terminálu;
+  010, 012, 013, 016, 020, 022, 023–027, 033–036, 041, 049, 164) s testy
+  vykreslení přes `TestBackend` a korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
@@ -95,9 +102,11 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny testy v etapách 0–1 běží offline a nepoužívají skutečné uživatelské
-adresáře; mutující testy pracují v `tempfile` adresáři. Vykreslení TUI se
-testuje přes `ratatui::backend::TestBackend`, bez skutečného terminálu.
+Všechny testy v etapách 0–2 běží offline a nepoužívají skutečné uživatelské
+adresáře; mutující testy pracují v `tempfile` adresáři. Testy přesunu mezi
+souborovými systémy používají `/dev/shm` jen tehdy, je-li to samostatný
+souborový systém, jinak se přeskočí. Vykreslení TUI se testuje přes
+`ratatui::backend::TestBackend`, bez skutečného terminálu.
 
 ## Konfigurace
 

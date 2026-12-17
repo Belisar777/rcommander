@@ -450,7 +450,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     zdroj; selhání kopie zdroj neodstraní;
   - kolize a přesun adresáře do sebe sama jsou odmítnuty před zápisem;
   - testy pokryjí oba režimy, kolizi, chybu kopie a refresh obou panelů.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T08 — Trvalé mazání s potvrzením
 

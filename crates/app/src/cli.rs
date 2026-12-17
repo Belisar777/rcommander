@@ -1,4 +1,4 @@
-//! Minimal command-line parsing for the stage 1 binary.
+//! Minimal command-line parsing for rcommander.
 //!
 //! Only `--help` and `--version` exist; the interactive interface starts with
 //! no arguments. Arguments are handled as [`OsString`] because paths and
@@ -71,8 +71,10 @@ Options:
   -h, --help     Print this help and exit
   -V, --version  Print version information and exit
 
-Stage 1 build: the configuration layer and a two-panel TUI shell exist.
-Directory listings, navigation and file operations are not implemented yet.
+Current build: the interactive two-panel TUI lists local directories,
+navigates, selects entries and supports creating, renaming, copying and
+moving files and directories. Opening files via GIO and deletion are not
+implemented yet.
 ";
 
 /// Version line printed for `--version`.

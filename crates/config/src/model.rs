@@ -108,6 +108,13 @@ impl Config {
             })?;
 
         keymap
+            .bind_str(&self.keybindings.move_entry, Action::Move)
+            .map_err(|source| ConfigError::Keymap {
+                field: "keybindings.move".to_owned(),
+                source,
+            })?;
+
+        keymap
             .bind_str(&self.keybindings.toggle_hidden, Action::ToggleHidden)
             .map_err(|source| ConfigError::Keymap {
                 field: "keybindings.toggle_hidden".to_owned(),
@@ -344,6 +351,9 @@ pub struct Keybindings {
     pub rename: String,
     /// Key chord copying the selected entry (feature 023).
     pub copy: String,
+    /// Key chord moving the selected entry to the other panel (feature 024).
+    #[serde(rename = "move")]
+    pub move_entry: String,
     /// Key chord toggling hidden files in panels (feature 006).
     pub toggle_hidden: String,
     /// Key chord cycling the sort key of the active panel (feature 007).
@@ -378,6 +388,7 @@ impl Default for Keybindings {
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
             copy: "Alt+D".to_owned(),
+            move_entry: "Alt+P".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),
@@ -606,6 +617,7 @@ mod tests {
         assert_eq!(config.keybindings.create_directory, "Alt+N");
         assert_eq!(config.keybindings.rename, "Ctrl+R");
         assert_eq!(config.keybindings.copy, "Alt+D");
+        assert_eq!(config.keybindings.move_entry, "Alt+P");
         assert_eq!(config.keybindings.select_by_mask, "Alt+M");
         assert_eq!(config.keybindings.select_by_regex, "Alt+R");
         assert_eq!(config.keybindings.invert_selection, "Alt+V");
@@ -1053,6 +1065,15 @@ mod tests {
             message.contains("keybindings.toggle_hidden"),
             "message: {message}"
         );
+        assert!(message.contains("already bound"), "message: {message}");
+        assert!(message.contains("toggle selection"), "message: {message}");
+    }
+
+    #[test]
+    fn move_conflict_is_reported_with_its_field() {
+        let message = parse_error("[keybindings]\nmove = \"Space\"\n");
+
+        assert!(message.contains("keybindings.move"), "message: {message}");
         assert!(message.contains("already bound"), "message: {message}");
         assert!(message.contains("toggle selection"), "message: {message}");
     }

@@ -41,9 +41,9 @@ zápisové metody přibývají průběžně s úkoly, které je implementují, a
 pro vzdálené backends přinese etapa 6.
 
 - Implementované operace: `list`, `stat`, `create_dir`, `create_file`,
-  `rename` a `copy`; `Capabilities` deklarují jen skutečně hotové
-  schopnosti (lokálně atomic rename, chmod, chown, symlinky, hardlinky
-  a streamování; resume až v etapě 7).
+  `rename`, `copy` a `move_entry`; `Capabilities` deklarují jen skutečně
+  hotové schopnosti (lokálně atomic rename, chmod, chown, symlinky,
+  hardlinky a streamování; resume až v etapě 7).
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.
@@ -52,15 +52,24 @@ pro vzdálené backends přinese etapa 6.
 - `LocalBackend` klasifikuje podle `symlink_metadata`, takže symlink zůstává
   symlinkem, přerušený odkaz zůstává viditelný a cíl odkazu nese příznak
   „adresář“ pro navigaci.
-- Zápisové operace (přesun, mazání, odkazy, práva) přidají metody do traitu
-  až ve chvíli, kdy jsou implementované a testované; UI u chybějící
-  schopnosti uvede důvod, ne ji tiše obejde. `copy` zapisuje běžný soubor
-  do dočasného souboru v cílové složce, adresář do dočasného stromu a symlink
-  jako symlink; po dokončení je výsledek instalován atomickým přejmenováním
+- Zápisové operace (mazání, odkazy, práva) přidají metody do traitu až ve
+  chvíli, kdy jsou implementované a testované; UI u chybějící schopnosti
+  uvede důvod, ne ji tiše obejde. `copy` zapisuje běžný soubor do dočasného
+  souboru v cílové složce, adresář do dočasného stromu a symlink jako symlink;
+  po dokončení je výsledek instalován atomickým přejmenováním
   (`RENAME_NOREPLACE` bez potvrzení, `rename` po potvrzení kolize). Rekurzivní
   kopie zachová strukturu, práva a časy, odmítne kopii adresáře do sebe
-  (i přes symlinkovou aliasing) a při chybě uklidí dočasná data bez dotčení
+  (i přes symlinkový alias) a při chybě uklidí dočasná data bez dotčení
   existujícího cíle. Podrobnosti: ADR-027.
+- `move_entry(source, parent, name, replace)` v `fs-local/src/move_entry.rs`
+  nejprve zkusí atomický rename (`RENAME_NOREPLACE` bez potvrzení, `rename`
+  po potvrzení). Při `EXDEV` (jiný souborový systém) zavolá čistou
+  orchestrátorskou funkci z `core::operation`, která po úspěšné kopii ověří
+  strukturu, typy, velikosti souborů a cíle symlinků celého stromu a teprve
+  potom odstraní zdroj; chyba kopie ani ověření zdroj neodstraní. Kolize bez
+  potvrzení a přesun adresáře do sebe (i přes symlinkový alias) se odmítnou
+  před zápisem a stejná entita pod jiným jménem se nezkouší přepsat.
+  Podrobnosti: ADR-028.
 - Vzdálený backend nemusí umět atomický rename, chmod, symlinky ani resume.
 - Přesun mezi backendy = nejprve úspěšné kopírování a ověření, potom odstranění
   zdroje.
@@ -124,7 +133,8 @@ jsou normalizované, viz ADR-015.
   soubor; validuje jen syntaxi názvu, existenci cíle vynucuje backend;
 - `rename_dialog.rs`, `copy_dialog.rs` — čisté modely dialogů pro nový
   název přejmenování a kopie; existenci cíle a nahrazení řeší backend
-  a potvrzovací `confirm_dialog.rs` s přesnou cílovou cestou;
+  a potvrzovací `confirm_dialog.rs` s přesnou cílovou cestou; přesun
+  dialog názvu nepotřebuje, jeho cílem je adresář druhého panelu;
 - `columns.rs` — čisté výpočty šířek sloupců, formátování velikosti a data
   a Unicode-safe ořez názvů;
 - `geometry.rs` — jediná geometrie pro render i hit-test (dělení panelů,
@@ -192,6 +202,14 @@ dialog s přesnou cílovou cestou; `Esc` nebo jiné odmítnutí nezmění žádn
 soubor, `Enter` zopakuje operaci s `replace = true`. Úspěch oba overlaye
 zavře, vyžádá výpis panelu a zaměří výslednou položku. Podrobnosti:
 ADR-027.
+
+Přesun (`Alt+P`) přenese aktuální položku aktivního panelu do adresáře
+druhého panelu pod stejným jménem. `MoveRequest` nese oba panely, přesný
+zdroj, cílový adresář a `OsString` název; event loop zavolá
+`FileBackend::move_entry`. Stejný nebo aliasovaný cíl, přesun adresáře do
+sebe a kolize se řeší před zápisem nebo potvrzením s přesnou cílovou cestou;
+`Esc` potvrzení zruší bez změny. Úspěch zavře potvrzení, vyžádá výpis obou
+panelů a zaměří výslednou položku v cílovém panelu. Podrobnosti: ADR-028.
 
 Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
 a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta

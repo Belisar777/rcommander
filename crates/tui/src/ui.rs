@@ -68,7 +68,11 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_selection_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.create_dialog() {
         render_create_dialog(frame, dialog, theme);
-    } else if let Some(dialog) = app.rename_confirm().or_else(|| app.copy_confirm()) {
+    } else if let Some(dialog) = app
+        .rename_confirm()
+        .or_else(|| app.copy_confirm())
+        .or_else(|| app.move_confirm())
+    {
         render_confirm_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.rename_dialog() {
         render_rename_dialog(frame, dialog, theme);
@@ -1598,6 +1602,43 @@ mod tests {
         assert!(rendered.contains("Copy entry"), "buffer: {rendered}");
         assert!(
             rendered.contains("Replacement cancelled; nothing was changed."),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn move_confirmation_renders_exact_source_and_target_and_cancel_notice() {
+        let mut app = App::new();
+        app.start_both(Path::new("/from"));
+        let _ = app.take_listing_requests();
+        app.panel_mut(PanelId::Right)
+            .visit_directory(Path::new("/to"));
+        let _ = app.take_listing_requests();
+        let mut entry = PanelEntry::new("orig.txt", EntryKind::Regular);
+        entry.path = PathBuf::from("/from/orig.txt");
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+        app.handle_action(Action::Move);
+        let request = app.take_move_request().expect("move request");
+        let error = CoreError::io(
+            "/to/orig.txt",
+            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+        );
+        app.finish_move(&request, Err(error));
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Replace existing entry? (Enter confirm, Esc cancel)"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("/to/orig.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("/from/orig.txt"), "buffer: {rendered}");
+
+        app.handle_confirm_input(FilterInput::Cancel);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(
+            rendered.contains("Move cancelled; nothing was changed."),
             "buffer: {rendered}"
         );
     }

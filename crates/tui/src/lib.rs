@@ -8,9 +8,9 @@
 //! sorting, configurable columns, a quick filter, per-panel directory history,
 //! favorite directories, a file information overlay, a fuzzy command palette
 //! and a configuration dialog. Stage 2 adds real directory listings through
-//! `FileBackend`, `Enter` navigation, mask/regex selection and safe creation
-//! of directories and empty files. File mutations beyond creation and the
-//! remaining dialogs arrive later.
+//! `FileBackend`, `Enter` navigation, mask/regex selection, safe creation of
+//! directories and empty files, renaming, copying and moving. Remaining file
+//! mutations and dialogs arrive later.
 //!
 //! The interface is only started when standard output is a terminal; when the
 //! binary is piped or captured, no escape sequences are written and the
@@ -47,7 +47,9 @@ pub mod selection;
 pub mod theme;
 pub mod ui;
 
-pub use app::{App, CopyRequest, CreateRequest, FavoriteDirectory, RenameRequest, ShellOptions};
+pub use app::{
+    App, CopyRequest, CreateRequest, FavoriteDirectory, MoveRequest, RenameRequest, ShellOptions,
+};
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use confirm_dialog::ConfirmDialog;
 pub use copy_dialog::CopyDialog;
@@ -138,6 +140,7 @@ fn event_loop(
         run_pending_create(&mut app, backend);
         run_pending_rename(&mut app, backend);
         run_pending_copy(&mut app, backend);
+        run_pending_move(&mut app, backend);
         load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
@@ -264,6 +267,21 @@ fn run_pending_copy(app: &mut App, backend: &dyn FileBackend) {
         }),
     };
     app.finish_copy(&request, result);
+}
+
+/// Performs a validated move request and reports the result back.
+fn run_pending_move(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_move_request() else {
+        return;
+    };
+
+    let result = backend.move_entry(
+        &request.source,
+        &request.destination,
+        &request.name,
+        request.replace,
+    );
+    app.finish_move(&request, result);
 }
 
 /// Loads directories requested by the application state.
@@ -506,5 +524,193 @@ mod tests {
                 .map(|entry| entry.name.as_str()),
             Some("new.txt")
         );
+    }
+
+    fn app_with_two_panels(
+        left: &std::path::Path,
+        right: &std::path::Path,
+        backend: &rcommander_fs_local::LocalBackend,
+    ) -> App {
+        let mut app = App::new();
+        app.panel_mut(panel::PanelId::Left).visit_directory(left);
+        app.panel_mut(panel::PanelId::Right).visit_directory(right);
+        load_pending_listings(&mut app, backend);
+        app
+    }
+
+    fn select_right_entry(app: &mut App, name: &str) {
+        let index = app
+            .panel(panel::PanelId::Right)
+            .visible_entries(true)
+            .iter()
+            .position(|entry| entry.name == name)
+            .unwrap_or_else(|| panic!("entry {name} not listed"));
+        app.panel_mut(panel::PanelId::Right).set_cursor(index, true);
+    }
+
+    #[test]
+    fn pending_move_moves_between_panels_and_refreshes_both() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        std::fs::create_dir(&from).expect("from");
+        std::fs::create_dir(&to).expect("to");
+        let source = from.join("item.txt");
+        let target = to.join("item.txt");
+        std::fs::write(&source, b"payload").expect("source");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_with_two_panels(&from, &to, &backend);
+        select_entry(&mut app, "item.txt");
+
+        app.handle_action(rcommander_config::Action::Move);
+        run_pending_move(&mut app, &backend);
+
+        assert!(!source.exists(), "source must be gone");
+        assert_eq!(std::fs::read(&target).expect("target"), b"payload");
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Moved to")),
+            "notice: {:?}",
+            app.notice()
+        );
+        load_pending_listings(&mut app, &backend);
+        assert!(
+            app.panel(panel::PanelId::Left)
+                .entries()
+                .iter()
+                .all(|entry| entry.name != "item.txt"),
+            "source panel must be refreshed"
+        );
+        assert_eq!(
+            app.panel(panel::PanelId::Right)
+                .current_entry(true)
+                .map(|entry| entry.name.as_str()),
+            Some("item.txt")
+        );
+    }
+
+    #[test]
+    fn pending_move_collision_confirms_and_replaces_the_target() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        std::fs::create_dir(&from).expect("from");
+        std::fs::create_dir(&to).expect("to");
+        let source = from.join("item.txt");
+        let target = to.join("item.txt");
+        std::fs::write(&source, b"new").expect("source");
+        std::fs::write(&target, b"old").expect("target");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_with_two_panels(&from, &to, &backend);
+        select_entry(&mut app, "item.txt");
+
+        app.handle_action(rcommander_config::Action::Move);
+        run_pending_move(&mut app, &backend);
+
+        assert!(app.move_confirm_open(), "collision must ask first");
+        assert_eq!(std::fs::read(&source).expect("source"), b"new");
+        assert_eq!(std::fs::read(&target).expect("target"), b"old");
+
+        app.handle_confirm_input(FilterInput::Confirm);
+        run_pending_move(&mut app, &backend);
+
+        assert!(!app.move_confirm_open());
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&target).expect("target"), b"new");
+        load_pending_listings(&mut app, &backend);
+        assert_eq!(
+            app.panel(panel::PanelId::Right)
+                .current_entry(true)
+                .map(|entry| entry.name.as_str()),
+            Some("item.txt")
+        );
+    }
+
+    #[test]
+    fn pending_move_rejection_leaves_both_entries_untouched() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        std::fs::create_dir(&from).expect("from");
+        std::fs::create_dir(&to).expect("to");
+        let source = from.join("item.txt");
+        let target = to.join("item.txt");
+        std::fs::write(&source, b"new").expect("source");
+        std::fs::write(&target, b"old").expect("target");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_with_two_panels(&from, &to, &backend);
+        select_entry(&mut app, "item.txt");
+
+        app.handle_action(rcommander_config::Action::Move);
+        run_pending_move(&mut app, &backend);
+        app.handle_confirm_input(FilterInput::Cancel);
+
+        assert!(!app.move_confirm_open());
+        assert!(app.take_move_request().is_none());
+        assert_eq!(std::fs::read(&source).expect("source"), b"new");
+        assert_eq!(std::fs::read(&target).expect("target"), b"old");
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn pending_move_moves_from_the_right_panel_to_the_left() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let from = temp.path().join("from");
+        let to = temp.path().join("to");
+        std::fs::create_dir(&from).expect("from");
+        std::fs::create_dir(&to).expect("to");
+        let source = to.join("right.txt");
+        let target = from.join("right.txt");
+        std::fs::write(&source, b"right").expect("source");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_with_two_panels(&from, &to, &backend);
+        app.switch_panel();
+        select_right_entry(&mut app, "right.txt");
+
+        app.handle_action(rcommander_config::Action::Move);
+        run_pending_move(&mut app, &backend);
+
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&target).expect("target"), b"right");
+        load_pending_listings(&mut app, &backend);
+        assert_eq!(
+            app.panel(panel::PanelId::Left)
+                .current_entry(true)
+                .map(|entry| entry.name.as_str()),
+            Some("right.txt")
+        );
+    }
+
+    #[test]
+    fn pending_move_refuses_moving_a_directory_into_itself_via_an_alias() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let tree = temp.path().join("tree");
+        let nested = tree.join("sub");
+        std::fs::create_dir_all(&nested).expect("tree");
+        std::fs::write(nested.join("keep.txt"), b"keep").expect("keep");
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&tree, &alias).expect("alias");
+        let destination = alias.join("sub");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_with_two_panels(temp.path(), &destination, &backend);
+        select_entry(&mut app, "tree");
+
+        app.handle_action(rcommander_config::Action::Move);
+        run_pending_move(&mut app, &backend);
+
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Move refused")
+                    && notice.contains("cannot move a directory into itself")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(tree.exists(), "directory must stay in place");
+        assert_eq!(
+            std::fs::read(nested.join("keep.txt")).expect("keep"),
+            b"keep"
+        );
+        assert!(!nested.join("tree").exists(), "no target may be written");
     }
 }

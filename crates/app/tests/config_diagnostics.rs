@@ -77,7 +77,7 @@ fn invalid_configuration_is_reported_without_failing() {
         "stderr: {diagnostics}"
     );
     assert!(
-        stdout(&output).contains("not implemented yet"),
+        stdout(&output).contains("still in progress"),
         "stdout: {}",
         stdout(&output)
     );

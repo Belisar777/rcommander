@@ -7,5 +7,6 @@
 
 pub mod backend;
 mod copy;
+mod move_entry;
 
 pub use backend::LocalBackend;

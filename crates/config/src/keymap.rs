@@ -319,6 +319,8 @@ pub enum Action {
     Rename,
     /// Copy the selected entry (feature 023).
     Copy,
+    /// Move the selected entry into the other panel (feature 024).
+    Move,
     /// Close a dialog or cancel the current operation.
     Cancel,
 }
@@ -352,6 +354,7 @@ impl fmt::Display for Action {
             Self::CreateDirectory => "create directory",
             Self::Rename => "rename",
             Self::Copy => "copy",
+            Self::Move => "move",
             Self::Cancel => "cancel",
         };
         formatter.write_str(name)
@@ -530,6 +533,10 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('d')),
                 action: Action::Copy,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('p')),
+                action: Action::Move,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -874,6 +881,7 @@ mod tests {
         );
         assert_eq!(keymap.action_for(&chord("Ctrl+R")), Some(Action::Rename));
         assert_eq!(keymap.action_for(&chord("Alt+D")), Some(Action::Copy));
+        assert_eq!(keymap.action_for(&chord("Alt+P")), Some(Action::Move));
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
@@ -931,7 +939,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 27);
+        assert_eq!(keymap.bindings().len(), 28);
     }
 
     #[test]

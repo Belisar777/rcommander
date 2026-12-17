@@ -10,11 +10,13 @@
 
 pub mod backend;
 pub mod error;
+pub mod operation;
 
 pub use backend::{
     Capabilities, FileBackend, FileEntry, FileKind, FileMetadata, validate_entry_name,
 };
 pub use error::{CoreError, Result};
+pub use operation::{MoveOutcome, RenameAttempt, move_with_copy_fallback};
 
 /// Version of the rcommander workspace, taken from the crate metadata.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
