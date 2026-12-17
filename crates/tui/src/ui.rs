@@ -25,6 +25,7 @@ use crate::geometry;
 use crate::link_dialog::{LinkDialog, LinkField, LinkKind};
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
+use crate::permission_dialog::{OwnerField, PermissionDialog, PermissionKind, mode_label};
 use crate::rename_dialog::RenameDialog;
 use crate::selection::SelectionDialog;
 use crate::theme::Theme;
@@ -45,6 +46,8 @@ const TEXT_DIALOG_WIDTH: u16 = 64;
 const TEXT_DIALOG_HEIGHT: u16 = 8;
 const LINK_DIALOG_WIDTH: u16 = 64;
 const LINK_DIALOG_HEIGHT: u16 = 10;
+const PERMISSION_DIALOG_WIDTH: u16 = 68;
+const PERMISSION_DIALOG_HEIGHT: u16 = 12;
 const CONFIRM_WIDTH: u16 = 68;
 const CONFIRM_HEIGHT: u16 = 10;
 const DELETE_WIDTH: u16 = 72;
@@ -88,6 +91,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_copy_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.link_dialog() {
         render_link_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.permission_dialog() {
+        render_permission_dialog(frame, dialog, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -513,6 +518,113 @@ fn render_link_dialog(frame: &mut Frame<'_>, dialog: &LinkDialog, theme: Theme) 
             "Enter creates the link in the active panel; Esc cancels.",
         )),
     }
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_permission_dialog(frame: &mut Frame<'_>, dialog: &PermissionDialog, theme: Theme) {
+    let area = geometry::dialog_area(
+        frame.area(),
+        PERMISSION_DIALOG_WIDTH,
+        PERMISSION_DIALOG_HEIGHT,
+    );
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(
+            " {} (Enter apply, Esc cancel) ",
+            dialog.kind().title()
+        ))
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let mut lines = vec![
+        Line::from(columns::fit(
+            &format!("Target: {}", dialog.target().display()),
+            inner.width,
+        )),
+        Line::from(columns::fit(
+            &format!("Selected: {}", dialog.target_name()),
+            inner.width,
+        )),
+    ];
+
+    match dialog.kind() {
+        PermissionKind::Mode => {
+            let current = dialog
+                .current_permissions()
+                .map_or_else(|| "unknown".to_owned(), mode_label);
+            lines.push(Line::from(columns::fit(
+                &format!("Current permissions: {current}"),
+                inner.width,
+            )));
+            lines.push(Line::from(columns::fit(
+                &format!("> Octal mode (0..7777): {}_", dialog.mode_input()),
+                inner.width,
+            )));
+            let preview = dialog.mode_preview().map_or_else(
+                || "Enter the new octal mode, e.g. 0644 or 4755.".to_owned(),
+                |label| format!("New permissions: {label}"),
+            );
+            lines.push(Line::from(columns::fit(&preview, inner.width)));
+        }
+        PermissionKind::Owner => {
+            let current = match (dialog.current_uid(), dialog.current_gid()) {
+                (Some(uid), Some(gid)) => format!("{uid}:{gid}"),
+                _ => "-".to_owned(),
+            };
+            lines.push(Line::from(columns::fit(
+                &format!("Current owner: {current}"),
+                inner.width,
+            )));
+            let uid_marker = if dialog.field() == OwnerField::Uid {
+                ">"
+            } else {
+                " "
+            };
+            let gid_marker = if dialog.field() == OwnerField::Gid {
+                ">"
+            } else {
+                " "
+            };
+            lines.push(Line::from(columns::fit(
+                &format!("{uid_marker} UID: {}_", dialog.uid_input()),
+                inner.width,
+            )));
+            lines.push(Line::from(columns::fit(
+                &format!("{gid_marker} GID: {}_", dialog.gid_input()),
+                inner.width,
+            )));
+            if let Some(preview) = dialog.owner_preview() {
+                lines.push(Line::from(columns::fit(
+                    &format!("New owner: {preview}"),
+                    inner.width,
+                )));
+            }
+            lines.push(Line::from("Tab switches fields; decimal ids only."));
+        }
+    }
+    lines.push(Line::from(
+        "A final symlink changes its target, not the link.",
+    ));
+
+    match dialog.error() {
+        Some(error) => lines.push(Line::styled(
+            columns::fit(error, inner.width),
+            theme.notice_style(),
+        )),
+        None => lines.push(Line::from("Enter applies the change; Esc changes nothing.")),
+    }
+
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
 
@@ -1871,6 +1983,97 @@ mod tests {
         assert!(rendered.contains("Create hard link"), "buffer: {rendered}");
         assert!(rendered.contains("Source: orig.txt"), "buffer: {rendered}");
         assert!(rendered.contains("Invalid name"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn chmod_dialog_renders_current_and_resulting_permissions() {
+        let mut app = app_with_file("/dir", "file.txt");
+        let mut entry = PanelEntry::new("file.txt", EntryKind::Regular)
+            .with_permissions(0o644)
+            .with_owner(1000, 1000);
+        entry.path = PathBuf::from("/dir/file.txt");
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app.handle_action(Action::Chmod);
+        for character in "0640".chars() {
+            app.handle_permission_input(crate::input::PermissionInput::Char(character));
+        }
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Change permissions (Enter apply, Esc cancel)"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("/dir/file.txt"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Current permissions: 0644 (rw-r--r--)"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("> Octal mode (0..7777): 0640_"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("New permissions: 0640 (rw-r-----)"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("final symlink changes its target"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn chown_dialog_renders_current_owner_fields_and_preview() {
+        let mut app = app_with_file("/dir", "file.txt");
+        let mut entry = PanelEntry::new("file.txt", EntryKind::Regular)
+            .with_permissions(0o600)
+            .with_owner(1000, 1000);
+        entry.path = PathBuf::from("/dir/file.txt");
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app.handle_action(Action::Chown);
+        app.handle_permission_input(crate::input::PermissionInput::Char('0'));
+        app.handle_permission_input(crate::input::PermissionInput::NextField);
+        for character in "1234".chars() {
+            app.handle_permission_input(crate::input::PermissionInput::Char(character));
+        }
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+
+        assert!(
+            rendered.contains("Change owner (Enter apply, Esc cancel)"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("/dir/file.txt"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Current owner: 1000:1000"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("UID: 0_"), "buffer: {rendered}");
+        assert!(rendered.contains("> GID: 1234_"), "buffer: {rendered}");
+        assert!(rendered.contains("New owner: 0:1234"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Tab switches fields; decimal ids only."),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn permission_dialogs_render_validation_errors() {
+        let mut app = app_with_file("/dir", "file.txt");
+        app.handle_action(Action::Chmod);
+        for character in "888".chars() {
+            app.handle_permission_input(crate::input::PermissionInput::Char(character));
+        }
+        app.handle_permission_input(crate::input::PermissionInput::Confirm);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Invalid mode"), "buffer: {rendered}");
+
+        let mut app = app_with_file("/dir", "file.txt");
+        app.handle_action(Action::Chown);
+        app.handle_permission_input(crate::input::PermissionInput::Confirm);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Invalid UID"), "buffer: {rendered}");
     }
 
     #[test]

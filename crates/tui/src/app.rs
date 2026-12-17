@@ -25,13 +25,15 @@ use crate::delete_dialog::{DeleteDialog, DeleteTarget};
 use crate::geometry;
 use crate::info::FileInfo;
 use crate::input::{
-    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PointerEvent, PointerKind,
+    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput, PointerEvent,
+    PointerKind,
 };
 use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
 };
 use crate::panel::{Motion, Panel, PanelEntry, PanelId};
+use crate::permission_dialog::{PermissionDialog, PermissionKind, mode_label};
 use crate::rename_dialog::RenameDialog;
 use crate::selection::{SelectionDialog, SelectionMode};
 use crate::theme::EntryKind;
@@ -163,6 +165,42 @@ pub struct LinkConfirmation {
     pub request: LinkRequest,
 }
 
+/// Validated metadata change selected in a permission dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionChange {
+    /// New permission bits (`0o0000..=0o7777`).
+    Mode(u32),
+    /// New numeric owning user and group.
+    Owner {
+        /// Numeric user id.
+        uid: u32,
+        /// Numeric group id.
+        gid: u32,
+    },
+}
+
+/// A validated request to change permissions or ownership of one entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionRequest {
+    /// Panel containing the target entry.
+    pub panel: PanelId,
+    /// Exact target path.
+    pub target: PathBuf,
+    /// Validated change to apply.
+    pub change: PermissionChange,
+}
+
+impl PermissionRequest {
+    /// Dialog kind that produced this request.
+    #[must_use]
+    pub const fn kind(&self) -> PermissionKind {
+        match self.change {
+            PermissionChange::Mode(_) => PermissionKind::Mode,
+            PermissionChange::Owner { .. } => PermissionKind::Owner,
+        }
+    }
+}
+
 /// A validated request to permanently delete one or more exact paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteRequest {
@@ -269,10 +307,12 @@ pub struct App {
     rename_dialog: Option<RenameDialog>,
     copy_dialog: Option<CopyDialog>,
     link_dialog: Option<LinkDialog>,
+    permission_dialog: Option<PermissionDialog>,
     pending_rename: Option<RenameRequest>,
     pending_copy: Option<CopyRequest>,
     pending_move: Option<MoveRequest>,
     pending_link: Option<LinkRequest>,
+    pending_permission: Option<PermissionRequest>,
     rename_confirm: Option<RenameConfirmation>,
     copy_confirm: Option<CopyConfirmation>,
     move_confirm: Option<MoveConfirmation>,
@@ -334,10 +374,12 @@ impl App {
             rename_dialog: None,
             copy_dialog: None,
             link_dialog: None,
+            permission_dialog: None,
             pending_rename: None,
             pending_copy: None,
             pending_move: None,
             pending_link: None,
+            pending_permission: None,
             rename_confirm: None,
             copy_confirm: None,
             move_confirm: None,
@@ -586,6 +628,24 @@ impl App {
         self.pending_link.take()
     }
 
+    /// Open permission or ownership dialog, if any (features 043 and 044).
+    #[must_use]
+    pub fn permission_dialog(&self) -> Option<&PermissionDialog> {
+        self.permission_dialog.as_ref()
+    }
+
+    /// True while a permission or ownership dialog owns the keyboard.
+    #[must_use]
+    pub fn permission_dialog_open(&self) -> bool {
+        self.permission_dialog.is_some()
+    }
+
+    /// Takes the pending permission request for the event loop.
+    #[must_use]
+    pub fn take_permission_request(&mut self) -> Option<PermissionRequest> {
+        self.pending_permission.take()
+    }
+
     /// True while any replacement or broken-link confirmation owns the keyboard.
     #[must_use]
     pub fn confirm_open(&self) -> bool {
@@ -827,6 +887,13 @@ impl App {
             return;
         }
 
+        if self.permission_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_permission_dialog();
+            }
+            return;
+        }
+
         match action {
             Action::SwitchPanel => self.switch_panel(),
             Action::MoveUp => self.move_active(Motion::Up),
@@ -862,6 +929,8 @@ impl App {
             Action::Delete => self.start_delete(),
             Action::Symlink => self.open_link_dialog(LinkKind::Symbolic),
             Action::Hardlink => self.open_link_dialog(LinkKind::Hard),
+            Action::Chmod => self.open_permission_dialog(PermissionKind::Mode),
+            Action::Chown => self.open_permission_dialog(PermissionKind::Owner),
             Action::Cancel => self.quit(),
         }
     }
@@ -1395,6 +1464,141 @@ impl App {
         }
     }
 
+    fn open_permission_dialog(&mut self, kind: PermissionKind) {
+        let show_hidden = self.show_hidden;
+        let entry = self.panels[self.active_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_notice(format!("There is no entry to change {} for.", kind.noun()));
+            return;
+        };
+
+        let dialog = match kind {
+            PermissionKind::Mode => {
+                PermissionDialog::chmod(entry.path, entry.name, entry.permissions)
+            }
+            PermissionKind::Owner => {
+                PermissionDialog::chown(entry.path, entry.name, entry.uid, entry.gid)
+            }
+        };
+        self.permission_dialog = Some(dialog);
+        self.pending_permission = None;
+        self.notice = None;
+    }
+
+    fn cancel_permission_dialog(&mut self) {
+        self.permission_dialog = None;
+        self.pending_permission = None;
+        self.notice = None;
+    }
+
+    /// Applies one permission-dialog keystroke (features 043 and 044).
+    ///
+    /// Returns false when no permission dialog is open, so the caller can
+    /// fall back to the configured keymap.
+    pub fn handle_permission_input(&mut self, input: PermissionInput) -> bool {
+        if self.permission_dialog.is_none() {
+            return false;
+        }
+        if self.pending_permission.is_some() {
+            return true;
+        }
+
+        match input {
+            PermissionInput::Char(character) => {
+                if let Some(dialog) = self.permission_dialog.as_mut() {
+                    dialog.push(character);
+                }
+            }
+            PermissionInput::Backspace => {
+                if let Some(dialog) = self.permission_dialog.as_mut() {
+                    dialog.backspace();
+                }
+            }
+            PermissionInput::NextField => {
+                if let Some(dialog) = self.permission_dialog.as_mut() {
+                    dialog.next_field();
+                }
+            }
+            PermissionInput::Confirm => self.submit_permission(),
+            PermissionInput::Cancel => self.cancel_permission_dialog(),
+        }
+
+        true
+    }
+
+    fn submit_permission(&mut self) {
+        if self.pending_permission.is_some() {
+            return;
+        }
+        let Some(dialog) = self.permission_dialog.as_mut() else {
+            return;
+        };
+
+        let change = match dialog.kind() {
+            PermissionKind::Mode => match dialog.parse_mode() {
+                Ok(mode) => PermissionChange::Mode(mode),
+                Err(message) => {
+                    dialog.set_error(message);
+                    return;
+                }
+            },
+            PermissionKind::Owner => match dialog.parse_owner() {
+                Ok((uid, gid)) => PermissionChange::Owner { uid, gid },
+                Err(message) => {
+                    dialog.set_error(message);
+                    return;
+                }
+            },
+        };
+        let target = dialog.target().to_path_buf();
+        self.pending_permission = Some(PermissionRequest {
+            panel: self.active_panel,
+            target,
+            change,
+        });
+        self.notice = None;
+    }
+
+    /// Applies the backend result of a pending permission or ownership change.
+    ///
+    /// A failure keeps the dialog open with the exact path and reason. Success
+    /// closes the dialog, reloads the panel, keeps focus on the modified entry
+    /// and reports the resulting permissions or ids.
+    pub fn finish_permission(&mut self, request: &PermissionRequest, result: Result<()>) {
+        self.pending_permission = None;
+        let target = request.target.clone();
+
+        match result {
+            Ok(()) => {
+                self.permission_dialog = None;
+                let panel = &mut self.panels[request.panel.index()];
+                panel.request_focus(target.clone());
+                panel.request_reload();
+                let notice = match request.change {
+                    PermissionChange::Mode(mode) => format!(
+                        "Changed permissions of {} to {}.",
+                        target.display(),
+                        mode_label(mode)
+                    ),
+                    PermissionChange::Owner { uid, gid } => {
+                        format!("Changed owner of {} to {uid}:{gid}.", target.display())
+                    }
+                };
+                self.notice = Some(notice);
+            }
+            Err(error) => {
+                let message = permission_error_message(request.kind(), &target, &error);
+                if let Some(dialog) = self.permission_dialog.as_mut() {
+                    dialog.set_error(&message);
+                } else {
+                    self.notice = Some(message);
+                }
+            }
+        }
+    }
+
     fn cancel_rename_dialog(&mut self) {
         self.rename_dialog = None;
         self.pending_rename = None;
@@ -1804,6 +2008,7 @@ impl App {
             || self.rename_dialog.is_some()
             || self.copy_dialog.is_some()
             || self.link_dialog.is_some()
+            || self.permission_dialog.is_some()
             || self.confirm_open()
         {
             return;
@@ -1894,6 +2099,7 @@ impl App {
             || self.rename_dialog.is_some()
             || self.copy_dialog.is_some()
             || self.link_dialog.is_some()
+            || self.permission_dialog.is_some()
             || self.confirm_open()
         {
             return;
@@ -2338,6 +2544,15 @@ fn link_error_message(kind: LinkKind, link: &Path, error: &CoreError) -> String 
     }
 }
 
+/// User-facing reason for a failed permission or ownership change.
+fn permission_error_message(kind: PermissionKind, target: &Path, error: &CoreError) -> String {
+    format!(
+        "Cannot change {} of {}: {error}",
+        kind.noun(),
+        target.display()
+    )
+}
+
 /// User-facing reason for a failed move.
 fn move_error_message(target: &Path, error: &CoreError) -> String {
     match error {
@@ -2362,6 +2577,7 @@ impl Default for App {
 mod tests {
     use super::*;
     use crate::panel::PanelEntry;
+    use crate::permission_dialog::OwnerField;
     use crate::theme::EntryKind;
 
     fn viewport() -> Rect {
@@ -4970,5 +5186,342 @@ mod tests {
 
         app.handle_link_input(LinkInput::Cancel);
         assert!(!app.link_dialog_open());
+    }
+
+    fn app_with_metadata_file(
+        directory: &str,
+        name: &str,
+        permissions: u32,
+        uid: u32,
+        gid: u32,
+    ) -> App {
+        let mut app = app_in_directory(directory);
+        let path = Path::new(directory).join(name);
+        let mut entry = listing_entry(name, EntryKind::Regular, path.to_str().expect("utf8"));
+        entry.permissions = Some(permissions);
+        entry.uid = Some(uid);
+        entry.gid = Some(gid);
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app
+    }
+
+    fn type_into_permission(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_permission_input(PermissionInput::Char(character));
+        }
+    }
+
+    #[test]
+    fn chmod_dialog_submits_a_valid_octal_mode() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o644, 1000, 1000);
+        app.handle_action(Action::Chmod);
+
+        assert!(app.permission_dialog_open());
+        let dialog = app.permission_dialog().expect("permission dialog");
+        assert_eq!(dialog.kind(), PermissionKind::Mode);
+        assert_eq!(dialog.target(), Path::new("/dir/file.txt"));
+        assert_eq!(dialog.target_name(), "file.txt");
+        assert_eq!(dialog.current_permissions(), Some(0o644));
+
+        type_into_permission(&mut app, "0640");
+        assert_eq!(
+            app.permission_dialog()
+                .and_then(PermissionDialog::mode_preview),
+            Some("0640 (rw-r-----)".to_owned())
+        );
+        app.handle_permission_input(PermissionInput::Confirm);
+
+        let request = app.take_permission_request().expect("permission request");
+        assert_eq!(request.panel, PanelId::Left);
+        assert_eq!(request.target, PathBuf::from("/dir/file.txt"));
+        assert_eq!(request.change, PermissionChange::Mode(0o640));
+        assert!(app.permission_dialog_open(), "dialog waits for backend");
+    }
+
+    #[test]
+    fn chmod_rejects_invalid_modes_and_keeps_the_dialog_open() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o644, 1000, 1000);
+        app.handle_action(Action::Chmod);
+
+        type_into_permission(&mut app, "888");
+        app.handle_permission_input(PermissionInput::Confirm);
+        assert!(app.take_permission_request().is_none());
+        assert!(app.permission_dialog_open());
+        assert!(
+            app.permission_dialog()
+                .and_then(PermissionDialog::error)
+                .is_some_and(
+                    |error| error.contains("Invalid mode") && error.contains("octal digits")
+                ),
+            "error: {:?}",
+            app.permission_dialog().and_then(PermissionDialog::error)
+        );
+
+        for _ in 0..3 {
+            app.handle_permission_input(PermissionInput::Backspace);
+        }
+        type_into_permission(&mut app, "10000");
+        app.handle_permission_input(PermissionInput::Confirm);
+        assert!(app.take_permission_request().is_none());
+        assert!(
+            app.permission_dialog()
+                .and_then(PermissionDialog::error)
+                .is_some_and(|error| error.contains("between 0 and 7777")),
+            "error: {:?}",
+            app.permission_dialog().and_then(PermissionDialog::error)
+        );
+
+        app.handle_permission_input(PermissionInput::Cancel);
+        assert!(!app.permission_dialog_open());
+        assert!(app.take_permission_request().is_none());
+    }
+
+    #[test]
+    fn chmod_success_reports_result_with_symbolic_permissions_and_keeps_focus() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o644, 1000, 1000);
+        app.handle_action(Action::Chmod);
+        type_into_permission(&mut app, "0640");
+        app.handle_permission_input(PermissionInput::Confirm);
+        let request = app.take_permission_request().expect("permission request");
+
+        app.finish_permission(&request, Ok(()));
+
+        assert!(!app.permission_dialog_open());
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Changed permissions of /dir/file.txt to 0640 (rw-r-----)")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))]
+        );
+
+        let other = listing_entry("other.txt", EntryKind::Regular, "/dir/other.txt");
+        app.apply_listing(
+            PanelId::Left,
+            Path::new("/dir"),
+            vec![
+                other,
+                app_with_metadata_file("/dir", "file.txt", 0o640, 1000, 1000)
+                    .panel(PanelId::Left)
+                    .entries()[0]
+                    .clone(),
+            ],
+        );
+        assert_eq!(
+            app.panel(PanelId::Left)
+                .current_entry(true)
+                .map(|entry| entry.name.as_str()),
+            Some("file.txt")
+        );
+        assert!(app.notice().is_some(), "focus must keep the success notice");
+    }
+
+    #[test]
+    fn chmod_error_keeps_the_dialog_open_with_the_exact_path() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o644, 1000, 1000);
+        app.handle_action(Action::Chmod);
+        type_into_permission(&mut app, "0640");
+        app.handle_permission_input(PermissionInput::Confirm);
+        let request = app.take_permission_request().expect("permission request");
+        let error = CoreError::io(
+            "/dir/file.txt",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.finish_permission(&request, Err(error));
+
+        assert!(app.permission_dialog_open());
+        let message = app
+            .permission_dialog()
+            .and_then(PermissionDialog::error)
+            .expect("error stored in dialog");
+        assert!(
+            message.contains("Cannot change permissions")
+                && message.contains("/dir/file.txt")
+                && message.contains("permission denied"),
+            "message: {message}"
+        );
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn chown_dialog_switches_fields_and_submits_numeric_ids() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o600, 1000, 1000);
+        app.handle_action(Action::Chown);
+
+        assert!(app.permission_dialog_open());
+        let dialog = app.permission_dialog().expect("permission dialog");
+        assert_eq!(dialog.kind(), PermissionKind::Owner);
+        assert_eq!(dialog.current_uid(), Some(1000));
+        assert_eq!(dialog.current_gid(), Some(1000));
+        assert_eq!(dialog.field(), OwnerField::Uid);
+
+        type_into_permission(&mut app, "0");
+        app.handle_permission_input(PermissionInput::NextField);
+        assert_eq!(
+            app.permission_dialog().map(PermissionDialog::field),
+            Some(OwnerField::Gid)
+        );
+        type_into_permission(&mut app, "1234");
+        assert_eq!(
+            app.permission_dialog()
+                .and_then(PermissionDialog::owner_preview),
+            Some("0:1234".to_owned())
+        );
+        app.handle_permission_input(PermissionInput::Confirm);
+
+        let request = app.take_permission_request().expect("permission request");
+        assert_eq!(
+            request.change,
+            PermissionChange::Owner { uid: 0, gid: 1234 }
+        );
+        assert_eq!(request.target, PathBuf::from("/dir/file.txt"));
+        assert!(app.permission_dialog_open(), "dialog waits for backend");
+    }
+
+    #[test]
+    fn chown_rejects_missing_and_non_numeric_ids() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o600, 1000, 1000);
+        app.handle_action(Action::Chown);
+
+        type_into_permission(&mut app, "12x");
+        app.handle_permission_input(PermissionInput::Confirm);
+        assert!(app.take_permission_request().is_none());
+        assert!(
+            app.permission_dialog()
+                .and_then(PermissionDialog::error)
+                .is_some_and(
+                    |error| error.contains("Invalid UID") && error.contains("decimal digits")
+                ),
+            "error: {:?}",
+            app.permission_dialog().and_then(PermissionDialog::error)
+        );
+
+        for _ in 0..3 {
+            app.handle_permission_input(PermissionInput::Backspace);
+        }
+        type_into_permission(&mut app, "1000");
+        app.handle_permission_input(PermissionInput::Confirm);
+        assert!(app.take_permission_request().is_none());
+        assert!(
+            app.permission_dialog()
+                .and_then(PermissionDialog::error)
+                .is_some_and(|error| error.contains("Invalid GID")),
+            "error: {:?}",
+            app.permission_dialog().and_then(PermissionDialog::error)
+        );
+
+        app.handle_permission_input(PermissionInput::Cancel);
+        assert!(!app.permission_dialog_open());
+        assert!(app.take_permission_request().is_none());
+    }
+
+    #[test]
+    fn chown_success_reports_owner_and_path_and_keeps_focus() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o600, 1000, 1000);
+        app.handle_action(Action::Chown);
+        type_into_permission(&mut app, "0");
+        app.handle_permission_input(PermissionInput::NextField);
+        type_into_permission(&mut app, "1234");
+        app.handle_permission_input(PermissionInput::Confirm);
+        let request = app.take_permission_request().expect("permission request");
+
+        app.finish_permission(&request, Ok(()));
+
+        assert!(!app.permission_dialog_open());
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Changed owner of /dir/file.txt to 0:1234")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/dir"))]
+        );
+    }
+
+    #[test]
+    fn chown_permission_error_keeps_the_dialog_open_with_path() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o600, 1000, 1000);
+        app.handle_action(Action::Chown);
+        type_into_permission(&mut app, "0");
+        app.handle_permission_input(PermissionInput::NextField);
+        type_into_permission(&mut app, "0");
+        app.handle_permission_input(PermissionInput::Confirm);
+        let request = app.take_permission_request().expect("permission request");
+        let error = CoreError::io(
+            "/dir/file.txt",
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+
+        app.finish_permission(&request, Err(error));
+
+        assert!(app.permission_dialog_open());
+        let message = app
+            .permission_dialog()
+            .and_then(PermissionDialog::error)
+            .expect("error stored in dialog");
+        assert!(
+            message.contains("Cannot change owner")
+                && message.contains("/dir/file.txt")
+                && message.contains("permission denied"),
+            "message: {message}"
+        );
+        assert!(app.take_listing_requests().is_empty());
+    }
+
+    #[test]
+    fn permission_dialog_requires_a_selected_entry() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::Chmod);
+        assert!(!app.permission_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("no entry") && notice.contains("permissions")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        app.handle_action(Action::Chown);
+        assert!(!app.permission_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("no entry") && notice.contains("owner")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn permission_dialog_is_modal_for_actions_and_pointer() {
+        let mut app = app_with_metadata_file("/dir", "file.txt", 0o644, 1000, 1000);
+        app.set_viewport(viewport());
+        app.handle_action(Action::Chmod);
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        app.handle_action(Action::Delete);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 2,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        assert!(app.permission_dialog_open());
+        assert!(!app.delete_dialog_open());
+        assert!(app.context_menu().is_none());
+        assert_eq!(app.panel(PanelId::Left).cursor(), 0);
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.permission_dialog_open());
+        assert!(!app.is_quitting());
     }
 }

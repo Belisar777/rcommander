@@ -263,6 +263,20 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
     /// `name` is never overwritten. Links cannot cross filesystems; the
     /// backend reports that refusal clearly instead of falling back to a copy.
     fn create_hardlink(&self, source: &Path, parent: &Path, name: &OsStr) -> Result<PathBuf>;
+
+    /// Changes the permission mode (features 043) of `path` to `mode`.
+    ///
+    /// `mode` carries permission and special bits only, so values outside
+    /// `0..=0o7777` are refused before any filesystem call. The operation
+    /// follows a final symbolic link and changes its target.
+    fn chmod(&self, path: &Path, mode: u32) -> Result<()>;
+
+    /// Changes the numeric owning user and group of `path` (feature 044).
+    ///
+    /// The operation follows a final symbolic link and changes its target.
+    /// Permission errors name the exact path; a backend that cannot perform
+    /// the change reports `Unsupported` instead of pretending success.
+    fn chown(&self, path: &Path, uid: u32, gid: u32) -> Result<()>;
 }
 
 #[cfg(test)]

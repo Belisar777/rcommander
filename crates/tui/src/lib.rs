@@ -44,6 +44,7 @@ pub mod input;
 pub mod link_dialog;
 pub mod palette;
 pub mod panel;
+pub mod permission_dialog;
 pub mod rename_dialog;
 pub mod selection;
 pub mod theme;
@@ -51,7 +52,7 @@ pub mod ui;
 
 pub use app::{
     App, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory, LinkConfirmation,
-    LinkRequest, MoveRequest, RenameRequest, ShellOptions,
+    LinkRequest, MoveRequest, PermissionChange, PermissionRequest, RenameRequest, ShellOptions,
 };
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use confirm_dialog::ConfirmDialog;
@@ -61,11 +62,15 @@ pub use delete_dialog::{DeleteDialog, DeleteTarget};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{
-    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PointerEvent, PointerKind,
+    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput, PointerEvent,
+    PointerKind,
 };
 pub use link_dialog::{LinkDialog, LinkField, LinkKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
+pub use permission_dialog::{
+    OwnerField, PermissionDialog, PermissionKind, mode_label, symbolic_permissions,
+};
 pub use rename_dialog::RenameDialog;
 pub use selection::{Matcher, SelectionDialog, SelectionMode};
 pub use theme::{EntryKind, Theme};
@@ -150,6 +155,7 @@ fn event_loop(
         run_pending_move(&mut app, backend);
         run_pending_delete(&mut app, backend);
         run_pending_link(&mut app, backend);
+        run_pending_permission(&mut app, backend);
         load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
@@ -231,6 +237,13 @@ fn event_loop(
                 if app.link_dialog_open() {
                     if let Some(input) = input::link_input(key) {
                         app.handle_link_input(input);
+                    }
+                    continue;
+                }
+
+                if app.permission_dialog_open() {
+                    if let Some(input) = input::permission_input(key) {
+                        app.handle_permission_input(input);
                     }
                     continue;
                 }
@@ -345,6 +358,19 @@ fn run_pending_link(app: &mut App, backend: &dyn FileBackend) {
         }
     };
     app.finish_link(&request, result);
+}
+
+/// Performs a validated permission or ownership request and reports back.
+fn run_pending_permission(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_permission_request() else {
+        return;
+    };
+
+    let result = match request.change {
+        PermissionChange::Mode(mode) => backend.chmod(&request.target, mode),
+        PermissionChange::Owner { uid, gid } => backend.chown(&request.target, uid, gid),
+    };
+    app.finish_permission(&request, result);
 }
 
 /// Loads directories requested by the application state.

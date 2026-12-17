@@ -420,6 +420,8 @@ impl Default for Keybindings {
             delete: "Delete".to_owned(),
             symlink: "Ctrl+L".to_owned(),
             hardlink: "Alt+L".to_owned(),
+            chmod: "Alt+X".to_owned(),
+            chown: "Alt+O".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),

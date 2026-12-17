@@ -327,6 +327,10 @@ pub enum Action {
     Symlink,
     /// Create a hard link to the selected entry (feature 042).
     Hardlink,
+    /// Change permission bits of the selected entry (feature 043).
+    Chmod,
+    /// Change numeric owner and group of the selected entry (feature 044).
+    Chown,
     /// Close a dialog or cancel the current operation.
     Cancel,
 }
@@ -364,6 +368,8 @@ impl fmt::Display for Action {
             Self::Delete => "delete",
             Self::Symlink => "create symbolic link",
             Self::Hardlink => "create hard link",
+            Self::Chmod => "change permissions",
+            Self::Chown => "change owner",
             Self::Cancel => "cancel",
         };
         formatter.write_str(name)
@@ -558,6 +564,14 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('l')),
                 action: Action::Hardlink,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('x')),
+                action: Action::Chmod,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('o')),
+                action: Action::Chown,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -907,6 +921,8 @@ mod tests {
         assert_eq!(keymap.action_for(&chord("Ctrl+L")), Some(Action::Symlink));
         assert_eq!(keymap.action_for(&chord("Alt+L")), Some(Action::Hardlink));
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
+        assert_eq!(keymap.action_for(&chord("Alt+X")), Some(Action::Chmod));
+        assert_eq!(keymap.action_for(&chord("Alt+O")), Some(Action::Chown));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
         assert_eq!(
@@ -963,7 +979,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 31);
+        assert_eq!(keymap.bindings().len(), 33);
     }
 
     #[test]

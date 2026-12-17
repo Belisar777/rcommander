@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use rcommander_core::backend::{
@@ -245,6 +245,25 @@ impl FileBackend for LocalBackend {
             }
         })?;
         Ok(link)
+    }
+
+    fn chmod(&self, path: &Path, mode: u32) -> Result<()> {
+        if mode > 0o7777 {
+            return Err(CoreError::Refused {
+                reason: format!("permission mode {mode:#o} is outside 0..=0o7777"),
+            });
+        }
+        // set_permissions follows a final symbolic link, so the target's
+        // permissions change while the link itself stays untouched.
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|error| CoreError::io(path, error))
+    }
+
+    fn chown(&self, path: &Path, uid: u32, gid: u32) -> Result<()> {
+        // chown(2) follows a final symbolic link, matching the documented
+        // behaviour: the target owner changes, not the link.
+        std::os::unix::fs::chown(path, Some(uid), Some(gid))
+            .map_err(|error| CoreError::io(path, error))
     }
 }
 
@@ -1982,5 +2001,239 @@ mod tests {
             other => panic!("unexpected error: {other:?}"),
         }
         assert!(!locked.join("hard.txt").exists());
+    }
+
+    #[test]
+    fn chmod_changes_file_and_directory_permissions() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("file.txt");
+        let directory = temp.path().join("tree");
+        fs::write(&file, b"x").expect("file");
+        fs::create_dir(&directory).expect("dir");
+
+        backend().chmod(&file, 0o640).expect("chmod file");
+        backend().chmod(&directory, 0o750).expect("chmod dir");
+
+        assert_eq!(
+            fs::metadata(&file).expect("file meta").permissions().mode() & 0o7777,
+            0o640
+        );
+        assert_eq!(
+            fs::metadata(&directory)
+                .expect("dir meta")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o750
+        );
+    }
+
+    #[test]
+    fn chmod_accepts_zero_and_refuses_modes_above_7777() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("file.txt");
+        fs::write(&file, b"x").expect("file");
+        fs::set_permissions(&file, Permissions::from_mode(0o644)).expect("initial mode");
+
+        let error = backend()
+            .chmod(&file, 0o10000)
+            .expect_err("out-of-range mode must be refused");
+        assert!(
+            matches!(error, CoreError::Refused { .. }),
+            "error: {error:?}"
+        );
+        assert_eq!(
+            fs::metadata(&file).expect("meta").permissions().mode() & 0o7777,
+            0o644,
+            "invalid mode must not change permissions"
+        );
+
+        backend().chmod(&file, 0o000).expect("zero mode");
+        assert_eq!(
+            fs::metadata(&file).expect("meta").permissions().mode() & 0o7777,
+            0o000
+        );
+        backend().chmod(&file, 0o644).expect("restore");
+    }
+
+    #[test]
+    fn chmod_reports_missing_path_with_exact_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let missing = temp.path().join("missing.txt");
+
+        let error = backend()
+            .chmod(&missing, 0o644)
+            .expect_err("missing path must fail");
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chmod_on_symlink_changes_the_target_not_the_link() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let target = temp.path().join("target.txt");
+        let link = temp.path().join("alias");
+        fs::write(&target, b"data").expect("target");
+        fs::set_permissions(&target, Permissions::from_mode(0o644)).expect("initial mode");
+        symlink("target.txt", &link).expect("symlink");
+
+        backend().chmod(&link, 0o600).expect("chmod through link");
+
+        assert_eq!(
+            fs::metadata(&target)
+                .expect("target meta")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o600
+        );
+        let link_meta = fs::symlink_metadata(&link).expect("link meta");
+        assert!(link_meta.file_type().is_symlink());
+        assert_eq!(
+            fs::read_link(&link).expect("link target"),
+            PathBuf::from("target.txt")
+        );
+    }
+
+    #[test]
+    fn chmod_on_dangling_symlink_follows_and_fails() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let link = temp.path().join("broken");
+        symlink("missing.txt", &link).expect("symlink");
+
+        let error = backend()
+            .chmod(&link, 0o600)
+            .expect_err("dangling link target does not exist");
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, link);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chown_accepts_current_owner_and_reports_missing_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("file.txt");
+        fs::write(&file, b"x").expect("file");
+        let meta = fs::metadata(&file).expect("meta");
+        let (uid, gid) = (meta.uid(), meta.gid());
+
+        backend()
+            .chown(&file, uid, gid)
+            .expect("chown to same owner");
+        let after = fs::metadata(&file).expect("meta");
+        assert_eq!((after.uid(), after.gid()), (uid, gid));
+
+        let missing = temp.path().join("missing.txt");
+        let error = backend()
+            .chown(&missing, uid, gid)
+            .expect_err("missing path must fail");
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chown_permission_error_reports_the_exact_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("file.txt");
+        fs::write(&file, b"x").expect("file");
+        let meta = fs::metadata(&file).expect("meta");
+        if meta.uid() == 0 {
+            // Running as root: permission denial cannot be simulated without
+            // touching system files, so skip this scenario.
+            return;
+        }
+
+        let error = backend()
+            .chown(&file, 0, 0)
+            .expect_err("changing owner to root must be denied for an unprivileged user");
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, file);
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        let after = fs::metadata(&file).expect("meta");
+        assert_eq!((after.uid(), after.gid()), (meta.uid(), meta.gid()));
+    }
+
+    #[test]
+    fn chown_on_symlink_follows_and_changes_target() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let target = temp.path().join("target.txt");
+        let link = temp.path().join("alias");
+        fs::write(&target, b"data").expect("target");
+        symlink("target.txt", &link).expect("symlink");
+        let meta = fs::metadata(&target).expect("meta");
+        let (uid, gid) = (meta.uid(), meta.gid());
+
+        backend()
+            .chown(&link, uid, gid)
+            .expect("chown through link");
+
+        let after = fs::metadata(&target).expect("meta");
+        assert_eq!((after.uid(), after.gid()), (uid, gid));
+        assert!(
+            fs::symlink_metadata(&link)
+                .expect("link meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_link(&link).expect("link target"),
+            PathBuf::from("target.txt")
+        );
+    }
+
+    #[test]
+    fn chown_on_dangling_symlink_follows_and_fails() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let link = temp.path().join("broken");
+        symlink("missing.txt", &link).expect("symlink");
+        let meta = fs::metadata(temp.path()).expect("temp metadata");
+
+        let error = backend()
+            .chown(&link, meta.uid(), meta.gid())
+            .expect_err("chown follows the dangling link and fails");
+        match error {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, link);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chmod_and_chown_accept_non_utf8_names() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let name = OsString::from_vec(b"raw-\xff.txt".to_vec());
+        let path = temp.path().join(&name);
+        fs::write(&path, b"x").expect("file");
+        let meta = fs::metadata(&path).expect("meta");
+
+        backend().chmod(&path, 0o600).expect("chmod non-UTF-8 path");
+        backend()
+            .chown(&path, meta.uid(), meta.gid())
+            .expect("chown non-UTF-8 path");
+
+        assert_eq!(
+            fs::metadata(&path).expect("meta").permissions().mode() & 0o7777,
+            0o600
+        );
     }
 }

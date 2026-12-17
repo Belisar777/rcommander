@@ -49,6 +49,9 @@ delete = "Delete"
 # Vytvoření symbolického odkazu (Ctrl+L) a pevného odkazu k vybrané položce (Alt+L).
 symlink = "Ctrl+L"
 hardlink = "Alt+L"
+# Změna práv (Alt+X) a vlastníka (Alt+O) vybrané položky.
+chmod = "Alt+X"
+chown = "Alt+O"
 # Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
 toggle_hidden = "Alt+H"
 # Cyklení řazení aktivního panelu: name → size → date → extension.
