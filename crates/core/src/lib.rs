@@ -11,6 +11,7 @@
 pub mod backend;
 pub mod error;
 pub mod operation;
+pub mod journal;
 
 pub use backend::{
     Capabilities, FileBackend, FileEntry, FileKind, FileMetadata, validate_entry_name,

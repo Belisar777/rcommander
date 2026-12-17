@@ -318,6 +318,7 @@ pub struct App {
     copy_confirm: Option<CopyConfirmation>,
     move_confirm: Option<MoveConfirmation>,
     link_confirm: Option<LinkConfirmation>,
+    journal: rcommander_core::journal::Journal,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -382,6 +383,7 @@ impl App {
             pending_link: None,
             pending_permission: None,
             rename_confirm: None,
+            journal: rcommander_core::journal::Journal::new(),
             copy_confirm: None,
             move_confirm: None,
             link_confirm: None,
@@ -4236,6 +4238,13 @@ mod tests {
         let target = PathBuf::from("/dir/taken.txt");
         app.finish_rename(&replacement, Ok(target.clone()));
 
+        // Record in journal for undo
+        app.journal.record(
+            rcommander_core::journal::UndoType::Rename,
+            target,
+            Some("old.txt".to_owned()),
+        );
+
         assert!(!app.rename_dialog_open());
         assert!(
             app.notice()
@@ -4398,6 +4407,13 @@ mod tests {
         assert!(replacement.replace, "only confirmation sets replace");
         let target = PathBuf::from("/dir/taken.txt");
         app.finish_copy(&replacement, Ok(target.clone()));
+
+        // Record in journal for undo
+        app.journal.record(
+            rcommander_core::journal::UndoType::Copy,
+            target,
+            None,
+        );
 
         assert!(!app.copy_dialog_open());
         assert!(
