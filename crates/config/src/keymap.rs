@@ -319,6 +319,12 @@ pub enum Action {
     Rename,
     /// Copy the selected entry (feature 023).
     Copy,
+    /// Copy the name of the selected entry to the clipboard (feature 037).
+    CopyName,
+    /// Copy the path of the selected entry to the clipboard (feature 038).
+    CopyPath,
+    /// Copy the names of marked entries to the clipboard (feature 039).
+    CopyMarked,
     /// Move the selected entry into the other panel (feature 024).
     Move,
     /// Permanently delete the current or marked entries (features 030 and 032).
@@ -364,6 +370,9 @@ impl fmt::Display for Action {
             Self::CreateDirectory => "create directory",
             Self::Rename => "rename",
             Self::Copy => "copy",
+            Self::CopyName => "copy name",
+            Self::CopyPath => "copy path",
+            Self::CopyMarked => "copy marked",
             Self::Move => "move",
             Self::Delete => "delete",
             Self::Symlink => "create symbolic link",

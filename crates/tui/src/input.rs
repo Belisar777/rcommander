@@ -201,6 +201,54 @@ pub fn link_input(event: KeyEvent) -> Option<LinkInput> {
     }
 }
 
+/// One keystroke while a permission or ownership dialog owns the keyboard
+/// (features 043 and 044).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionInput {
+    /// Append a printable character to the active field.
+    Char(char),
+    /// Remove the last character from the active field.
+    Backspace,
+    /// Switch between the UID and GID fields.
+    NextField,
+    /// Validate and submit the change.
+    Confirm,
+    /// Close the dialog without changing anything.
+    Cancel,
+}
+
+/// Converts a key press to a permission-dialog input.
+///
+/// Tab and BackTab switch between UID and GID. Enter applies, Esc cancels and
+/// Backspace edits; unsupported keys are ignored so panel shortcuts cannot
+/// fire behind the modal.
+#[must_use]
+pub fn permission_input(event: KeyEvent) -> Option<PermissionInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Enter => Some(PermissionInput::Confirm),
+        KeyCode::Esc => Some(PermissionInput::Cancel),
+        KeyCode::Backspace => Some(PermissionInput::Backspace),
+        KeyCode::Tab | KeyCode::BackTab => Some(PermissionInput::NextField),
+        KeyCode::Char(character)
+            if !character.is_control()
+                && !event.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::HYPER
+                        | KeyModifiers::META,
+                ) =>
+        {
+            Some(PermissionInput::Char(character))
+        }
+        _ => None,
+    }
+}
+
 /// One keystroke while the configuration dialog owns the keyboard
 /// (feature 164).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,6 +383,34 @@ mod tests {
         );
         assert_eq!(
             link_input(press(KeyCode::Char('a'), KeyModifiers::CONTROL)),
+            None
+        );
+    }
+
+    #[test]
+    fn permission_input_switches_fields_and_ignores_shortcuts() {
+        assert_eq!(
+            permission_input(press(KeyCode::Tab, KeyModifiers::NONE)),
+            Some(PermissionInput::NextField)
+        );
+        assert_eq!(
+            permission_input(press(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            Some(PermissionInput::NextField)
+        );
+        assert_eq!(
+            permission_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(PermissionInput::Confirm)
+        );
+        assert_eq!(
+            permission_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(PermissionInput::Cancel)
+        );
+        assert_eq!(
+            permission_input(press(KeyCode::Char('6'), KeyModifiers::NONE)),
+            Some(PermissionInput::Char('6'))
+        );
+        assert_eq!(
+            permission_input(press(KeyCode::Char('6'), KeyModifiers::CONTROL)),
             None
         );
     }

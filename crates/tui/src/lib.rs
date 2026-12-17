@@ -31,6 +31,7 @@ use rcommander_core::{CoreError, FileBackend};
 use thiserror::Error;
 
 pub mod app;
+pub mod clipboard;
 pub mod columns;
 pub mod config_dialog;
 pub mod confirm_dialog;

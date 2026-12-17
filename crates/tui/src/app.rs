@@ -28,6 +28,7 @@ use crate::input::{
     ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput, PointerEvent,
     PointerKind,
 };
+use crate::clipboard::copy_to_clipboard;
 use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
@@ -924,7 +925,10 @@ impl App {
             Action::CreateFile => self.open_create_dialog(CreateKind::File),
             Action::CreateDirectory => self.open_create_dialog(CreateKind::Directory),
             Action::Rename => self.open_rename_dialog(),
-            Action::Copy => self.open_copy_dialog(),
+            Action::Copy => self.open_copy_dialog(Action::Copy),
+            Action::CopyName => self.open_copy_dialog(Action::CopyName),
+            Action::CopyPath => self.open_copy_dialog(Action::CopyPath),
+            Action::CopyMarked => self.open_copy_dialog(Action::CopyMarked),
             Action::Move => self.start_move(),
             Action::Delete => self.start_delete(),
             Action::Symlink => self.open_link_dialog(LinkKind::Symbolic),
@@ -1167,7 +1171,7 @@ impl App {
         self.notice = None;
     }
 
-    fn open_copy_dialog(&mut self) {
+    fn open_copy_dialog(&mut self, action: Action) {
         let show_hidden = self.show_hidden;
         let entry = self.panels[self.active_panel.index()]
             .current_entry(show_hidden)
@@ -1183,10 +1187,39 @@ impl App {
             .unwrap_or_else(|| entry.name.clone());
         let source = entry.path;
 
-        self.copy_dialog = Some(CopyDialog::new(source, original_name));
+        self.copy_dialog = Some(CopyDialog::new(source.clone(), original_name.clone()));
         self.pending_copy = None;
         self.copy_confirm = None;
         self.notice = None;
+
+        // Handle the specific copy action
+        match action {
+            Action::CopyName => {
+                // Copy the original name to clipboard
+                let _ = copy_to_clipboard(original_name.as_str());
+                self.set_notice("Copied name to clipboard");
+            }
+            Action::CopyPath => {
+                // Copy the path to clipboard
+                if let Some(text) = source.to_str() {
+                    let _ = copy_to_clipboard(text);
+                    self.set_notice("Copied path to clipboard");
+                }
+            }
+            Action::CopyMarked => {
+                // Copy names of marked items to clipboard
+                let marked_paths = self.panels[self.active_panel.index()].marked_paths();
+                let names: String = marked_paths
+                    .filter_map(|path| path.file_name().and_then(|f| f.to_str().map(String::from)))
+                    .collect::<Vec<String>>()
+                    .join(", ");
+                if !names.is_empty() {
+                    let _ = copy_to_clipboard(&names);
+                    self.set_notice("Copied marked items names to clipboard");
+                }
+            }
+            _ => {}
+        }
     }
 
     fn start_move(&mut self) {

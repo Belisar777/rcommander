@@ -382,6 +382,13 @@ pub struct Keybindings {
     pub symlink: String,
     /// Key chord creating a hard link to the selected entry (feature 042).
     pub hardlink: String,
+    pub copy_name: String,
+    pub copy_path: String,
+    pub copy_marked: String,
+    /// Key chord changing permission bits of the selected entry (feature 043).
+    pub chmod: String,
+    /// Key chord changing numeric owner and group of the selected entry (feature 044).
+    pub chown: String,
     /// Key chord toggling hidden files in panels (feature 006).
     pub toggle_hidden: String,
     /// Key chord cycling the sort key of the active panel (feature 007).
@@ -416,6 +423,9 @@ impl Default for Keybindings {
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
             copy: "Alt+D".to_owned(),
+            copy_name: "Alt+C".to_owned(),
+            copy_path: "Alt+Shift+C".to_owned(),
+            copy_marked: "Alt+M".to_owned(),
             move_entry: "Alt+P".to_owned(),
             delete: "Delete".to_owned(),
             symlink: "Ctrl+L".to_owned(),

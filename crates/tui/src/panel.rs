@@ -92,6 +92,12 @@ pub struct PanelEntry {
     pub size: Option<u64>,
     /// Modification time when the backend knows it (feature 007).
     pub modified: Option<SystemTime>,
+    /// Permission bits without the file type when known (feature 043).
+    pub permissions: Option<u32>,
+    /// Owning user id when known (feature 044).
+    pub uid: Option<u32>,
+    /// Owning group id when known (feature 044).
+    pub gid: Option<u32>,
 }
 
 impl PanelEntry {
@@ -106,6 +112,9 @@ impl PanelEntry {
             is_dir: kind == EntryKind::Directory,
             size: None,
             modified: None,
+            permissions: None,
+            uid: None,
+            gid: None,
         }
     }
 
@@ -136,6 +145,9 @@ impl PanelEntry {
             is_dir: entry.is_directory(),
             size: metadata.map(|metadata| metadata.size),
             modified: metadata.and_then(|metadata| metadata.modified),
+            permissions: metadata.map(|metadata| metadata.permissions & 0o7777),
+            uid: metadata.map(|metadata| metadata.uid),
+            gid: metadata.map(|metadata| metadata.gid),
         }
     }
 
@@ -156,6 +168,21 @@ impl PanelEntry {
     #[must_use]
     pub fn with_modified(mut self, modified: SystemTime) -> Self {
         self.modified = Some(modified);
+        self
+    }
+
+    /// Adds known permission bits.
+    #[must_use]
+    pub fn with_permissions(mut self, permissions: u32) -> Self {
+        self.permissions = Some(permissions & 0o7777);
+        self
+    }
+
+    /// Adds a known owning user and group.
+    #[must_use]
+    pub fn with_owner(mut self, uid: u32, gid: u32) -> Self {
+        self.uid = Some(uid);
+        self.gid = Some(gid);
         self
     }
 
