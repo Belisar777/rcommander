@@ -26,17 +26,40 @@ pub struct JournalEntry {
     pub original_name: Option<String>,
 }
 
+/// Jeden pár původního a nového názvu v dávce hromadného přejmenování.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchRenameChange {
+    /// Název před dávkou.
+    pub original: String,
+    /// Název po dávce.
+    pub target: String,
+}
+
+/// Uložená dávka hromadného přejmenování pro Undo (funkce 071).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchRenameRecord {
+    /// Adresář, ve kterém se přejmenování provedlo.
+    pub directory: PathBuf,
+    /// Změněné položky v pořadí původního výběru.
+    pub changes: Vec<BatchRenameChange>,
+}
+
 /// Journal uchovává jen poslední operaci.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Journal {
     /// Last entry, None if empty
     entry: Option<JournalEntry>,
+    /// Last batch rename, None if empty
+    batch_rename: Option<BatchRenameRecord>,
 }
 
 impl Journal {
     /// Vytvoř nové prázdné journal.
     pub fn new() -> Self {
-        Self { entry: None }
+        Self {
+            entry: None,
+            batch_rename: None,
+        }
     }
 
     /// Uložit operaci do journalu.
@@ -47,6 +70,7 @@ impl Journal {
         target_path: PathBuf,
         original_name: Option<String>,
     ) {
+        self.batch_rename = None;
         self.entry = Some(JournalEntry {
             undo_type,
             target_path,
@@ -54,16 +78,36 @@ impl Journal {
         });
     }
 
+    /// Uloží úspěšnou dávku hromadného přejmenování pro Undo (funkce 071).
+    ///
+    /// Nahradí předchozí vratnou operaci, protože journal drží jen poslední
+    /// operaci.
+    pub fn record_batch_rename(&mut self, directory: PathBuf, changes: Vec<BatchRenameChange>) {
+        self.entry = None;
+        self.batch_rename = Some(BatchRenameRecord { directory, changes });
+    }
+
+    /// Poslední uložená dávka hromadného přejmenování, pokud existuje.
+    #[must_use]
+    pub fn batch_rename(&self) -> Option<&BatchRenameRecord> {
+        self.batch_rename.as_ref()
+    }
+
     /// Zkontroluj, zda je v journalu něco k undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.entry.is_some()
+        self.entry.is_some() || self.batch_rename.is_some()
     }
 
     /// Proveď undo poslední operace.
     /// Vrací `Ok(())` na úspěch, `Err(String)` na chybu.
     /// Po úspěšném undo je journal prázdný.
     pub fn undo(&mut self) -> Result<(), String> {
+        if self.entry.is_none() && self.batch_rename.is_some() {
+            return Err(
+                "hromadné přejmenování lze vrátit jen přes backend, journal zůstává".to_owned(),
+            );
+        }
         let entry = self
             .entry
             .take()
@@ -86,6 +130,7 @@ impl Journal {
     /// Vymaž journal (volat po permanentním mazání).
     pub fn clear(&mut self) {
         self.entry = None;
+        self.batch_rename = None;
     }
 }
 
@@ -118,6 +163,45 @@ mod tests {
         let mut journal = Journal::new();
         journal.record(UndoType::Copy, PathBuf::from("/copied.txt"), None);
         journal.clear();
+        assert!(!journal.can_undo());
+    }
+
+    #[test]
+    fn test_batch_rename_record_is_kept_until_cleared() {
+        let mut journal = Journal::new();
+        let changes = vec![BatchRenameChange {
+            original: "old.txt".to_owned(),
+            target: "new.txt".to_owned(),
+        }];
+        journal.record_batch_rename(PathBuf::from("/dir"), changes.clone());
+        assert!(journal.can_undo());
+        assert_eq!(
+            journal.batch_rename(),
+            Some(&BatchRenameRecord {
+                directory: PathBuf::from("/dir"),
+                changes: changes.clone(),
+            })
+        );
+        // The legacy no-op undo must not silently discard the batch record.
+        assert!(journal.undo().is_err());
+        assert!(journal.can_undo());
+
+        journal.clear();
+        assert!(!journal.can_undo());
+        assert!(journal.batch_rename().is_none());
+    }
+
+    #[test]
+    fn test_single_operation_replaces_previous_batch() {
+        let mut journal = Journal::new();
+        journal.record_batch_rename(PathBuf::from("/dir"), Vec::new());
+        journal.record(
+            UndoType::Rename,
+            PathBuf::from("/dir/new.txt"),
+            Some("old.txt".to_owned()),
+        );
+        assert!(journal.batch_rename().is_none());
+        assert!(journal.undo().is_ok());
         assert!(!journal.can_undo());
     }
 }
