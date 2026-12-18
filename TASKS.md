@@ -834,5 +834,5 @@ a bude jen regresně ověřena.
 
 ## Etapy 5–9
 
-E5-T01 až E5-T03 dokončeny. Etapa 5 může pokračovat dle uživatelského pokynu.
+E5-T01 až E5-T03 dokončeny. Další úkoly etapy 5 dle SPEC.md kapitoly 8: Etapa 5 může pokračovat dle uživatelského pokynu.
 Rozsah a pořadí určuje `SPEC.md` kapitola 8.
