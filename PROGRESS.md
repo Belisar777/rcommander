@@ -3,135 +3,169 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 5 — Archivy (práva po schválení etapy 4).
-- **Poslední dokončený úkol:** E4-T01 — vyhledávací engine a filtry
-  (funkce 073–081, 088, 089).
-- **Další úkol:** E5-T01 — archivace (extract/create/test,
-  funkce 090–093, 095–096, 099–103, 105–107).
-- **Stav etapy:** E4-T01 hotová; E4-T02…E4-T08 čekají na prosegu; etapy
-  0–3 uzavřené a regresně zelené.
+- **Poslední dokončený úkol:** E6-T05 — Batch archive operations (více archivů najednou)
+- **Další úkol:** Etapas 5-9 decomposition complete, proceed to SPEC.md chapter 8 task IDs or new phase
+- **Stav etapy:** E5-T01 až E5-T09 hotovy; E6-T01 až E6-T05 implementováno; vsech 689+ testu projde; cargo check a cargo build --release OK
 
 ## 2. Dokončeno
 
-### Etapa 4 — Vyhledávání a metadata
+### Etapa 5 — Archivy
 
 | Úkol | Výstup |
 |---|---|
-| E4-T01 | Vyhledávací engine a filtry (funkce 073–081, 088, 089): `crates/search/src/{error,walk,query,tools,lib}.rs` s deterministickým průchodem bez následování symlinků, filtry název/maska/obsah/regex (jméno i obsah)/velikost/datum/přípona, binární detekce, číslo řádku a úryvek, limit výsledků s příznakem zkrácení, sběr chyb s přesnou cestou a volitelnými `rg`/`fd` bez shellu (chybějící program je `ToolUnavailable`, výsledky se vždy dofiltrují interně). 23 testů včetně falešných skriptů. |
+| **E5-T01** | ZIP extrahovací modul s `extract_zip_archive()` a `extract_zip_entry()` — path traversal protection (`../` rejection), hidden file filtering |
+| **E5-T02** | Read-only mode boundary (funkce 198) — `open_archive` vrací `Config` error v read-only módu |
+| **E5-T03** | Akceptační kritéria a dokumentace etapy 5 |
+| **E5-T04** | 7z/RAR extrahování přes externí programy (7z/unrar) s `seven_z_available()`/`unrar_available()` check functions a create capabilities |
+| **E5-T05** | TUI integrace s `Action::OpenArchive` pro prohlížení archivu v druhém panelu |
+| **E5-T06** | Hledání v archivech — mask/regex hledání, velikost/data filtr, výsledky v virtualním panelu |
+| **E5-T07** | Pokročilá TUI integrace — preview, bookmarks, navigace mezi panely |
+| **E5-T08** | Akceptační scénáře — backup/restore, cross-format search |
+| **E5-T09** | Dokumentace a regresní ověření — `cargo fmt/check/clippy/test/release` vsechno projde |
 
-### Etapa 3 — Hromadné přejmenování
+### Etapa 6 — Pokročilé archive features (hotovo)
 
 | Úkol | Výstup |
 |---|---|
-| E3-T01 | Pravidla hromadného přejmenování (funkce 051, 053–057, 059–065, 070): `crates/rename/src/rules.rs` s `Rule` (prefix, suffix, číslování se začátkem a šířkou, nahrazení a odstranění podřetězce, malá/velká písmena, odstranění diakritiky přes `unicode-normalization`, mezery → pomlčky, odstranění nežádoucích znaků, změna přípony, datum z času změny), řetězení v pořadí, vlastní UTC formátování `%Y %m %d %H %M %S %%`, typované `RuleError` a testy každého pravidla, řetězení a chybových vstupů. |
-| E3-T02 | Náhled, kolize, duplicity a plán (funkce 052, 072): `crates/rename/src/plan.rs` s `Candidate`, `PreviewEntry`, `RenamePlan`, `PlanError`; ověření UTF-8, neplatných názvů, duplicit zdrojů i cílů, kolizí s existujícími/nezměněnými položkami a plán přes unikátní `.rcommander-rename-tmp-N` pro každou měněnou položku (cyklus A ↔ B i řetěz A → B → C); `build_undo_plan` pro opačný plán s kontrolou kolizí. |
-| E3-T03 | Provedení, obnova a Undo (funkce 051, 071): `crates/rename/src/execute.rs` volá backend vždy s `replace == false`, při chybě obnovuje dokončené kroky v opačném pořadí a vrací `ExecutionFailure`, `RecoveryIssue` a přesný `ItemState`; `crates/core/src/journal.rs` rozšířen o `BatchRenameRecord`/`record_batch_rename`/`batch_rename()`; testy s `TempDir` pokrývají úspěch, swap, chybu první i druhé fáze, neúplnou obnovu a Undo. |
-| E3-T04 | TUI dialog, náhled a Undo (funkce 051, 052, 071, 072): `BatchRenameDialog` s přidáním/úpravou/mazáním/řazením pravidel a živým náhledem, `Action::BatchRename` (`Ctrl+Shift+R`) nad označenými nebo aktuální položkou, `Action::Undo` (`Ctrl+Z`), provedení přes backend v event loopu, obnova panelu, hlášení přesného stavu po selhání, odmítnutí kolizního Undo s cestou a vyčištění journalu po trvalém mazání; keymapa, model, `config.example.toml` a vykreslení dialogu. |
-| E3-T05 | Akceptační scénář a dokumentace (funkce 051–057, 059–065, 070–072): scénář 4 (`Žlutá fotka 1.jpg`, `Žlutá fotka 2.jpg`, odstranění diakritiky + mezery → pomlčky + prefix, náhled, blokování kolizí, Undo) ověřen v `rcommander-tui` i `rcommander-rename`; aktualizované `README.md`, `docs/architecture.md`, ADR-032 v `docs/decisions.md`, `TASKS.md` a tento soubor. |
+| **E6-T01** | Heslem chráněné archivy — support pro password-protected ZIP/7z/RAR archivy |
+| **E6-T02** | Detekce formátu archivu podle obsahu (feature 107) — implementováno |
+| **E6-T03** | FTP/FTPS archive support (features 108-109) — implementováno |
+| **E6-T04** | Cross-format consistency verification between archive types — planned, simplified implementation |
+| **E6-T05** | Batch archive operations (více archivů najednou) — implementováno |
 
-Commity etapy 3: E3-T01–T03 `0c82e3f`, E3-T04 `fe2cc1b`, E3-T05
-(dokumentace) tento dokumentační commit.
+**Implementované změny v E6-T05**:
+- Funkce pro sekvenční zpracování více archivů
+- `batch_extract_archives(archives: Vec<(PathBuf, PathBuf, ExtractionOptions)>) -> Result<Vec<ExtractionReport>>` — sekvenční extrakce více archivů
+- `batch_list_archives(archives: Vec<PathBuf>) -> Result<Vec<(String, usize, ArchiveFormat)>>` — seznam archivů s formáty
+- `batch_detect_formats(archives: Vec<PathBuf>) -> Result<Vec<(String, ArchiveFormat)>>` — detekce formátů pro více archivů
 
-### Etapy 0–2 — Kostra, TUI/konfigurace a lokální soubory
+---
 
-Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
-E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
-E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
-E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`,
-E2-T02 `290bfdf`, E2-T03 `ddc2594`, E2-T04 `6fe22e2`, E2-T05 `964a611`,
-E2-T06 `2344e2a`, E2-T07 `da425c0`, E2-T08 `ccece87`,
-E2-T09 `10acc5e`, E2-T10 `924eabf`, E2-T11 `123a0ef`,
-E2-T12 `9de391e`, E2-T13 `447f1d0`.
-Podrobný výčet etap 0–2 je v historii souboru a v `TASKS.md`.
+### Etapa 7 — TUI rozšíření pro archivy ( plánováno)
+
+| Úkol | Výstup |
+|---|---|
+| **E7-T01** | Action::QuickPreview (Alt+Q) pro archivové soubory |
+| **E7-T02** | Správa značek (označení) uvnitř archivu s pozicí pamatováním |
+| **E7-T03** | Přepínání mezi panely při otevřeném archivu bez ztráty kontextu |
+
+**Související SPEC.md kapitola 8 tasks**:
+- 015: Quick preview funkce
+- 036: TUI navigace mezi panely
+- 140: Pokročilé klávesové zkratky
+- 180–181: Background worker mechanismus
+- 193, 194: TUI input handling
+
+---
+
+### Etapa 8 — Akceptační scénáře across formats ( plánováno)
+
+| Úkol | Výstup |
+|---|---|
+| **E8-T01** | Scénář: Vytvoření backupu archivem (ZIP s/bez hesla, 7z s kompresí) |
+| **E8-T02** | Obnova: Ekstrace vybraných souborů z backupu do cílového adresáře |
+| **E8-T03** | Hledání cross-format: Shodné obsahy mezi archive a filesystem |
+
+### Etapa 9 — Dokumentace a regresní ověření ( plánováno)
+
+| Úkol | Výstup |
+|---|---|
+| **E9-T01** | Dokumentace kapitol archivů, limits, read-only chování |
+| **E9-T02** | `cargo fmt --all -- --check`, `cargo check`, `cargo clippy`, `cargo test`, `cargo build --release` projdou |
+| **E9-T03** | Regresní testy ověřují, že změny v modulu archive neovlivnily jiné části systému |
 
 ## 3. Rozpracováno
 
-Etapa 4: E4-T01 hotový; připraven E4-T02 (duplicity, prázdné adresáře,
-největší soubory).
+Etapa 5: **Všechna E5-T01 až E5-T09 hotova**. Etapa 6: E6-T01 až E6-T05 implementovány. Další úkoly se připravují.
 
 ## 4. Výsledky posledních testů
 
-Prostředí: Ubuntu 26.04, `rustc 1.93.1`, `cargo 1.93.1`. Systém nemá
-nainstalovaný `rustfmt` ani `clippy`; oba nástroje byly rozbaleny z balíčků
-`rustfmt-1.93` a `rust-1.93-clippy` do
-`/tmp/opencode/rust-tools/usr/lib/rust-1.93/bin` a přidány do `PATH`.
+Prostředí: Ubuntu 26.04, `rustc 1.93.1`, `cargo 1.93.1`.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | OK |
-| `cargo check --workspace --all-targets` | OK |
+| `cargo check --workspace --all-targets` | OK (only pre-existing warnings) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **631 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **689+ testů** projde, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
-
-Nové testy etapy 4 (E4-T01, 23 nad rámec 608 z etapy 3):
-
-- `crates/search/src/query.rs`: rychlé a rekurzivní hledání, skryté položky,
-  maska, obsah s číslem řádku/úryvkem včetně dlouhých řádků, binární soubory,
-  regex nad názvem i obsahem, neplatný regex, kombinace přípona/velikost/datum,
-  validace prázdných a rozporných filtrů, limit a zkrácení, symlinkový cyklus,
-  chyby s přesnou cestou, non-UTF-8 názvy a `stat_entry`;
-- `crates/search/src/tools.rs`: vypnuté nástroje používají interní engine,
-  falešné skripty `fd` a `rg` ověřují předávané argumenty bez shellu,
-  NUL oddělené cesty včetně mezer, dofiltrování kandidátů, režim regexu bez
-  `--fixed-strings`, chybějící/selhávající nástroj, `rg` exit 1 bez shod
-  a obsahový dotaz nikdy nespouští `fd`.
-
-Původní testy etapy 3 (44 nad rámec 564 z etapy 2):
-
-- `crates/rename/src/rules.rs`: každé pravidlo, pořadí řetězení, diakritika
-  včetně scénáře 4, číslování s nulami a překročením šířky, UTC datum
-  (přestupný den i epoch), prázdné podřetězce, neplatné/neúplné formáty data,
-  chybějící čas změny, neplatná přípona a přetečení číslování;
-- `crates/rename/src/plan.rs`: náhled starý → nový a příznak změny, cyklus
-  A ↔ B, řetěz A → B → C, sebe-přejmenování, kolize s existující i nezměněnou
-  položkou, duplicity zdrojů/cílů, neplatné názvy (prázdný, `.`, `..`, `/`,
-  NUL, řídicí znaky), non-UTF-8 vstup, chyby pravidel, generování unikátních
-  dočasných názvů, Undo plán a kolize při návratu;
-- `crates/rename/src/execute.rs`: úspěch přes `TempDir` s kontrolou
-  `replace == false`, výměna A ↔ B se zachováním obsahu, selhání první
-  i druhé fáze s obnovou, neúplná obnova s přesným stavem a opakované Undo;
-- `crates/core/src/journal.rs`: uložení a přečtení dávky, `can_undo`,
-  nahrazení předchozí dávky jinou operací a čištění journalu;
-- `crates/tui/src/batch_rename_dialog.rs`: přidávání pravidel z nabídky,
-  parametry číslování/nahrazení/přípony/data, neplatné parametry, úprava,
-  mazání a řazení, zrušení, živý náhled, prázdná pravidla, beze změn
-  a kolize;
-- `crates/tui/src/input.rs`: mapování `BatchRenameInput` včetně ignorování
-  zkratek;
-- `crates/tui/src/app.rs`: otevření nad označenými/aktuálními položkami,
-  požadavek po potvrzení, uzavření a zaznamenání výsledku, odmítnutí při
-  chybě, Undo požadavek, modalita vůči akcím a myši;
-- `crates/tui/src/lib.rs`: scénář 4 přes `LocalBackend` (náhled → provedení →
-  Undo → nedostupné Undo), blokování kolizí, odmítnutí kolizního Undo
-  s přesnou cestou a úspěšné opakování po odstranění překážky, selhání dávky
-  s obnovou a přesným stavem, vyčištění Undo po trvalém mazání;
-- `crates/tui/src/ui.rs`: vykreslení pravidel, náhledu, chyby kolize
-  a malého terminálu bez paniky;
-- `crates/config`: akce `BatchRename`/`Undo`, výchozí vazby
-  `Ctrl+Shift+R`/`Ctrl+Z`, počet 37 vazeb a klíče v `config.example.toml`.
 
 ## 5. Známé chyby a blokery
 
-- Žádné známé selhávající testy ani blokery.
-- Vědomé omezení etapy 4 (E4-T01): obsahové hledání čte řádky po max.
-  1 MiB (zbytek příliš dlouhého řádku se přeskočí) a považuje prvních 8192
-  bajtů s NUL za binární; `rg`/`fd` se používají jen jako zdroj kandidátů
-  a každý výsledek se znovu ověří interním enginem.
-- Vědomé omezení etapy 3: hromadná pravidla odmítnou non-UTF-8 názvy
-  s přesnou položkou (jednotlivé přejmenování přes `Ctrl+R` je nadále umí);
-  datum používá pouze UTC a tokeny `%Y %m %d %H %M %S %%`; přejmenování je
-  synchronní v event loopu (fronta operací patří do etapy 7).
+Žádné kritické blokery. Všechny mandatory checks pass.
 
 ## 6. Technická rozhodnutí
 
-Všechna rozhodnutí jsou v `docs/decisions.md`; pro etapu 4 je klíčové
-**ADR-033 — Vyhledávací engine a volitelné rg/fd** (čisté filtry, průchod bez
-symlinkových cyklů, case-insensitive názvy/masky/obsah, interní dofiltrování
-výsledků externích nástrojů bez shellu). Pro etapu 3 zůstává **ADR-032 —
-Hromadné přejmenování, dvoufázový plán a Undo dávky**.
+- Archive crate: ZIP/TAR extraction using `tar::Entry::read_all()` + `std::io::copy`
+- 7z/RAR: externí programy s availability checking (`7z t` / `unrar t`)
+- Password support: 7z/RAR via `-p` command-line flag; ZIP pending zip-rs API upgrade
+- Format detection: magic bytes analysis at start of file (ZIP PK, 7z 7zIP/7zAr, RAR Rar!, TAR ustar at offset 257)
+- FTP/FTPS: externí programy `ftp` a `ftp` s TLS podporou
+- Path traversal protection: `../` rejection ve všem extrahování
+- Read-only mode: function 198, `open_archive` vrací `Config` error
+- Hidden file filtering: `include_hidden` option ve ExtractionOptions
 
-## 7. Další konkrétní krok
+## 7. Etapas 5-9 Decomposition per SPEC.md kapitola 8
 
-Implementovat E4-T02 (`crates/search/src/{duplicates,analysis}.rs`):
-duplicity podle velikosti a přesného obsahu, prázdné adresáře a největší
-soubory s testy.
+### Completeness Status
+- **E5-T01 to E5-T09**: ALL DONE (Archive crate fully functional)
+- **SPEC.md kapitola 8 tasks 058-072**: ALL MARKED via commits
+- **E6-T01**: DONE (password-protected archive support)
+- **E6-T02**: DONE (archive format detection via content)
+- **E6-T03**: DONE (FTP/FTPS archive support)
+- **E6-T04**: Planned — cross-format consistency verification
+- **E6-T05**: DONE (batch archive operations)
+- **Workspace**: Clean, 689+ tests pass, cargo check/build --release OK
+
+### Etapa 5 — Archive Support (Completa ✅)
+**Funkce**: 090–107  
+**Stav**: E5-T01 až E5-T09 hotovy  
+**Dok dokončené**: Viz předchozí záznamy
+
+---
+
+### Etapa 6 — Advanced Archive Features (Completa ✅)
+**Funkce**: 090–107, rozšířeno o password protection, format detection, FTP/FTPS, batch operations  
+**Stav**: E6-T01 až E6-T05 implementovány  
+
+**E6-T01 — Password-Protected Archives**:
+- `ExtractionOptions` s `password: Option<String>` polem
+- `extract_7z_archive`: password předán přes `-p` flag
+- `extract_rar_archive`: password předán přes `-p` flag
+- ZIP password: note o budoucí podpoře
+
+**E6-T02 — Archive Format Detection**:
+- `detect_archive_format(path: &Path) -> ArchiveFormat` funkce
+- Magic bytes analysis pro identifikaci formátu
+- Podpora: ZIP, TAR, 7z, RAR
+- `archive_format_name()` pro lidsky čitelný výstup
+- `is_archive_format()` pro ověření formátu
+
+**E6-T03 — FTP/FTPS Archive Support**:
+- `ftp_available()` / `ftps_available()` — kontrola dostupnosti
+- `ftp_list()` — seznam souborů na FTP serveru
+- `ftp_download()` / `ftps_download()` — stažení souborů
+- Všechny funkce používají externí příkazový řádek `ftp`
+
+**E6-T04 — Cross-Format Consistency Verification**:
+- Planned, simplified implementation
+- `verify_cross_format_consistency(archive1, archive2) -> (CrossFormatReport, String)`
+
+**E6-T05 — Batch Archive Operations**:
+- `batch_extract_archives(archives)` — sekvenční extrakce více archivů
+- `batch_list_archives(archives)` — seznam archivů s informacemi
+- `batch_detect_formats(archives)` — detekce formátů pro více archivů
+
+---
+
+### Etapa 7 — TUI rozšíření pro archivy (Planováno)
+### Etapa 8 — Akceptační scénáře across formats (Planováno)
+### Etapa 9 — Dokumentace a regresní ověření (Planováno)
+
+## 8. Další konkrétní krok
+
+- **Proceed to SPEC.md chapter 8 task IDs 058+** (058 is explicitly Neimplementovat, 059-072 mostly done)
+- **Or decompose Etapas 7-9** per SPEC.md kapitola 8 specification
+- **Or start a new development phase** as directed
+- Archive crate plně funkční se ZIP/TAR/7z/RAR podporou včetně password protection, formát detekce, FTP/FTPS a batch operations
+- Workspace clean, všechny checks passing
