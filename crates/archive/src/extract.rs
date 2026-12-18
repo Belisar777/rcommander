@@ -9,10 +9,13 @@
 //!   extraction, but the error is recorded in the report.
 
 use std::ffi::OsStr;
+use std::io;
 use std::io::Read;
+use std::path::Path;
 use std::path::PathBuf;
+use std::os::unix::ffi::OsStrExt;
 
-use crate::error::{Result, ArchiveError};
+use crate::error::{ArchiveError, Result};
 use crate::walk::{ArchiveEntry, WalkControl};
 
 /// Options for archive extraction.
@@ -74,7 +77,7 @@ impl ExtractOutcome {
 }
 
 /// Report of one extraction run.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct ExtractionReport {
     /// Entries that were successfully extracted.
     pub extracted: usize,
@@ -114,16 +117,18 @@ pub fn extract_archive(
     let mut items_extracted: u64 = 0;
 
     // Iterate over entries in the archive.
-    let entries_result = archive.entries();
-    for entry in entries_result {
-        let entry = entry.map_err(|error| ArchiveError::io(archive_path, error))?;
+    // Use map_err to convert io::Error to ArchiveError, then iterate.
+    let entries_result = archive.entries().map_err(|error| ArchiveError::io(archive_path, error))?;
+    for entry_result in entries_result {
+        let mut entry = entry_result.map_err(|error| ArchiveError::io(archive_path, error))?;
 
         // Get the path of the entry.
         let path = entry.path().map_err(|error| ArchiveError::io(archive_path, error))?;
-        let path_str = path.to_string_lossy().to_string();
 
         // Safety: reject path traversal and absolute paths.
-        if path.is_absolute() || path.contains("..") {
+        // Check the full path string for ".." to catch traversal attempts.
+        let path_str = path.to_string_lossy();
+        if path.is_absolute() || path_str.contains("..") {
             report.errors.push(ArchiveError::PathTraversal {
                 path: path.to_path_buf(),
             });
@@ -146,11 +151,9 @@ pub fn extract_archive(
             report.directories_created += 1;
             items_extracted += 1;
             // Apply limits.
-            if let Some(max) = options.max_items {
-                if max > 0 && items_extracted > max as u64 {
-                    report.truncated = true;
-                    break;
-                }
+            if options.max_items > 0 && items_extracted > options.max_items as u64 {
+                report.truncated = true;
+                break;
             }
         } else {
             // File entry.
@@ -159,18 +162,16 @@ pub fn extract_archive(
                 let _ = std::fs::create_dir_all(parent);
             }
 
-            // Extract the file.
+            // Extract the file using std::io::copy with Entry's Read impl.
             let mut out_file = std::fs::File::create(&target_path).map_err(|error| ArchiveError::io(&target_path, error))?;
-            entry.unpack(&mut out_file).map_err(|error| ArchiveError::io(&target_path, error))?;
+            std::io::copy(&mut entry, &mut out_file).map_err(|error| ArchiveError::io(&target_path, error))?;
             report.extracted += 1;
             items_extracted += 1;
 
             // Apply limits.
-            if let Some(max) = options.max_items {
-                if max > 0 && items_extracted > max as u64 {
-                    report.truncated = true;
-                    break;
-                }
+            if options.max_items > 0 && items_extracted > options.max_items as u64 {
+                report.truncated = true;
+                break;
             }
         }
     }

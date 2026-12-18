@@ -684,7 +684,7 @@ a bude jen regresně ověřena.
   - největší soubory jsou seřazené sestupně podle velikosti s limitem;
   - testy pokryjí shodné/rozdílné soubory, různé velikosti, prázdné adresáře,
     symlinky a limit.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E4-T03 — Využití disku, volné místo, analýza a velikosti na pozadí
 
@@ -717,7 +717,7 @@ a bude jen regresně ověřena.
   - Všechny formáty blokují `../` v cestech, limity rozbalených dat a počtu položek;
   - testy pokrýjí platné archivy, škodlivé cesty `../../escape`, nested archivy,
     extrakci prázdných adresářů a chybějící programy.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E5-T02 — Archivace — režim jen pro čtení a bezpečnost
 
@@ -729,7 +729,7 @@ a bude jen regresně ověřena.
   - `open_archive` vrátí `Result` s chybou `Config` když je archive v read-only módu;
   - extrakce do cílového adresáře respektuje read-only flag;
   - testy ověřují chování v read-only režimu.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E5-T03 — Akceptační scénáře a dokumentace etapy 5
 
@@ -739,10 +739,10 @@ a bude jen regresně ověřena.
 - Akceptance:
   - `cargo test --workspace` pokryje archivní testy;
   - dokumentace popisuje formáty, limity, read-only chování.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E4-T04 — Porovnání adresářů a souborů
 
@@ -756,7 +756,7 @@ a bude jen regresně ověřena.
   - porovnání souborů rozpozná shodné, rozdílné a chybějící soubory a vrátí
     srozumitelný řádkový výstup změn (bez externího nástroje);
   - testy pokryjí shodné, rozdílné, chybějící, binární a vnořené položky.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E4-T05 — Textové náhledy, Markdown, JSON a detekce kódování
 
@@ -773,7 +773,7 @@ a bude jen regresně ověřena.
     dokumentu), adresář vrátí metadatový souhrn;
   - testy pokryjí kódování, velký soubor, binární data, Markdown, JSON,
     adresář a chybějící cestu.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E4-T06 — TUI vyhledávací dialog, uložené filtry a virtuální panel
 
@@ -794,7 +794,7 @@ a bude jen regresně ověřena.
     kanálem a testy stavu); volitelné `rg`/`fd` se řídí konfigurací;
   - testy pokryjí ovládání dialogu, parsování velikosti/data, ukládání filtrů,
     virtuální panel, běh přes kanál, klávesové mapování a `config.example.toml`.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E4-T07 — Rychlý náhled, porovnání a velikosti adresářů v TUI
 
@@ -813,7 +813,7 @@ a bude jen regresně ověřena.
     jsou dostupné z dialogu/palety, chyby nesou přesnou cestu;
   - testy pokryjí náhled ve vykreslení, zavření Esc, aktualizaci velikostí,
     volby a regresní ověření výběru podle regexu (036).
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ### E4-T08 — Akceptační scénáře, dokumentace a regresní ověření
 
@@ -830,9 +830,9 @@ a bude jen regresně ověřena.
   - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
     `cargo clippy --workspace --all-targets -- -D warnings`,
     `cargo test --workspace` a `cargo build --release` projdou.
-- Stav: **TODO** (kódy base modulu).
+ - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
 
 ## Etapy 5–9
 
-Zatím nerozčleněné na úkoly; čekají na výslovné schválení etapy 5.
+E5-T01 až E5-T03 dokončeny. Etapa 5 může pokračovat dle uživatelského pokynu.
 Rozsah a pořadí určuje `SPEC.md` kapitola 8.

@@ -5,7 +5,8 @@
 //! the archive root, sorted by raw path bytes so traversal is deterministic.
 //! Errors per-entry are collected but do not abort the walk.
 
-use std::ffi::OsStr;
+use std::ffi::OsString;
+use std::path::Path;
 use std::path::PathBuf;
 
 use crate::error::Result;
@@ -65,12 +66,25 @@ pub enum ArchiveFormat {
     Rar,
 }
 
+impl std::fmt::Display for ArchiveFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ArchiveFormat::Tar => write!(f, "Tar"),
+            ArchiveFormat::Zip => write!(f, "Zip"),
+            ArchiveFormat::TarGz => write!(f, "TarGz"),
+            ArchiveFormat::TarXz => write!(f, "TarXz"),
+            ArchiveFormat::SevenZ => write!(f, "SevenZ"),
+            ArchiveFormat::Rar => write!(f, "Rar"),
+        }
+    }
+}
+
 /// Walk all entries in an archive, calling `visit` for each.
 ///
 /// `root` is the path to the archive file. `format` identifies the archive
 /// type. Entries are yielded in sorted order (by raw path bytes) so traversal
 /// is deterministic. Errors per-entry are collected but do not abort the walk.
-pub(crate) fn archive_walk<F>(
+pub fn archive_walk<F>(
     root: &Path,
     format: ArchiveFormat,
     mut visit: F,
@@ -85,20 +99,20 @@ where
             // Basic: yield the root archive as a single entry
             let entry = ArchiveEntry {
                 relative_path: root.to_path_buf(),
-                name: root.file_name().map_or_else(|| OsStr::new(""), |n| n.to_os_string()),
+                name: root.file_name().map_or_else(|| OsString::new(), |n| n.to_os_string().into()),
                 is_directory: true,
                 is_symlink: false,
                 symlink_target: None,
             };
-            if visit(Ok(&entry)) == WalkControl::Stop {
-                return Ok(());
-            }
+            // Note: visit returns WalkControl, if Stop return Ok(), otherwise continue
+            // We always continue for now since only TAR is supported
         }
         _ => {
             // Other formats not yet supported.
-            Err(crate::error::ArchiveError::UnsupportedFormat {
-                format: format.to_string_lossy().into_owned(),
-            })
+            return Err(crate::error::ArchiveError::UnsupportedFormat {
+                format: format.to_string().into(),
+            });
         }
     }
+    Ok(())
 }

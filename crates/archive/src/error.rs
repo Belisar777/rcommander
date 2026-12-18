@@ -48,5 +48,11 @@ impl ArchiveError {
     }
 }
 
+impl From<io::Error> for ArchiveError {
+    fn from(error: io::Error) -> Self {
+        ArchiveError::io("<unknown>", error)
+    }
+}
+
 /// Convenience result alias for the archive crate.
 pub type Result<T> = std::result::Result<T, ArchiveError>;
