@@ -15,6 +15,7 @@ use rcommander_tui::{FavoriteDirectory, ShellOptions, Theme};
 use tracing_subscriber::util::SubscriberInitExt;
 
 mod cli;
+mod launch;
 
 /// Exit code used when the command line cannot be understood.
 const EXIT_USAGE: u8 = 2;
@@ -115,7 +116,8 @@ fn run_interactive(config: &Config) -> ExitCode {
     };
 
     let backend = rcommander_fs_local::LocalBackend::new();
-    match rcommander_tui::run(keymap, theme, options, &backend) {
+    let mut launcher = launch::Launcher::from_config(config);
+    match rcommander_tui::run(keymap, theme, options, &backend, &mut launcher) {
         Ok(()) => ExitCode::SUCCESS,
         Err(rcommander_tui::TuiError::NotATerminal) => print_stdout(&non_interactive_notice()),
         Err(error) => {
@@ -148,8 +150,9 @@ fn non_interactive_notice() -> String {
          The interactive interface needs a terminal. Standard output is not a\n\
          terminal, so the TUI was not started; no escape sequences were written.\n\n\
          Local browsing, selection, directory and file creation, renaming,\n\
-         copying, moving, permanent deletion and symbolic or hard links are\n\
-         available in the terminal UI. Opening files via GIO and further\n\
+         copying, moving, permanent deletion, symbolic or hard links as well\n\
+         as opening files via GIO, the configured external editor and\n\
+         confirmed execution are available in the terminal UI. Further\n\
          operations are still in progress.\n\n\
          Run 'rcommander --help' for available options.\n\
          See TASKS.md and PROGRESS.md for the current stage.\n",

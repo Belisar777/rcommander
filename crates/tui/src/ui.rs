@@ -83,6 +83,7 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         .or_else(|| app.copy_confirm())
         .or_else(|| app.move_confirm())
         .or_else(|| app.link_confirm())
+        .or_else(|| app.run_confirm())
     {
         render_confirm_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.rename_dialog() {
@@ -1218,12 +1219,12 @@ mod tests {
     #[test]
     fn notices_replace_the_hint_in_the_status_line() {
         let mut app = app_with(&["one"]);
-        app.handle_action(Action::Open);
+        app.handle_action(Action::Run);
 
         let buffer = draw(&app, Theme::new(true));
         let status = row_text(&buffer, STATUS_ROW);
 
-        assert!(status.contains("stage 2"), "status: {status}");
+        assert!(status.contains("executable"), "status: {status}");
         assert!(!status.contains("Alt+H hidden"), "status: {status}");
     }
 

@@ -283,6 +283,10 @@ pub enum Action {
     MoveEnd,
     /// Open or enter the selected entry.
     Open,
+    /// Open the selected file in the configured external editor (feature 132).
+    Edit,
+    /// Run the selected executable after explicit confirmation.
+    Run,
     /// Go to the parent directory.
     ParentDirectory,
     /// Mark or unmark the selected entry.
@@ -352,6 +356,8 @@ impl fmt::Display for Action {
             Self::MoveHome => "home",
             Self::MoveEnd => "end",
             Self::Open => "open",
+            Self::Edit => "edit in external editor",
+            Self::Run => "run executable",
             Self::ParentDirectory => "parent directory",
             Self::ToggleSelection => "toggle selection",
             Self::ToggleHidden => "toggle hidden files",
@@ -440,6 +446,27 @@ impl KeyProfile {
             Self::Mc => "mc",
         }
     }
+}
+
+/// Actions whose default chords are part of the mandatory minimum.
+///
+/// `SPEC.md` §5 requires these operations without F1–F10, so a configuration
+/// value may not silently take their chords away.
+const fn is_mandatory(action: Action) -> bool {
+    matches!(
+        action,
+        Action::SwitchPanel
+            | Action::MoveUp
+            | Action::MoveDown
+            | Action::MovePageUp
+            | Action::MovePageDown
+            | Action::MoveHome
+            | Action::MoveEnd
+            | Action::Open
+            | Action::ParentDirectory
+            | Action::ToggleSelection
+            | Action::Cancel
+    )
 }
 
 /// Key map for one profile with conflict detection.
@@ -583,6 +610,14 @@ impl Keymap {
                 action: Action::Chown,
             },
             Binding {
+                chord: KeyChord::new(Modifiers::CTRL, Key::Char('e')),
+                action: Action::Edit,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Enter),
+                action: Action::Run,
+            },
+            Binding {
                 chord: KeyChord::plain(Key::Esc),
                 action: Action::Cancel,
             },
@@ -631,6 +666,59 @@ impl Keymap {
 
         self.bindings.retain(|binding| binding.action != action);
         self.bindings.push(Binding { chord, action });
+        Ok(())
+    }
+
+    /// Binds a chord taken from the configuration file.
+    ///
+    /// An explicit configuration value may replace an optional built-in
+    /// default, so changing `cycle_sort` is not blocked by the default chord
+    /// of another optional action. Chords that belong to the mandatory
+    /// navigation minimum from `SPEC.md` §5 stay reserved and produce a
+    /// conflict. Two explicitly configured actions still may not share a
+    /// chord.
+    pub(crate) fn bind_configured(
+        &mut self,
+        chord: KeyChord,
+        action: Action,
+        configured: &mut Vec<(KeyChord, Action)>,
+    ) -> Result<(), KeymapError> {
+        self.check_deliverable(chord)?;
+
+        if let Some((_, existing)) = configured
+            .iter()
+            .find(|(configured_chord, _)| *configured_chord == chord)
+        {
+            if *existing != action {
+                return Err(KeymapError::Conflict {
+                    chord,
+                    existing: *existing,
+                });
+            }
+        }
+
+        if let Some(existing) = self.bindings.iter().find(|binding| binding.chord == chord) {
+            if existing.action != action && is_mandatory(existing.action) {
+                return Err(KeymapError::Conflict {
+                    chord,
+                    existing: existing.action,
+                });
+            }
+        }
+
+        self.bindings.retain(|binding| binding.chord != chord);
+        self.bindings.retain(|binding| binding.action != action);
+        self.bindings.push(Binding { chord, action });
+
+        if !configured
+            .iter()
+            .any(|(configured_chord, configured_action)| {
+                *configured_chord == chord && *configured_action == action
+            })
+        {
+            configured.push((chord, action));
+        }
+
         Ok(())
     }
 
@@ -932,6 +1020,8 @@ mod tests {
         assert_eq!(keymap.action_for(&chord("Esc")), Some(Action::Cancel));
         assert_eq!(keymap.action_for(&chord("Alt+X")), Some(Action::Chmod));
         assert_eq!(keymap.action_for(&chord("Alt+O")), Some(Action::Chown));
+        assert_eq!(keymap.action_for(&chord("Ctrl+E")), Some(Action::Edit));
+        assert_eq!(keymap.action_for(&chord("Alt+Enter")), Some(Action::Run));
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
         assert_eq!(
@@ -988,7 +1078,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 33);
+        assert_eq!(keymap.bindings().len(), 35);
     }
 
     #[test]

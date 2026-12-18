@@ -72,9 +72,10 @@ Options:
   -V, --version  Print version information and exit
 
 Current build: the interactive two-panel TUI lists local directories,
-navigates, selects entries and supports creating, renaming, copying and
-moving files and directories. Opening files via GIO and deletion are not
-implemented yet.
+navigates, selects entries and supports creating, renaming, copying, moving
+and deleting files and directories, links, permissions and opening files via
+GIO or the configured external editor. Archives, previews and remote
+backends are not implemented yet.
 ";
 
 /// Version line printed for `--version`.

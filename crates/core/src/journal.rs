@@ -41,7 +41,12 @@ impl Journal {
 
     /// Uložit operaci do journalu.
     /// Volat po úspěšném provedení rename nebo copy.
-    pub fn record(&mut self, undo_type: UndoType, target_path: PathBuf, original_name: Option<String>) {
+    pub fn record(
+        &mut self,
+        undo_type: UndoType,
+        target_path: PathBuf,
+        original_name: Option<String>,
+    ) {
         self.entry = Some(JournalEntry {
             undo_type,
             target_path,
@@ -59,7 +64,10 @@ impl Journal {
     /// Vrací `Ok(())` na úspěch, `Err(String)` na chybu.
     /// Po úspěšném undo je journal prázdný.
     pub fn undo(&mut self) -> Result<(), String> {
-        let entry = self.entry.take().ok_or_else(|| "Žádná operace k undo - journal je prázdný".to_owned())?;
+        let entry = self
+            .entry
+            .take()
+            .ok_or_else(|| "Žádná operace k undo - journal je prázdný".to_owned())?;
 
         match entry.undo_type {
             UndoType::Rename => {
@@ -84,7 +92,6 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn test_journal_creation() {
@@ -109,11 +116,7 @@ mod tests {
     #[test]
     fn test_journal_can_undo_after_clear() {
         let mut journal = Journal::new();
-        journal.record(
-            UndoType::Copy,
-            PathBuf::from("/copied.txt"),
-            None,
-        );
+        journal.record(UndoType::Copy, PathBuf::from("/copied.txt"), None);
         journal.clear();
         assert!(!journal.can_undo());
     }

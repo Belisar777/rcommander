@@ -55,14 +55,15 @@ odkazy (E2-T09):
 - symbolické (`Ctrl+L`) a pevné (`Alt+L`) odkazy v etapě 2: dialog přijme
   relativní i absolutní cíl a název odkazu, existující cíl nikdy nepřepíše,
   pevný odkaz odmítne adresář a přechod mezi souborovými systémy ohlásí jasnou
-  chybou; přerušený symbolický odkaz vznikne jen po výslovném potvrzení.
+  chybou; přerušený symbolický odkaz vznikne jen po výslovném potvrzení;
+- otevírání souborů (`Enter`) přes systémovou asociaci `gio open`, explicitní
+  otevření v nakonfigurovaném externím editoru (`Ctrl+E`) a potvrzené spuštění
+  spustitelného souboru (`Alt+Enter`): vše jako program + argumenty bez
+  shellu, spustitelný soubor se Enterem nespustí automaticky.
 
-Co zatím **není** implementované: otevírání souborů systémovou aplikací přes
-GIO, externí editor, ukládání změn z konfiguračního dialogu do souboru a další
-zápisy etapy 2 (chmod a chown). Panely už vypisují skutečný adresář, navigují,
-umí vytvořit adresář i prázdný soubor, přejmenovat, zkopírovat, přesunout,
-trvale smazat položku a vytvořit symbolický či pevný odkaz; otevírání souborů
-a další zápisy začínají následujícími úkoly etapy 2.
+Co zatím **není** implementované: archivy, náhledy, vyhledávání, hromadné
+přejmenování, přenosy na pozadí, ukládání změn z konfiguračního dialogu do
+souboru a další úkoly následujících etap.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 

@@ -496,7 +496,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
   - operace respektuje symlink (mění cíl, ne odkaz, pokud to odpovídá akci);
   - testy pokryjí platný režim, neplatný zápis, neexistující cestu a chybu
     oprávnění.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T11 — Kopírování názvů a cest do schránky
 
@@ -511,7 +511,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     cesta je `PathBuf` bez `.`/`..`;
   - výběr označených je seřazený a oddělený novým řádkem;
   - testy ověří kódování OSC 52, prázdný výběr a non-UTF-8 název.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T12 — Undo poslední vratné operace
 
@@ -524,7 +524,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     položky a nikdy nesáhne na původní zdroj;
   - po trvalém mazání je Undo nedostupné s poctivým oznámením;
   - testy pokryjí úspěch, konflikt při návratu, prázdný journal a mazání.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E2-T13 — Otevření přes GIO a externí editor
 
@@ -541,7 +541,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     zobrazí chybu, ne pád;
   - testy s falešným `gio`/editorem v izolovaném `PATH` ověří argumenty,
     nenulový exit kód a odmítnutí nebezpečné cesty.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 Po dokončení E2-T13 proběhne regresní ověření etap 0–2, aktualizace
 `PROGRESS.md`, `docs/architecture.md` a release build. Etapa 3 nezačne bez

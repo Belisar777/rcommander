@@ -17,6 +17,7 @@ use ratatui::layout::Rect;
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SortKey};
 use rcommander_core::{CoreError, Result};
 
+use crate::clipboard::copy_to_clipboard;
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
 use crate::confirm_dialog::ConfirmDialog;
 use crate::copy_dialog::CopyDialog;
@@ -28,7 +29,6 @@ use crate::input::{
     ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput, PointerEvent,
     PointerKind,
 };
-use crate::clipboard::copy_to_clipboard;
 use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
     CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
@@ -45,6 +45,38 @@ pub struct FavoriteDirectory {
     /// Label displayed in the list.
     pub name: String,
     /// Absolute directory path.
+    pub path: PathBuf,
+}
+
+/// How an explicit open request is fulfilled by the event loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenKind {
+    /// Default system application through GIO (feature 202).
+    System,
+    /// Configured external editor (feature 132).
+    Editor,
+    /// Explicitly confirmed execution of an executable file.
+    Run,
+}
+
+/// An exact path the event loop hands to an external program.
+///
+/// The application state records only the kind and exact `PathBuf`; process
+/// launching happens outside the pure state in `crates/app/src/launch.rs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenRequest {
+    /// Which external program should handle the path.
+    pub kind: OpenKind,
+    /// Exact path of the selected entry.
+    pub path: PathBuf,
+}
+
+/// A pending explicit execution with its confirmation dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunConfirmation {
+    /// Confirmation describing the exact executable path.
+    pub dialog: ConfirmDialog,
+    /// Executable that will run when the user confirms.
     pub path: PathBuf,
 }
 
@@ -318,6 +350,8 @@ pub struct App {
     copy_confirm: Option<CopyConfirmation>,
     move_confirm: Option<MoveConfirmation>,
     link_confirm: Option<LinkConfirmation>,
+    run_confirm: Option<RunConfirmation>,
+    pending_open: Option<OpenRequest>,
     journal: rcommander_core::journal::Journal,
     config: Config,
     keymap: Keymap,
@@ -387,6 +421,8 @@ impl App {
             copy_confirm: None,
             move_confirm: None,
             link_confirm: None,
+            run_confirm: None,
+            pending_open: None,
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
@@ -649,13 +685,32 @@ impl App {
         self.pending_permission.take()
     }
 
-    /// True while any replacement or broken-link confirmation owns the keyboard.
+    /// Open confirmation for running an executable, if any.
+    #[must_use]
+    pub fn run_confirm(&self) -> Option<&ConfirmDialog> {
+        self.run_confirm.as_ref().map(|pending| &pending.dialog)
+    }
+
+    /// True while an executable-run confirmation owns the keyboard.
+    #[must_use]
+    pub fn run_confirm_open(&self) -> bool {
+        self.run_confirm.is_some()
+    }
+
+    /// Takes the pending external open request for the event loop.
+    #[must_use]
+    pub fn take_open_request(&mut self) -> Option<OpenRequest> {
+        self.pending_open.take()
+    }
+
+    /// True while any replacement or execution confirmation owns the keyboard.
     #[must_use]
     pub fn confirm_open(&self) -> bool {
         self.rename_confirm.is_some()
             || self.copy_confirm.is_some()
             || self.move_confirm.is_some()
             || self.link_confirm.is_some()
+            || self.run_confirm.is_some()
     }
 
     /// Takes the pending copy request for the event loop.
@@ -869,6 +924,14 @@ impl App {
             return;
         }
 
+        if self.run_confirm.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.run_confirm = None;
+                self.set_notice("Execution cancelled; nothing was run.");
+            }
+            return;
+        }
+
         if self.rename_dialog.is_some() {
             if matches!(action, Action::Cancel) {
                 self.cancel_rename_dialog();
@@ -923,6 +986,8 @@ impl App {
             Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
             Action::Open => self.open_current(),
+            Action::Edit => self.edit_current(),
+            Action::Run => self.start_run(),
             Action::ParentDirectory => self.go_parent(),
             Action::CreateFile => self.open_create_dialog(CreateKind::File),
             Action::CreateDirectory => self.open_create_dialog(CreateKind::Directory),
@@ -953,8 +1018,68 @@ impl App {
                 self.active_panel_mut().visit_directory(entry.path);
                 self.notice = None;
             }
-            Some(_) => {
-                self.set_notice("Opening files arrives later in stage 2.");
+            Some(entry) if entry.kind == EntryKind::Executable => {
+                self.set_notice("Executable files are not run automatically; use Run and confirm.");
+            }
+            Some(entry) => {
+                self.pending_open = Some(OpenRequest {
+                    kind: OpenKind::System,
+                    path: entry.path,
+                });
+                self.notice = None;
+            }
+        }
+    }
+
+    /// Requests the configured external editor for the selected file (feature 132).
+    fn edit_current(&mut self) {
+        let show_hidden = self.show_hidden;
+        let entry = self.panels[self.active_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+
+        match entry {
+            None => self.set_notice("There is no entry to edit."),
+            Some(entry) if entry.is_directory() => {
+                self.set_notice("Directories cannot be opened in the external editor.");
+            }
+            Some(entry) => {
+                self.pending_open = Some(OpenRequest {
+                    kind: OpenKind::Editor,
+                    path: entry.path,
+                });
+                self.notice = None;
+            }
+        }
+    }
+
+    /// Opens the explicit confirmation for running an executable.
+    fn start_run(&mut self) {
+        let show_hidden = self.show_hidden;
+        let entry = self.panels[self.active_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+
+        match entry {
+            None => self.set_notice("There is no entry to run."),
+            Some(entry) if entry.is_directory() => {
+                self.set_notice("Directories cannot be run as executables.");
+            }
+            Some(entry) if entry.kind != EntryKind::Executable => {
+                self.set_notice("Only executable files can be run.");
+            }
+            Some(entry) => {
+                self.run_confirm = Some(RunConfirmation {
+                    dialog: ConfirmDialog::new(
+                        "Run executable?",
+                        format!(
+                            "Run '{}' as a program? It can modify or delete your files.",
+                            entry.path.display()
+                        ),
+                    ),
+                    path: entry.path,
+                });
+                self.notice = None;
             }
         }
     }
@@ -1772,6 +1897,11 @@ impl App {
                     self.pending_move = Some(confirm.request);
                 } else if let Some(confirm) = self.link_confirm.take() {
                     self.pending_link = Some(confirm.request);
+                } else if let Some(confirm) = self.run_confirm.take() {
+                    self.pending_open = Some(OpenRequest {
+                        kind: OpenKind::Run,
+                        path: confirm.path,
+                    });
                 }
                 self.notice = None;
             }
@@ -1784,6 +1914,8 @@ impl App {
                     self.cancel_move_confirmation();
                 } else if self.link_confirm.is_some() {
                     self.cancel_link_confirmation();
+                } else if self.run_confirm.take().is_some() {
+                    self.set_notice("Execution cancelled; nothing was run.");
                 }
             }
             FilterInput::Char(_) | FilterInput::Backspace => {}
@@ -2494,6 +2626,11 @@ impl App {
     pub fn set_notice(&mut self, message: impl Into<String>) {
         self.notice = Some(message.into());
     }
+
+    /// Removes any status notice.
+    pub fn clear_notice(&mut self) {
+        self.notice = None;
+    }
 }
 
 /// User-facing reason for a failed creation.
@@ -2753,15 +2890,17 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_actions_report_an_honest_notice() {
+    fn run_on_a_non_executable_reports_a_notice() {
         let mut app = app_with(1);
 
-        app.handle_action(Action::Open);
+        app.handle_action(Action::Run);
         assert!(
-            app.notice().is_some_and(|text| text.contains("stage 2")),
+            app.notice().is_some_and(|text| text.contains("executable")),
             "notice: {:?}",
             app.notice()
         );
+        assert!(!app.run_confirm_open());
+        assert!(app.take_open_request().is_none());
 
         app.handle_action(Action::MoveDown);
         assert!(app.notice().is_none(), "navigation clears the notice");
@@ -3644,7 +3783,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_a_file_reports_an_honest_notice() {
+    fn enter_on_a_regular_file_requests_the_system_application() {
         let mut app = App::new();
         app.start_both(Path::new("/base"));
         let _initial = app.take_listing_requests();
@@ -3656,14 +3795,114 @@ mod tests {
 
         app.handle_action(Action::Open);
 
-        assert!(
-            app.notice().is_some_and(|text| text.contains("stage 2")),
-            "notice: {:?}",
-            app.notice()
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::System,
+                path: PathBuf::from("/base/file.txt"),
+            })
         );
+        assert!(app.notice().is_none());
         assert_eq!(
             app.panel(PanelId::Left).current_directory(),
             Some(Path::new("/base"))
+        );
+    }
+
+    #[test]
+    fn enter_on_an_executable_never_runs_it_automatically() {
+        let mut app = App::new();
+        app.start_both(Path::new("/base"));
+        let _initial = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "script.sh",
+            EntryKind::Executable,
+            "/base/script.sh",
+        )]);
+
+        app.handle_action(Action::Open);
+
+        assert!(app.take_open_request().is_none());
+        assert!(
+            app.notice()
+                .is_some_and(|text| text.contains("not run automatically")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn edit_action_requests_the_external_editor_for_a_file() {
+        let mut app = App::new();
+        app.start_both(Path::new("/base"));
+        let _initial = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "notes.txt",
+            EntryKind::Regular,
+            "/base/notes.txt",
+        )]);
+
+        app.handle_action(Action::Edit);
+
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::Editor,
+                path: PathBuf::from("/base/notes.txt"),
+            })
+        );
+    }
+
+    #[test]
+    fn run_action_requires_confirmation_before_requesting_execution() {
+        let mut app = App::new();
+        app.start_both(Path::new("/base"));
+        let _initial = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "tool",
+            EntryKind::Executable,
+            "/base/tool",
+        )]);
+
+        app.handle_action(Action::Run);
+
+        assert!(app.run_confirm_open());
+        assert!(app.take_open_request().is_none());
+        let dialog = app.run_confirm().expect("confirmation is open");
+        assert!(dialog.message().contains("/base/tool"));
+
+        app.handle_confirm_input(FilterInput::Confirm);
+
+        assert!(!app.run_confirm_open());
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::Run,
+                path: PathBuf::from("/base/tool"),
+            })
+        );
+    }
+
+    #[test]
+    fn run_confirmation_can_be_cancelled_without_executing() {
+        let mut app = App::new();
+        app.start_both(Path::new("/base"));
+        let _initial = app.take_listing_requests();
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "tool",
+            EntryKind::Executable,
+            "/base/tool",
+        )]);
+
+        app.handle_action(Action::Run);
+        app.handle_confirm_input(FilterInput::Cancel);
+
+        assert!(!app.run_confirm_open());
+        assert!(app.take_open_request().is_none());
+        assert!(
+            app.notice().is_some_and(|text| text.contains("cancelled")),
+            "notice: {:?}",
+            app.notice()
         );
     }
 
@@ -4409,11 +4648,8 @@ mod tests {
         app.finish_copy(&replacement, Ok(target.clone()));
 
         // Record in journal for undo
-        app.journal.record(
-            rcommander_core::journal::UndoType::Copy,
-            target,
-            None,
-        );
+        app.journal
+            .record(rcommander_core::journal::UndoType::Copy, target, None);
 
         assert!(!app.copy_dialog_open());
         assert!(

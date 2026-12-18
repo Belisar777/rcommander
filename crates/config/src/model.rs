@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::ConfigError;
-use crate::keymap::{Action, Keymap};
+use crate::keymap::{Action, KeyChord, Keymap};
 
 /// Upper bound for `transfers.concurrency` accepted by validation.
 pub const MAX_CONCURRENCY: usize = 16;
@@ -71,149 +71,219 @@ impl Config {
     /// collisions and undeliverable chords are reported with the field name.
     pub fn keymap(&self) -> Result<Keymap, ConfigError> {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
+        let defaults = Keybindings::default();
+        let bindings = &self.keybindings;
+        let entries: [(&str, &str, &str, Action); 27] = [
+            (
+                "keybindings.command_palette",
+                &bindings.command_palette,
+                &defaults.command_palette,
+                Action::CommandPalette,
+            ),
+            (
+                "keybindings.create_file",
+                &bindings.create_file,
+                &defaults.create_file,
+                Action::CreateFile,
+            ),
+            (
+                "keybindings.create_directory",
+                &bindings.create_directory,
+                &defaults.create_directory,
+                Action::CreateDirectory,
+            ),
+            (
+                "keybindings.rename",
+                &bindings.rename,
+                &defaults.rename,
+                Action::Rename,
+            ),
+            (
+                "keybindings.copy",
+                &bindings.copy,
+                &defaults.copy,
+                Action::Copy,
+            ),
+            (
+                "keybindings.copy_name",
+                &bindings.copy_name,
+                &defaults.copy_name,
+                Action::CopyName,
+            ),
+            (
+                "keybindings.copy_path",
+                &bindings.copy_path,
+                &defaults.copy_path,
+                Action::CopyPath,
+            ),
+            (
+                "keybindings.copy_marked",
+                &bindings.copy_marked,
+                &defaults.copy_marked,
+                Action::CopyMarked,
+            ),
+            (
+                "keybindings.move",
+                &bindings.move_entry,
+                &defaults.move_entry,
+                Action::Move,
+            ),
+            (
+                "keybindings.delete",
+                &bindings.delete,
+                &defaults.delete,
+                Action::Delete,
+            ),
+            (
+                "keybindings.symlink",
+                &bindings.symlink,
+                &defaults.symlink,
+                Action::Symlink,
+            ),
+            (
+                "keybindings.hardlink",
+                &bindings.hardlink,
+                &defaults.hardlink,
+                Action::Hardlink,
+            ),
+            (
+                "keybindings.chmod",
+                &bindings.chmod,
+                &defaults.chmod,
+                Action::Chmod,
+            ),
+            (
+                "keybindings.chown",
+                &bindings.chown,
+                &defaults.chown,
+                Action::Chown,
+            ),
+            (
+                "keybindings.edit",
+                &bindings.edit,
+                &defaults.edit,
+                Action::Edit,
+            ),
+            ("keybindings.run", &bindings.run, &defaults.run, Action::Run),
+            (
+                "keybindings.toggle_hidden",
+                &bindings.toggle_hidden,
+                &defaults.toggle_hidden,
+                Action::ToggleHidden,
+            ),
+            (
+                "keybindings.cycle_sort",
+                &bindings.cycle_sort,
+                &defaults.cycle_sort,
+                Action::CycleSort,
+            ),
+            (
+                "keybindings.quick_filter",
+                &bindings.quick_filter,
+                &defaults.quick_filter,
+                Action::QuickFilter,
+            ),
+            (
+                "keybindings.history_back",
+                &bindings.history_back,
+                &defaults.history_back,
+                Action::HistoryBack,
+            ),
+            (
+                "keybindings.history_forward",
+                &bindings.history_forward,
+                &defaults.history_forward,
+                Action::HistoryForward,
+            ),
+            (
+                "keybindings.show_favorites",
+                &bindings.show_favorites,
+                &defaults.show_favorites,
+                Action::ShowFavorites,
+            ),
+            (
+                "keybindings.file_info",
+                &bindings.file_info,
+                &defaults.file_info,
+                Action::FileInfo,
+            ),
+            (
+                "keybindings.select_by_mask",
+                &bindings.select_by_mask,
+                &defaults.select_by_mask,
+                Action::SelectByMask,
+            ),
+            (
+                "keybindings.select_by_regex",
+                &bindings.select_by_regex,
+                &defaults.select_by_regex,
+                Action::SelectByRegex,
+            ),
+            (
+                "keybindings.invert_selection",
+                &bindings.invert_selection,
+                &defaults.invert_selection,
+                Action::InvertSelection,
+            ),
+            (
+                "keybindings.config_dialog",
+                &bindings.config_dialog,
+                &defaults.config_dialog,
+                Action::ConfigDialog,
+            ),
+        ];
 
-        keymap
-            .bind_str(&self.keybindings.command_palette, Action::CommandPalette)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.command_palette".to_owned(),
+        let mut configured: Vec<(KeyChord, Action)> = Vec::new();
+        for (field, text, default, action) in entries {
+            if text == default {
+                continue;
+            }
+            bind_configured(&mut keymap, field, text, action, &mut configured)?;
+        }
+
+        for (field, text, default, action) in entries {
+            if text != default {
+                continue;
+            }
+            let chord = KeyChord::parse(text).map_err(|source| ConfigError::Keymap {
+                field: field.to_owned(),
                 source,
             })?;
-
-        keymap
-            .bind_str(&self.keybindings.create_file, Action::CreateFile)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.create_file".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.create_directory, Action::CreateDirectory)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.create_directory".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.rename, Action::Rename)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.rename".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.copy, Action::Copy)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.copy".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.move_entry, Action::Move)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.move".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.delete, Action::Delete)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.delete".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.symlink, Action::Symlink)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.symlink".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.hardlink, Action::Hardlink)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.hardlink".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.toggle_hidden, Action::ToggleHidden)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.toggle_hidden".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.cycle_sort, Action::CycleSort)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.cycle_sort".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.quick_filter, Action::QuickFilter)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.quick_filter".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.history_back, Action::HistoryBack)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.history_back".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.history_forward, Action::HistoryForward)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.history_forward".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.show_favorites, Action::ShowFavorites)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.show_favorites".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.file_info, Action::FileInfo)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.file_info".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.select_by_mask, Action::SelectByMask)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.select_by_mask".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.select_by_regex, Action::SelectByRegex)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.select_by_regex".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.invert_selection, Action::InvertSelection)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.invert_selection".to_owned(),
-                source,
-            })?;
-
-        keymap
-            .bind_str(&self.keybindings.config_dialog, Action::ConfigDialog)
-            .map_err(|source| ConfigError::Keymap {
-                field: "keybindings.config_dialog".to_owned(),
-                source,
-            })?;
+            if configured
+                .iter()
+                .any(|(configured_chord, configured_action)| {
+                    *configured_chord == chord && *configured_action != action
+                })
+            {
+                // An explicit choice elsewhere already owns this chord, so the
+                // default stays out of the way instead of blocking the override.
+                continue;
+            }
+            bind_configured(&mut keymap, field, text, action, &mut configured)?;
+        }
 
         Ok(keymap)
     }
+}
+
+/// Binds one configured chord and maps keymap errors to its TOML field path.
+fn bind_configured(
+    keymap: &mut Keymap,
+    field: &str,
+    text: &str,
+    action: Action,
+    configured: &mut Vec<(KeyChord, Action)>,
+) -> Result<(), ConfigError> {
+    let chord = KeyChord::parse(text).map_err(|source| ConfigError::Keymap {
+        field: field.to_owned(),
+        source,
+    })?;
+    keymap
+        .bind_configured(chord, action, configured)
+        .map_err(|source| ConfigError::Keymap {
+            field: field.to_owned(),
+            source,
+        })
 }
 
 /// General behaviour switches.
@@ -382,13 +452,20 @@ pub struct Keybindings {
     pub symlink: String,
     /// Key chord creating a hard link to the selected entry (feature 042).
     pub hardlink: String,
+    /// Key chord copying the selected entry's name to the clipboard (feature 037).
     pub copy_name: String,
+    /// Key chord copying the selected entry's path to the clipboard (feature 038).
     pub copy_path: String,
+    /// Key chord copying the marked entries' names to the clipboard (feature 039).
     pub copy_marked: String,
     /// Key chord changing permission bits of the selected entry (feature 043).
     pub chmod: String,
     /// Key chord changing numeric owner and group of the selected entry (feature 044).
     pub chown: String,
+    /// Key chord opening the selected file in the external editor (feature 132).
+    pub edit: String,
+    /// Key chord running the selected executable after confirmation.
+    pub run: String,
     /// Key chord toggling hidden files in panels (feature 006).
     pub toggle_hidden: String,
     /// Key chord cycling the sort key of the active panel (feature 007).
@@ -423,15 +500,17 @@ impl Default for Keybindings {
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
             copy: "Alt+D".to_owned(),
-            copy_name: "Alt+C".to_owned(),
-            copy_path: "Alt+Shift+C".to_owned(),
-            copy_marked: "Alt+M".to_owned(),
+            copy_name: "Alt+Shift+C".to_owned(),
+            copy_path: "Alt+Shift+P".to_owned(),
+            copy_marked: "Alt+Shift+M".to_owned(),
             move_entry: "Alt+P".to_owned(),
             delete: "Delete".to_owned(),
             symlink: "Ctrl+L".to_owned(),
             hardlink: "Alt+L".to_owned(),
             chmod: "Alt+X".to_owned(),
             chown: "Alt+O".to_owned(),
+            edit: "Ctrl+E".to_owned(),
+            run: "Alt+Enter".to_owned(),
             toggle_hidden: "Alt+H".to_owned(),
             cycle_sort: "Alt+S".to_owned(),
             quick_filter: "Ctrl+F".to_owned(),

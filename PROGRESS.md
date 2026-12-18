@@ -2,33 +2,23 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 2 — Lokální soubory (E2-T01…E2-T09 hotové; E2-T10 čeká na
-  schválení pokračování).
-- **Poslední dokončený úkol:** E2-T09 — symbolické a pevné odkazy
-  (funkce 041, 042); předtím E2-T08 — trvalé mazání s potvrzením
-  (funkce 030, 032), E2-T07 — přesun souborů a adresářů (funkce 024, 049),
-  E2-T06 — kopírování souborů a adresářů (funkce 023, 041, 049) a E2-T05 —
-  přejmenování s kontrolou kolizí (funkce 025, 049) včetně TUI napojení.
-- **Další úkol:** E2-T10 — chmod a chown (funkce 043, 044), po schválení
-  uživatelem.
-- **Stav etapy:** panely vypisují skutečný adresář, navigují `Enter`/
-  `Backspace`, historie a oblíbené obnovují výpis, označovat lze i dávkově
-  maskou, regexem nebo inverzí, vytvoření adresáře či prázdného souboru
-  nikdy nepřepíše existující cíl, přejmenování i kopírování (soubor,
-  rekurzivní adresář, symlink) vyžadují potvrzení kolize s přesnou cestou
-  a při chybě zachovají cíl. Přesun (`Alt+P`) přenese položku aktivního
-  panelu do adresáře druhého panelu: v rámci jednoho systému atomickým
-  rename, mezi systémy nejprve ověřenou kopií a teprve potom odstraněním
-  zdroje; kolize a přesun adresáře do sebe jsou odmítnuty před zápisem.
-  Trvalé mazání (`Delete`) vždy ukáže počet položek a přesné cíle, zvýrazní
-  rekurzivní mazání adresáře, nabízí koš ani Undo, při odmítnutí, `Esc` nebo
-  `Ctrl+C` nic nesmaže a dávku při první chybě zastaví s přesnou cestou.
-  Symbolické (`Ctrl+L`) a pevné (`Alt+L`) odkazy otevřou dialog; existující
-  cíl se nikdy nepřepíše, pevný odkaz odmítne adresář i přechod mezi
-  systémy s jasnou chybou a přerušený symbolický odkaz vznikne jen po
-  výslovném potvrzení s přesnou cestou. Otevírání souborů přes GIO (202)
-  a další zápisy etapy 2 patří do následujících úkolů. Etapa 1 zůstává uzavřená, funkce 158 je
-  **Neimplementovat** (ADR-022).
+- **Etapa:** 2 — Lokální soubory (E2-T01…E2-T13 hotové; etapa 2 dokončena,
+  čeká na schválení pokračování etapou 3).
+- **Poslední dokončený úkol:** E2-T13 — otevření přes GIO a externí editor
+  (funkce 132, 202); předtím E2-T12 — Undo poslední vratné operace (050),
+  E2-T11 — kopírování názvů a cest do schránky (037–040), E2-T10 — chmod
+  a chown (043, 044), E2-T09 — symbolické a pevné odkazy (041, 042).
+- **Další úkol:** etapa 3 — až po výslovném schválení uživatele.
+- **Stav etapy:** všechny úkoly E2-T01…E2-T13 jsou implementované a ověřené
+  testy. Panely vypisují skutečný adresář, navigují `Enter`/`Backspace`,
+  podporují výběr maskou/regexem/inverzí, vytváření bez přepsání,
+  přejmenování, kopírování, přesun, trvalé mazání s potvrzením, symbolické
+  a pevné odkazy, chmod/chown, kopírování názvů a cest do schránky, Undo
+  poslední vratné operace, otevření souboru systémovou asociací přes
+  `gio open`, explicitní otevření v nakonfigurovaném externím editoru
+  (`Ctrl+E`) a potvrzené spuštění spustitelného souboru (`Alt+Enter`).
+  Externí programy se spouštějí vždy jako program + argumenty bez shellu.
+  Etapa 1 zůstává uzavřená, funkce 158 je **Neimplementovat** (ADR-022).
 
 ## 2. Dokončeno
 
@@ -70,6 +60,11 @@
 | E2-T07 | Přesun souborů a adresářů (funkce 024, 049): `FileBackend::move_entry` a `LocalBackend` používají v rámci jednoho systému `renameat2(RENAME_NOREPLACE)`/`rename`, při `EXDEV` čistou orchestratorku `core::operation::move_with_copy_fallback`, bezpečnou kopii, rekurzivní ověření stromu (jména, typy, velikosti, symlinky) a teprve potom odstranění zdroje bez následování symlinků; kolize, stejná entita pod jiným jménem a přesun adresáře do sebe (i přes symlinkový alias) se odmítnou před zápisem; `MoveRequest`/`MoveConfirmation` přesouvají položku aktivního panelu do druhého panelu, potvrzovací overlay ukáže přesnou cílovou cestu, úspěch obnoví oba panely s fokusem cíle, výchozí vazba `Alt+P`. |
 | E2-T08 | Trvalé mazání s potvrzením (funkce 030, 032): `FileBackend::remove_entry` a `LocalBackend` odmítnou kořen/`.`/`..`/prázdnou cestu před zásahem, symlink odstraní jen sám, adresář jen s výslovně potvrzenou rekurzí bez následování symlinků a chybu vrátí s přesnou cestou; `core::operation::remove_in_order` maže v pořadí a při první chybě zastaví dávku; `DeleteDialog` vypíše počet a přesné cíle, zvýrazní rekurzivní mazání a nabízí jen trvalé potvrzení bez koše a Undo; `Action::Delete` (`Delete`, konfigurovatelné) s předností označených položek, prázdným výběrem bez akce, obnovením panelu a hlášením přesné chyby; potvrzení vynucené i při `general.confirm_delete = false`. |
 | E2-T09 | Symbolické a pevné odkazy (funkce 041, 042): `FileBackend` a `LocalBackend` přidaly `create_symlink` (relativní i absolutní cíl beze změny, create-new bez přepsání včetně přerušeného odkazu, typovaná chyba `DanglingSymlink` bez povolení) a `create_hardlink` (stejný inode, odmítnutí adresáře před zápisem, `EXDEV` jako jasná chyba s oběma cestami); `LinkDialog`/`LinkRequest`/`LinkConfirmation` vedené event loopem, dialog cíle a názvu s `Tab`, potvrzení přerušeného odkazu až po výslovném `Enter`, chyby s přesnou cestou v dialogu, úspěch s refreshem a fokusem; akce `Symlink` (`Ctrl+L`) a `Hardlink` (`Alt+L`) konfigurovatelné a v paletě. |
+| E2-T10 | chmod a chown (funkce 043, 044): `FileBackend::{chmod,chown}` a `LocalBackend` s validací osmičkového režimu 0–7777 a číselného uid/gid, chybou oprávnění s přesnou cestou a změnou cíle symlinku; `PermissionDialog` s polem režimu/vlastníka, `Action::Chmod`/`Chown` (výchozí `Alt+X`/`Alt+O`), potvrzení změny a obnovení panelu. |
+| E2-T11 | Kopírování názvů a cest do schránky (funkce 037–040): `crates/tui/src/clipboard.rs` s `wl-copy`/`xclip`, lossy přenos přesných `OsString`/`PathBuf`, seřazený výběr označených oddělený novým řádkem a poctivé oznámení při prázdném výběru či chybě nástroje; akce `CopyName`/`CopyPath`/`CopyMarked` s výchozími `Alt+Shift+C`/`Alt+Shift+P`/`Alt+Shift+M`. |
+| E2-T12 | Undo poslední vratné operace (funkce 050): `crates/core/src/journal.rs` s `Journal`, `UndoType` (`Rename`/`Copy`) a `JournalEntry`; journal drží jen poslední vratnou operaci, `undo()` ji odebere a vrací ji jednou, mazání Undo nemá; `App` zaznamenává potvrzené přejmenování a kopii. |
+| E2-T13 | Otevření přes GIO a externí editor (funkce 132, 202): `crates/app/src/launch.rs` spouští `gio open -- <cesta>` a nakonfigurovaný editor jako program + argumenty bez shellu; `{path}` se nahradí přesně jednou nad bajty `OsStr` (non-UTF-8 cesta zůstane přesná); spustitelný soubor se Enterem nespustí (GIO ho odmítne), `Action::Edit` (`Ctrl+E`) otevře editor, `Action::Run` (`Alt+Enter`) vyžádá potvrzení a spustí jen pravidelný soubor s execute bitem; chyby (nenulový exit, chybějící program, nebezpečná cesta) se zobrazí jako oznámení; terminál se u interaktivních programů dočasně uvolní a obnoví; konfigurace keymapy nově aplikuje i `copy_*`, `chmod`, `chown`, `edit`, `run` a explicitní vazby mají přednost před volitelnými výchozími (mandatorní minimum zůstává chráněné). |
+
 
 Etapa 0: commity `cecb683`, `8d98fe9`. Etapa 1: E1-T01 `5ef511f`,
 E1-T02 `4cb51be`, E1-T03 `c87ddd8`, E1-T04 `6aa2872`,
@@ -77,11 +72,11 @@ E1-T05 `d00f801`, E1-T06 `5c677bc`, E1-T07 `18816c9`,
 E1-T08 `3254cfb`, E1-T09 `4f6d9e9`. Etapa 2: E2-T01 `4f9d391`,
 E2-T02 `290bfdf`, E2-T03 `ddc2594`, E2-T04 `6fe22e2`, E2-T05 `964a611`,
 E2-T06 `2344e2a` (spolu s TUI napojením E2-T05), E2-T07 `da425c0`,
-E2-T08 `ccece87`, E2-T09 hotový.
+E2-T08 `ccece87`, E2-T09 `10acc5e`, E2-T10 `924eabf`, E2-T11 `123a0ef`, E2-T12 `9de391e`, E2-T13 `3b45ae6`.
 
 ## 3. Rozpracováno
 
-Žádný úkol není rozpracovaný. E2-T09 je dokončený a ověřený.
+Žádný úkol není rozpracovaný. E2-T13 je dokončený a ověřený; etapa 2 je uzavřená a čeká na schválení další etapy.
 
 ## 4. Výsledky posledních testů
 
@@ -97,8 +92,26 @@ s komponentami `rustfmt` a `clippy`.
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **516 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **564 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
+
+Nové testy E2-T10–E2-T13:
+
+- `crates/app/src/launch.rs`: falešné `gio` a editor skripty v izolovaných
+  dočasných adresářích — předané argumenty, cesta s mezerami a metaznaky
+  bez shellu, nenulový exit, chybějící program bez paniky, přesně jedno
+  `{path}` (nula i dva výskyty odmítnuty), non-UTF-8 cesta, odmítnutí
+  spustitelného souboru pro GIO, relativní/NUL/prázdné cesty bez spuštění,
+  potvrzené spuštění spustitelného souboru, odmítnutí ne-spustitelného
+  souboru a nenulový exit;
+- `crates/tui/src/app.rs`: Enter na běžném souboru vytvoří `OpenRequest`
+  `System`, Enter na spustitelném souboru nic nespustí a zobrazí oznámení,
+  `Action::Edit` vytvoří požadavek na editor, `Action::Run` vyžádá potvrzení
+  s přesnou cestou, potvrzení vytvoří požadavek `Run`, zrušení nic nespustí;
+- `crates/config`: výchozí vazby `Ctrl+E`/`Alt+Enter`, override výchozích
+  vazeb explicitní hodnotou (včetně původně kolizního `cycle_sort` vs
+  `chown`), ochrana mandatorních kláves, aplikace `copy_*`, `chmod`, `chown`,
+  `edit`, `run` a aktualizované `config.example.toml`.
 
 Nové testy E2-T09:
 
@@ -330,16 +343,17 @@ Nálezy opravené v průběhu:
 - Žádný blokující rozpor: funkce 158 „Konfigurace příkazů“ byla rozhodnutím
   uživatele vypuštěna a v `SPEC.md` označena jako **Neimplementovat**
   (ADR-022).
-- Žádná chyba bránící E2-T09.
+- Žádná chyba bránící E2-T13; dřívější konflikt výchozí vazby `chown` vs `cycle_sort` je vyřešen předností explicitní konfigurace (ADR-031).
 - Prostředí: chybí systémový `rustfmt` a `clippy` bez `sudo`; řešeno lokálními
   balíčky (viz sekce 4). CI tento problém nemá.
 - Vědomá omezení:
-  - panely už vypisují skutečný adresář a umí bezpečně vytvořit adresář
-    i prázdný soubor, přejmenovat, kopírovat a přesunout
-    soubory/adresáře/symlinky, trvale mazat a vytvořit symbolický či pevný
-    odkaz, ale otevření souboru systémovou aplikací (202), externí editor
-    (132) a další operace (043–044, 049–050) patří do následujících úkolů
-    etapy 2;
+  - otevírání přes GIO vyžaduje nainstalované `gio`; chybějící program
+    nebo nenulový exit se zobrazí jako oznámení;
+  - spuštění externího editoru a potvrzené spuštění programu jsou synchronní
+    v event loopu (terminál se dočasně uvolní); dlouhé interaktivní programy
+    blokují TUI po dobu svého běhu, což je u terminálového editoru žádoucí;
+  - automatická aktualizace panelů po návratu z editoru neprobíhá; změny na
+    disku se projeví až dalším výpisem nebo navigací;
   - kopie i přesun jsou synchronní v event loopu; kopie zachovává práva
     a časy souborů a adresářů, ale ne vlastnictví (`chown`) ani časy symlinků;
     dočasné názvy `.rcommander_copy_tmp_*` se při úspěchu i chybě uklízejí;
@@ -384,7 +398,7 @@ Nálezy opravené v průběhu:
 
 ## 6. Technická rozhodnutí
 
-Viz `docs/decisions.md`: ADR-001…ADR-030. Nová v této etapě:
+Viz `docs/decisions.md`: ADR-001…ADR-031. Nová v této etapě:
 
 - ADR-011 — `serde` 1.0 + `toml` 1.2;
 - ADR-012 — striktní schéma, neznámé klíče jsou chyba;
@@ -441,11 +455,14 @@ Viz `docs/decisions.md`: ADR-001…ADR-030. Nová v této etapě:
   odmítnutí kořene/`.`/`..`, zastavení dávky při první chybě a vazba `Delete`;
 - ADR-030 — symbolické a pevné odkazy s create-new sémantikou, typovaná
   `DanglingSymlink` a potvrzením přerušeného odkazu, odmítnutí adresáře
-  a `EXDEV` pro pevný odkaz, vazby `Ctrl+L`/`Alt+L`.
+  a `EXDEV` pro pevný odkaz, vazby `Ctrl+L`/`Alt+L`;
+- ADR-031 — GIO a externí editor jako program + argumenty bez shellu,
+  přesně jedno nahrazení `{path}`, potvrzené `Run` jen pro spustitelné
+  soubory, `FileLauncher` oddělený od čistého stavu TUI, dočasné uvolnění
+  terminálu a přednost explicitní konfigurace vazeb.
 
 ## 7. Další konkrétní krok
 
-Po schválení pokračovat úkolem **E2-T10** — chmod a chown (funkce 043, 044):
-validace osmičkového režimu 0–7777, číselného uid/gid, chyby oprávnění
-s cestou, zacházení se symlinky a testy platných i neplatných vstupů
-a chybějících cest.
+Etapa 2 je dokončená a ověřená. Po výslovném schválení uživatele začít
+etapou 3 podle `TASKS.md` a `SPEC.md`; bez schválení do další etapy
+nepokračovat.

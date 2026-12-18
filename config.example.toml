@@ -49,9 +49,17 @@ delete = "Delete"
 # Vytvoření symbolického odkazu (Ctrl+L) a pevného odkazu k vybrané položce (Alt+L).
 symlink = "Ctrl+L"
 hardlink = "Alt+L"
+# Kopírování názvu, absolutní cesty a názvů označených položek do schránky.
+copy_name = "Alt+Shift+C"
+copy_path = "Alt+Shift+P"
+copy_marked = "Alt+Shift+M"
 # Změna práv (Alt+X) a vlastníka (Alt+O) vybrané položky.
 chmod = "Alt+X"
 chown = "Alt+O"
+# Explicitní otevření v nakonfigurovaném externím editoru (Ctrl+E)
+# a explicitní spuštění spustitelného souboru s potvrzením (Alt+Enter).
+edit = "Ctrl+E"
+run = "Alt+Enter"
 # Přepnutí skrytých souborů (Alt+H); konflikt s jinou vazbou je chyba.
 toggle_hidden = "Alt+H"
 # Cyklení řazení aktivního panelu: name → size → date → extension.

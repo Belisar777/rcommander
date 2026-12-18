@@ -942,3 +942,45 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   přes `LocalBackend` včetně oprávnění a zrušení bez zápisu); testy
   `rcommander-config` (akce `Symlink`/`Hardlink`, vazby `Ctrl+L`/`Alt+L`,
   konflikty s názvy polí, počet 31 vazeb a klíče v `config.example.toml`).
+
+## ADR-031 — Otevírání přes GIO, externí editor a potvrzené spuštění
+
+- **Kontext:** Etapa 2 vyžaduje Enter na běžném souboru otevřít systémovou
+  asociací přes `gio open` (funkce 202), konfigurovatelný externí editor
+  (funkce 132/157) a spustitelný soubor nikdy nespustit automaticky.
+- **Rozhodnutí:** Spouštění procesů je oddělené od čistého stavu TUI.
+  `App` vydá `OpenRequest { kind, path }` a event loop jej předá trait
+  `FileLauncher`; implementace `Launcher` v `crates/app/src/launch.rs`
+  používá výhradně `Command::new(program).args(...)` bez shellu.
+  - `gio open` se volá s argumenty `open`, `--`, cesta; spustitelný soubor
+    (po `fs::metadata`, tedy i přes symlink) je odmítnut ještě před spuštěním.
+  - Editor je program + argumenty; `{path}` se nahradí přesně jednou nad
+    bajty `OsStr`, takže non-UTF-8 cesta zůstane přesná a `{path}` se nikdy
+    nevyhodnocuje v programu.
+  - `Action::Run` (`Alt+Enter`) je oddělená akce s potvrzovacím dialogem;
+    spouští jen pravidelný soubor s execute bitem.
+  - Interaktivní editor a spuštění programu uvolní terminál (`ratatui::restore`)
+    a po skončení jej znovu inicializují.
+  - Konfigurace keymapy: explicitní hodnoty z `[keybindings]` mají přednost
+    před volitelnými výchozími vazbami jiných akcí; mandatorní minimum
+    z `SPEC.md` §5 (Tab, Enter, šipky, Space, Backspace, Esc) zůstává
+    rezervované. Tím se řeší i dřívější konflikt `cycle_sort` vs `chown`
+    a nově se skutečně aplikují i `copy_name`, `copy_path`, `copy_marked`,
+    `chmod`, `chown`, `edit` a `run`. Výchozí `copy_name`/`copy_path`/
+    `copy_marked` byly posunuty na `Alt+Shift+C/P/M`, protože `Alt+C` patří
+    konfiguračnímu dialogu a `Alt+M` výběru maskou.
+- **Důvod:** TUI zůstává testovatelné bez terminálu a bez procesů; veškeré
+  nebezpečné spuštění je soustředěné v jedné testované vrstvě. Explicitní
+  přednost konfigurace odpovídá očekávání uživatele a zachovává ochranu
+  povinných kláves.
+- **Důsledky:** `crates/tui/src/lib.rs::run` přijímá `&mut dyn FileLauncher`,
+  binárka sestavuje `Launcher` z konfigurace. Odmítnutý spustitelný soubor
+  dostane poctivé oznámení místo tichého spuštění. Non-UTF-8 cesta je předána
+  bez ztráty dat. Chyby spouštění se zobrazí jako oznámení, ne pád.
+- **Ověření:** `crates/app/src/launch.rs` testuje falešné `gio`/editor
+  skripty v izolovaných `TempDir` (argumenty, mezery a metaznaky, nenulový
+  exit, chybějící program, přesně jedno `{path}`, non-UTF-8 cesta, odmítnutí
+  spustitelného souboru a relativní/NUL/prázdné cesty, potvrzené `Run`);
+  `crates/tui/src/app.rs` testuje `OpenRequest`, Enter na spustitelném
+  souboru, Edit a potvrzení/zrušení Run; `crates/config` testuje override
+  výchozích vazeb a nové akce.

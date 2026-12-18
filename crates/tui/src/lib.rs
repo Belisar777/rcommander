@@ -53,7 +53,8 @@ pub mod ui;
 
 pub use app::{
     App, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory, LinkConfirmation,
-    LinkRequest, MoveRequest, PermissionChange, PermissionRequest, RenameRequest, ShellOptions,
+    LinkRequest, MoveRequest, OpenKind, OpenRequest, PermissionChange, PermissionRequest,
+    RenameRequest, ShellOptions,
 };
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use confirm_dialog::ConfirmDialog;
@@ -101,16 +102,32 @@ impl From<std::io::Error> for TuiError {
     }
 }
 
+/// Launches external programs for open and run actions.
+///
+/// The TUI keeps this behind a trait so its state stays free of process
+/// launching and can be tested without a terminal. The binary implements it
+/// safely in `crates/app/src/launch.rs` using program plus arguments only.
+pub trait FileLauncher {
+    /// Opens a path in the system default application through GIO.
+    fn open_system(&mut self, path: &std::path::Path) -> Result<(), String>;
+    /// Opens a path in the configured external editor.
+    fn open_editor(&mut self, path: &std::path::Path) -> Result<(), String>;
+    /// Runs an executable after the user confirmed the exact path.
+    fn run_executable(&mut self, path: &std::path::Path) -> Result<(), String>;
+}
+
 /// Runs the interactive interface until the user quits.
 ///
 /// The terminal is restored on normal return, on I/O errors and through the
 /// panic hook installed by `ratatui::try_init`. Mouse capture is disabled on
-/// every exit path as well.
+/// every exit path as well. The terminal is temporarily suspended around
+/// interactive editors and executed programs.
 pub fn run(
     keymap: Keymap,
     theme: Theme,
     options: ShellOptions,
     backend: &dyn FileBackend,
+    launcher: &mut dyn FileLauncher,
 ) -> Result<(), TuiError> {
     if !std::io::stdout().is_terminal() {
         return Err(TuiError::NotATerminal);
@@ -126,7 +143,7 @@ pub fn run(
     };
     install_panic_hook(mouse_enabled);
 
-    let result = event_loop(&mut terminal, &keymap, theme, options, backend);
+    let result = event_loop(&mut terminal, &keymap, theme, options, backend, launcher);
 
     if mouse_enabled {
         disable_mouse();
@@ -141,6 +158,7 @@ fn event_loop(
     theme: Theme,
     options: ShellOptions,
     backend: &dyn FileBackend,
+    launcher: &mut dyn FileLauncher,
 ) -> Result<(), TuiError> {
     let mut app = App::with_options(options);
 
@@ -157,6 +175,7 @@ fn event_loop(
         run_pending_delete(&mut app, backend);
         run_pending_link(&mut app, backend);
         run_pending_permission(&mut app, backend);
+        run_pending_open(&mut app, terminal, launcher)?;
         load_pending_listings(&mut app, backend);
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
@@ -372,6 +391,44 @@ fn run_pending_permission(app: &mut App, backend: &dyn FileBackend) {
         PermissionChange::Owner { uid, gid } => backend.chown(&request.target, uid, gid),
     };
     app.finish_permission(&request, result);
+}
+
+/// Executes an external open, edit or run request from the application.
+///
+/// `gio open` runs without touching the terminal mode; interactive editors
+/// and executed programs temporarily release the terminal and get it back
+/// after they exit. Errors become a visible status notice instead of a crash.
+fn run_pending_open(
+    app: &mut App,
+    terminal: &mut DefaultTerminal,
+    launcher: &mut dyn FileLauncher,
+) -> Result<(), TuiError> {
+    let Some(request) = app.take_open_request() else {
+        return Ok(());
+    };
+
+    let outcome = match request.kind {
+        app::OpenKind::System => launcher.open_system(&request.path),
+        app::OpenKind::Editor => {
+            ratatui::restore();
+            let result = launcher.open_editor(&request.path);
+            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+            result
+        }
+        app::OpenKind::Run => {
+            ratatui::restore();
+            let result = launcher.run_executable(&request.path);
+            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+            result
+        }
+    };
+
+    match outcome {
+        Ok(()) => app.clear_notice(),
+        Err(error) => app.set_notice(error),
+    }
+
+    Ok(())
 }
 
 /// Loads directories requested by the application state.

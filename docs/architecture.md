@@ -125,6 +125,12 @@ jsou normalizované, viz ADR-015.
 
 ## TUI shell
 
+- TUI zůstává bez přímého spouštění procesů: `App` pouze vystaví `OpenRequest`
+  (`OpenKind::System`/`Editor`/`Run`) s přesnou cestou. Event loop požadavek
+  předá `rcommander_tui::FileLauncher`, který v binárce implementuje
+  `crates/app/src/launch.rs`; interaktivní editor a spuštění programu terminál
+  dočasně uvolní a po návratu obnoví. Podrobnosti viz `docs/security.md`.
+
 `rcommander-tui` je v etapě 1 závislý na `rcommander-config` (keymapa) a
 `ratatui` 0.29 s crossterm backendem. Vrstvy:
 
@@ -287,6 +293,8 @@ ADR-016…ADR-021.
   limity rozbalení jsou konfigurovatelné.
 - Síť: ověřovat TLS certifikáty a SSH host keys; žádná hesla v TOML ani logu.
 - Externí programy se spouštějí jako program + argumenty bez implicitního shellu.
+- Podrobnosti o GIO, externím editoru a potvrzeném spuštění jsou v
+  `docs/security.md`.
 
 ## Testovací strategie
 
