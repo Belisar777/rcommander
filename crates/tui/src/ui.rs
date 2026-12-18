@@ -15,6 +15,7 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragra
 use rcommander_config::Column;
 
 use crate::app::App;
+use crate::batch_rename_dialog::{BatchRenameDialog, RuleKind};
 use crate::columns::{self, ColumnSlot};
 use crate::config_dialog::ConfigDialog;
 use crate::confirm_dialog::ConfirmDialog;
@@ -51,6 +52,8 @@ const PERMISSION_DIALOG_HEIGHT: u16 = 12;
 const CONFIRM_WIDTH: u16 = 68;
 const CONFIRM_HEIGHT: u16 = 10;
 const DELETE_WIDTH: u16 = 72;
+const BATCH_RENAME_WIDTH: u16 = 76;
+const BATCH_RENAME_HEIGHT: u16 = 20;
 const CONTEXT_MENU_WIDTH: u16 = 38;
 
 /// Draws the whole interface into the frame.
@@ -94,6 +97,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_link_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.permission_dialog() {
         render_permission_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.batch_rename_dialog() {
+        render_batch_rename_dialog(frame, dialog, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -627,6 +632,123 @@ fn render_permission_dialog(frame: &mut Frame<'_>, dialog: &PermissionDialog, th
     }
 
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_batch_rename_dialog(frame: &mut Frame<'_>, dialog: &BatchRenameDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), BATCH_RENAME_WIDTH, BATCH_RENAME_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Batch rename (Enter apply, Esc cancel) ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let mut lines = vec![Line::from(columns::fit(
+        &format!(
+            "Directory: {} ({} entries)",
+            dialog.directory().display(),
+            dialog.candidate_count()
+        ),
+        inner.width,
+    ))];
+
+    if dialog.menu_open() {
+        lines.push(Line::from("Add rule:"));
+        let rules = RuleKind::ALL;
+        let rows = usize::from(inner.height).saturating_sub(lines.len() + 2);
+        let cursor = dialog.menu_cursor().min(rules.len().saturating_sub(1));
+        let start = cursor
+            .saturating_add(1)
+            .saturating_sub(rows.max(1))
+            .min(cursor);
+        let end = start.saturating_add(rows.max(1)).min(rules.len());
+        for (index, kind) in rules.iter().enumerate().take(end).skip(start) {
+            let marker = if index == cursor { ">" } else { " " };
+            lines.push(Line::from(columns::fit(
+                &format!("{marker} {}", kind.label()),
+                inner.width,
+            )));
+        }
+        lines.push(Line::from(
+            "Up/Down select; Enter adds the rule; Esc closes the menu.",
+        ));
+    } else {
+        if dialog.rules().is_empty() {
+            lines.push(Line::from("Rules: none. Press 'a' to add a rule."));
+        } else {
+            lines.push(Line::from("Rules (in order):"));
+            let rows = usize::from(inner.height).saturating_sub(5);
+            let selected = dialog.selected().min(dialog.rules().len() - 1);
+            let start = selected
+                .saturating_add(1)
+                .saturating_sub(rows.max(1))
+                .min(selected);
+            let end = start.saturating_add(rows.max(1)).min(dialog.rules().len());
+            for (index, rule) in dialog.rules().iter().enumerate().take(end).skip(start) {
+                let marker = if index == selected { ">" } else { " " };
+                lines.push(Line::from(columns::fit(
+                    &format!("{marker} {}. {rule}", index + 1),
+                    inner.width,
+                )));
+            }
+        }
+
+        if let Some(prompt) = dialog.prompt() {
+            lines.push(Line::styled(
+                columns::fit(prompt, inner.width),
+                theme.notice_style(),
+            ));
+            lines.push(Line::from(columns::fit(
+                &format!("> {}_", dialog.input().unwrap_or("")),
+                inner.width,
+            )));
+        }
+
+        lines.push(Line::from("Preview (old -> new):"));
+        match dialog.preview() {
+            Ok(plan) => {
+                if plan.entries.is_empty() {
+                    lines.push(Line::from("  (no candidates)"));
+                }
+                for entry in &plan.entries {
+                    let line = if entry.changed {
+                        format!("  {} -> {}", entry.original, entry.target)
+                    } else {
+                        format!("  {} -> {} (unchanged)", entry.original, entry.target)
+                    };
+                    lines.push(Line::from(columns::fit(&line, inner.width)));
+                }
+            }
+            Err(error) => {
+                lines.push(Line::styled(
+                    columns::fit(&error.to_string(), inner.width),
+                    theme.notice_style(),
+                ));
+            }
+        }
+
+        match dialog.error() {
+            Some(error) => lines.push(Line::styled(
+                columns::fit(error, inner.width),
+                theme.notice_style(),
+            )),
+            None => lines.push(Line::from(
+                "a add | e edit | d remove | u/j move | Enter apply | Esc cancel",
+            )),
+        }
+    }
+
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_context_menu(frame: &mut Frame<'_>, menu: &ContextMenu, theme: Theme) {
@@ -1779,6 +1901,63 @@ mod tests {
             rendered.contains("Enter renames within the source directory"),
             "buffer: {rendered}"
         );
+    }
+
+    #[test]
+    fn batch_rename_dialog_renders_rules_preview_and_errors() {
+        let mut app = app_with_file("/dir", "Žlutá fotka 1.jpg");
+        app.handle_action(Action::BatchRename);
+        // Strip diacritics (7), spaces to hyphens (8), prefix (0).
+        for (down, text) in [(7, None), (8, None), (0, Some("web_"))] {
+            app.handle_batch_rename_input(crate::input::BatchRenameInput::Char('a'));
+            for _ in 0..down {
+                app.handle_batch_rename_input(crate::input::BatchRenameInput::Down);
+            }
+            app.handle_batch_rename_input(crate::input::BatchRenameInput::Confirm);
+            if let Some(text) = text {
+                for character in text.chars() {
+                    app.handle_batch_rename_input(crate::input::BatchRenameInput::Char(character));
+                }
+                app.handle_batch_rename_input(crate::input::BatchRenameInput::Confirm);
+            }
+        }
+
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Batch rename"), "buffer: {rendered}");
+        assert!(rendered.contains("Rules (in order)"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Žlutá fotka 1.jpg -> web_Zluta-fotka-1.jpg"),
+            "buffer: {rendered}"
+        );
+
+        let mut collision = app_with_file("/dir", "a.txt");
+        let mut other = PanelEntry::new("b.txt", EntryKind::Regular);
+        other.path = PathBuf::from("/dir/b.txt");
+        let mut first = PanelEntry::new("a.txt", EntryKind::Regular);
+        first.path = PathBuf::from("/dir/a.txt");
+        collision
+            .panel_mut(PanelId::Left)
+            .set_entries(vec![first, other]);
+        collision.handle_action(Action::BatchRename);
+        collision.handle_batch_rename_input(crate::input::BatchRenameInput::Char('a'));
+        for _ in 0..3 {
+            collision.handle_batch_rename_input(crate::input::BatchRenameInput::Down);
+        }
+        collision.handle_batch_rename_input(crate::input::BatchRenameInput::Confirm);
+        for character in "a=>b".chars() {
+            collision.handle_batch_rename_input(crate::input::BatchRenameInput::Char(character));
+        }
+        collision.handle_batch_rename_input(crate::input::BatchRenameInput::Confirm);
+        let rendered = text(&draw(&collision, Theme::new(true)));
+        assert!(rendered.contains("already exists"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn batch_rename_dialog_fits_tiny_terminals_without_panicking() {
+        let mut app = app_with_file("/dir", "a.txt");
+        app.handle_action(Action::BatchRename);
+        let buffer = draw_sized(&app, Theme::new(true), 20, 6);
+        assert!(!text(&buffer).is_empty());
     }
 
     #[test]

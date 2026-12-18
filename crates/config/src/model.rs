@@ -73,7 +73,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 27] = [
+        let entries: [(&str, &str, &str, Action); 29] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -97,6 +97,18 @@ impl Config {
                 &bindings.rename,
                 &defaults.rename,
                 Action::Rename,
+            ),
+            (
+                "keybindings.batch_rename",
+                &bindings.batch_rename,
+                &defaults.batch_rename,
+                Action::BatchRename,
+            ),
+            (
+                "keybindings.undo",
+                &bindings.undo,
+                &defaults.undo,
+                Action::Undo,
             ),
             (
                 "keybindings.copy",
@@ -440,6 +452,10 @@ pub struct Keybindings {
     pub create_directory: String,
     /// Key chord renaming the selected entry (feature 025).
     pub rename: String,
+    /// Key chord opening the batch rename dialog (features 051–072).
+    pub batch_rename: String,
+    /// Key chord undoing the last undoable operation (features 050, 071).
+    pub undo: String,
     /// Key chord copying the selected entry (feature 023).
     pub copy: String,
     /// Key chord moving the selected entry to the other panel (feature 024).
@@ -499,6 +515,8 @@ impl Default for Keybindings {
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
+            batch_rename: "Ctrl+Shift+R".to_owned(),
+            undo: "Ctrl+Z".to_owned(),
             copy: "Alt+D".to_owned(),
             copy_name: "Alt+Shift+C".to_owned(),
             copy_path: "Alt+Shift+P".to_owned(),

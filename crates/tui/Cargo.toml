@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 rcommander-config.workspace = true
 rcommander-core.workspace = true
+rcommander-rename.workspace = true
 ratatui.workspace = true
 regex.workspace = true
 thiserror.workspace = true

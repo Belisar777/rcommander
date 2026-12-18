@@ -305,6 +305,59 @@ pub fn config_dialog_input(event: KeyEvent) -> Option<ConfigDialogInput> {
     }
 }
 
+/// One keystroke while the batch rename dialog owns the keyboard
+/// (features 051–057, 059–065, 070, 072).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchRenameInput {
+    /// Append a printable character to the active parameter field.
+    Char(char),
+    /// Remove the last character from the active parameter field.
+    Backspace,
+    /// Confirm the rule menu, parameter field or whole dialog.
+    Confirm,
+    /// Cancel the rule menu, parameter field or whole dialog.
+    Cancel,
+    /// Move the rule or menu selection up.
+    Up,
+    /// Move the rule or menu selection down.
+    Down,
+    /// Delete the selected rule.
+    Delete,
+}
+
+/// Converts a key press to a batch-rename dialog input.
+///
+/// The dialog owns the keyboard while open; Ctrl/Alt shortcuts are ignored so
+/// panel actions cannot fire behind the modal.
+#[must_use]
+pub fn batch_rename_input(event: KeyEvent) -> Option<BatchRenameInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Enter => Some(BatchRenameInput::Confirm),
+        KeyCode::Esc => Some(BatchRenameInput::Cancel),
+        KeyCode::Backspace => Some(BatchRenameInput::Backspace),
+        KeyCode::Up => Some(BatchRenameInput::Up),
+        KeyCode::Down => Some(BatchRenameInput::Down),
+        KeyCode::Delete => Some(BatchRenameInput::Delete),
+        KeyCode::Char(character)
+            if !character.is_control()
+                && !event.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::HYPER
+                        | KeyModifiers::META,
+                ) =>
+        {
+            Some(BatchRenameInput::Char(character))
+        }
+        _ => None,
+    }
+}
+
 /// Converts a key press to the equivalent configured chord.
 ///
 /// Returns `None` for key releases, repeats, unknown keys and modifiers that
@@ -383,6 +436,42 @@ mod tests {
         );
         assert_eq!(
             link_input(press(KeyCode::Char('a'), KeyModifiers::CONTROL)),
+            None
+        );
+    }
+
+    #[test]
+    fn batch_rename_input_accepts_editing_navigation_and_ignores_shortcuts() {
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Char('a'), KeyModifiers::NONE)),
+            Some(BatchRenameInput::Char('a'))
+        );
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Char(' '), KeyModifiers::NONE)),
+            Some(BatchRenameInput::Char(' '))
+        );
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(BatchRenameInput::Confirm)
+        );
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(BatchRenameInput::Cancel)
+        );
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Delete, KeyModifiers::NONE)),
+            Some(BatchRenameInput::Delete)
+        );
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Down, KeyModifiers::NONE)),
+            Some(BatchRenameInput::Down)
+        );
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Char('z'), KeyModifiers::CONTROL)),
+            None
+        );
+        assert_eq!(
+            batch_rename_input(press(KeyCode::Char('r'), KeyModifiers::ALT)),
             None
         );
     }

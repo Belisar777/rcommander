@@ -40,6 +40,10 @@ create_file = "Ctrl+N"
 create_directory = "Alt+N"
 # Přejmenování vybrané položky (Ctrl+R).
 rename = "Ctrl+R"
+# Hromadné přejmenování označených nebo aktuální položky (Ctrl+Shift+R).
+batch_rename = "Ctrl+Shift+R"
+# Undo poslední vratné operace, např. hromadného přejmenování (Ctrl+Z).
+undo = "Ctrl+Z"
 # Kopírování vybrané položky vedle ní pod novým názvem (Alt+D).
 copy = "Alt+D"
 # Přesun vybrané položky do adresáře druhého panelu (Alt+P).

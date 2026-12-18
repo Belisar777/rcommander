@@ -15,8 +15,13 @@ use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SortKey};
+use rcommander_core::journal::{BatchRenameChange, BatchRenameRecord};
 use rcommander_core::{CoreError, Result};
+use rcommander_rename::{
+    Candidate, ExecutionFailure, ExecutionOutcome, ItemState, RecoveryIssue, RenamePlan,
+};
 
+use crate::batch_rename_dialog::BatchRenameDialog;
 use crate::clipboard::copy_to_clipboard;
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
 use crate::confirm_dialog::ConfirmDialog;
@@ -26,8 +31,8 @@ use crate::delete_dialog::{DeleteDialog, DeleteTarget};
 use crate::geometry;
 use crate::info::FileInfo;
 use crate::input::{
-    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput, PointerEvent,
-    PointerKind,
+    BatchRenameInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput,
+    PointerEvent, PointerKind,
 };
 use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
@@ -251,6 +256,38 @@ impl DeleteRequest {
     }
 }
 
+/// A validated batch rename plan waiting for the event loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchRenameRequest {
+    /// Panel whose entries are being renamed.
+    pub panel: PanelId,
+    /// Directory containing the entries.
+    pub directory: PathBuf,
+    /// Validated two-phase plan.
+    pub plan: RenamePlan,
+}
+
+/// A request to undo the last recorded batch rename.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchUndoRequest {
+    /// Directory where the batch was executed.
+    pub directory: PathBuf,
+    /// Original → target pairs recorded after the successful batch.
+    pub changes: Vec<BatchRenameChange>,
+}
+
+impl From<&BatchRenameRecord> for BatchUndoRequest {
+    fn from(record: &BatchRenameRecord) -> Self {
+        Self {
+            directory: record.directory.clone(),
+            changes: record.changes.clone(),
+        }
+    }
+}
+
+/// Result handed back from the event loop for a pending undo.
+pub type UndoOutcome = std::result::Result<ExecutionOutcome, String>;
+
 impl RenameRequest {
     /// Target path next to the source.
     #[must_use]
@@ -338,10 +375,13 @@ pub struct App {
     delete_dialog: Option<DeleteDialog>,
     pending_delete: Option<DeleteRequest>,
     rename_dialog: Option<RenameDialog>,
+    batch_rename_dialog: Option<BatchRenameDialog>,
     copy_dialog: Option<CopyDialog>,
     link_dialog: Option<LinkDialog>,
     permission_dialog: Option<PermissionDialog>,
     pending_rename: Option<RenameRequest>,
+    pending_batch_rename: Option<BatchRenameRequest>,
+    pending_undo: Option<BatchUndoRequest>,
     pending_copy: Option<CopyRequest>,
     pending_move: Option<MoveRequest>,
     pending_link: Option<LinkRequest>,
@@ -408,10 +448,13 @@ impl App {
             delete_dialog: None,
             pending_delete: None,
             rename_dialog: None,
+            batch_rename_dialog: None,
             copy_dialog: None,
             link_dialog: None,
             permission_dialog: None,
             pending_rename: None,
+            pending_batch_rename: None,
+            pending_undo: None,
             pending_copy: None,
             pending_move: None,
             pending_link: None,
@@ -581,6 +624,30 @@ impl App {
     #[must_use]
     pub fn rename_dialog_open(&self) -> bool {
         self.rename_dialog.is_some()
+    }
+
+    /// Open batch rename dialog, if any (features 051–072).
+    #[must_use]
+    pub fn batch_rename_dialog(&self) -> Option<&BatchRenameDialog> {
+        self.batch_rename_dialog.as_ref()
+    }
+
+    /// True while the batch rename dialog owns the keyboard.
+    #[must_use]
+    pub fn batch_rename_dialog_open(&self) -> bool {
+        self.batch_rename_dialog.is_some()
+    }
+
+    /// Takes the pending batch rename request for the event loop.
+    #[must_use]
+    pub fn take_batch_rename_request(&mut self) -> Option<BatchRenameRequest> {
+        self.pending_batch_rename.take()
+    }
+
+    /// Takes the pending undo request for the event loop.
+    #[must_use]
+    pub fn take_undo_request(&mut self) -> Option<BatchUndoRequest> {
+        self.pending_undo.take()
     }
 
     /// Open replacement confirmation, if any.
@@ -960,6 +1027,13 @@ impl App {
             return;
         }
 
+        if self.batch_rename_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_batch_rename_dialog();
+            }
+            return;
+        }
+
         match action {
             Action::SwitchPanel => self.switch_panel(),
             Action::MoveUp => self.move_active(Motion::Up),
@@ -992,6 +1066,8 @@ impl App {
             Action::CreateFile => self.open_create_dialog(CreateKind::File),
             Action::CreateDirectory => self.open_create_dialog(CreateKind::Directory),
             Action::Rename => self.open_rename_dialog(),
+            Action::BatchRename => self.open_batch_rename_dialog(),
+            Action::Undo => self.start_undo(),
             Action::Copy => self.open_copy_dialog(Action::Copy),
             Action::CopyName => self.open_copy_dialog(Action::CopyName),
             Action::CopyPath => self.open_copy_dialog(Action::CopyPath),
@@ -1296,6 +1372,182 @@ impl App {
         self.pending_rename = None;
         self.rename_confirm = None;
         self.notice = None;
+    }
+
+    fn open_batch_rename_dialog(&mut self) {
+        let panel = self.active_panel;
+        let show_hidden = self.show_hidden;
+        let Some(directory) = self.panels[panel.index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            self.set_notice("The active panel has no directory to batch rename in.");
+            return;
+        };
+
+        let panel_view = &self.panels[panel.index()];
+        let existing: Vec<OsString> = panel_view
+            .entries()
+            .iter()
+            .filter_map(|entry| entry.path.file_name().map(OsStr::to_os_string))
+            .collect();
+
+        let mut candidates = Vec::new();
+        if panel_view.marked_count() > 0 {
+            for entry in panel_view.visible_entries(show_hidden) {
+                if panel_view.is_marked(&entry.path) {
+                    if let Some(name) = entry.path.file_name() {
+                        candidates.push(Candidate::new(name.to_os_string(), entry.modified));
+                    }
+                }
+            }
+        } else if let Some(entry) = panel_view.current_entry(show_hidden) {
+            if let Some(name) = entry.path.file_name() {
+                candidates.push(Candidate::new(name.to_os_string(), entry.modified));
+            }
+        }
+
+        if candidates.is_empty() {
+            self.set_notice("There is no entry to batch rename.");
+            return;
+        }
+
+        self.batch_rename_dialog = Some(BatchRenameDialog::new(directory, candidates, existing));
+        self.pending_batch_rename = None;
+        self.notice = None;
+    }
+
+    fn cancel_batch_rename_dialog(&mut self) {
+        self.batch_rename_dialog = None;
+        self.pending_batch_rename = None;
+        self.notice = Some("Batch rename cancelled; nothing was changed.".to_owned());
+    }
+
+    /// Applies one batch rename dialog keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap. In list mode Enter validates the live preview
+    /// and creates the exact plan request for the event loop; in a parameter
+    /// or menu submode the same key confirms that submode.
+    pub fn handle_batch_rename_input(&mut self, input: BatchRenameInput) -> bool {
+        let Some(dialog) = self.batch_rename_dialog.as_ref() else {
+            return false;
+        };
+        if self.pending_batch_rename.is_some() {
+            return true;
+        }
+        let list_mode = dialog.is_list_mode();
+
+        match input {
+            BatchRenameInput::Cancel if list_mode => self.cancel_batch_rename_dialog(),
+            BatchRenameInput::Confirm if list_mode => self.submit_batch_rename(),
+            _ => {
+                if let Some(dialog) = self.batch_rename_dialog.as_mut() {
+                    dialog.handle_input(input);
+                }
+            }
+        }
+
+        true
+    }
+
+    fn submit_batch_rename(&mut self) {
+        let Some(dialog) = self.batch_rename_dialog.as_mut() else {
+            return;
+        };
+        let plan = match dialog.confirm_plan() {
+            Ok(plan) => plan,
+            Err(_) => return,
+        };
+        let directory = dialog.directory().to_path_buf();
+        self.pending_batch_rename = Some(BatchRenameRequest {
+            panel: self.active_panel,
+            directory,
+            plan,
+        });
+        self.notice = None;
+    }
+
+    /// Applies the execution outcome of a pending batch rename.
+    ///
+    /// Success closes the dialog, stores the batch in the undo journal and
+    /// reloads the panel. Failure closes the dialog as well, clears any stale
+    /// undo record, reloads the panel and reports every entry's exact state.
+    pub fn finish_batch_rename(&mut self, request: &BatchRenameRequest, outcome: ExecutionOutcome) {
+        self.pending_batch_rename = None;
+        self.batch_rename_dialog = None;
+        self.panels[request.panel.index()].request_reload();
+
+        match outcome {
+            ExecutionOutcome::Completed { changes } => {
+                let count = changes.len();
+                let recorded = changes
+                    .into_iter()
+                    .map(|change| BatchRenameChange {
+                        original: change.original,
+                        target: change.target,
+                    })
+                    .collect();
+                self.journal
+                    .record_batch_rename(request.directory.clone(), recorded);
+                self.notice = Some(format!(
+                    "Renamed {count} entries. Undo with the undo shortcut."
+                ));
+            }
+            ExecutionOutcome::Failed {
+                failure,
+                recovery,
+                items,
+            } => {
+                self.journal.clear();
+                self.notice = Some(format!(
+                    "Batch rename failed: {}",
+                    format_batch_failure(&failure, &recovery, &items)
+                ));
+            }
+        }
+    }
+
+    fn start_undo(&mut self) {
+        let Some(record) = self.journal.batch_rename() else {
+            self.set_notice("Undo is not available.");
+            return;
+        };
+        self.pending_undo = Some(BatchUndoRequest::from(record));
+        self.notice = None;
+    }
+
+    /// Applies the backend result of a pending undo.
+    ///
+    /// A successful undo clears the journal and reloads both panels. A refusal
+    /// before any filesystem change (for example a collision with an unrelated
+    /// entry) keeps the journal so the user can retry after removing the
+    /// blocker. An execution failure reports the exact state and clears the
+    /// journal because the directory is now partially changed.
+    pub fn finish_undo(&mut self, _request: &BatchUndoRequest, result: UndoOutcome) {
+        self.pending_undo = None;
+        match result {
+            Ok(ExecutionOutcome::Completed { changes }) => {
+                self.journal.clear();
+                self.refresh_panels();
+                self.notice = Some(format!("Undid {} renames.", changes.len()));
+            }
+            Ok(ExecutionOutcome::Failed {
+                failure,
+                recovery,
+                items,
+            }) => {
+                self.journal.clear();
+                self.refresh_panels();
+                self.notice = Some(format!(
+                    "Undo failed: {}",
+                    format_batch_failure(&failure, &recovery, &items)
+                ));
+            }
+            Err(message) => {
+                self.set_notice(format!("Undo refused: {message}. Nothing was changed."));
+            }
+        }
     }
 
     fn open_copy_dialog(&mut self, action: Action) {
@@ -2149,6 +2401,7 @@ impl App {
 
         match result {
             Ok(count) => {
+                self.journal.clear();
                 let notice = match request.targets.as_slice() {
                     [only] => format!("Permanently deleted {}.", only.path.display()),
                     _ => format!("Permanently deleted {count} items."),
@@ -2173,6 +2426,7 @@ impl App {
             || self.create_dialog.is_some()
             || self.delete_dialog.is_some()
             || self.rename_dialog.is_some()
+            || self.batch_rename_dialog.is_some()
             || self.copy_dialog.is_some()
             || self.link_dialog.is_some()
             || self.permission_dialog.is_some()
@@ -2264,6 +2518,7 @@ impl App {
             || self.create_dialog.is_some()
             || self.delete_dialog.is_some()
             || self.rename_dialog.is_some()
+            || self.batch_rename_dialog.is_some()
             || self.copy_dialog.is_some()
             || self.link_dialog.is_some()
             || self.permission_dialog.is_some()
@@ -2631,6 +2886,36 @@ impl App {
     pub fn clear_notice(&mut self) {
         self.notice = None;
     }
+}
+
+/// Formats the exact result of a failed batch rename or undo execution.
+fn format_batch_failure(
+    failure: &ExecutionFailure,
+    recovery: &[RecoveryIssue],
+    items: &[ItemState],
+) -> String {
+    let mut message = failure.to_string();
+    if !recovery.is_empty() {
+        message.push_str(" Recovery problems:");
+        for issue in recovery {
+            message.push_str(&format!(" {issue};"));
+        }
+    }
+    message.push_str(" State:");
+    for item in items {
+        message.push_str(&format!(
+            " \"{}\" -> \"{}\" is now \"{}\" ({});",
+            item.original,
+            item.target,
+            item.current,
+            if item.restored {
+                "restored"
+            } else {
+                "not restored"
+            }
+        ));
+    }
+    message
 }
 
 /// User-facing reason for a failed creation.

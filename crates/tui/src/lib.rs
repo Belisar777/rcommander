@@ -31,6 +31,7 @@ use rcommander_core::{CoreError, FileBackend};
 use thiserror::Error;
 
 pub mod app;
+pub mod batch_rename_dialog;
 pub mod clipboard;
 pub mod columns;
 pub mod config_dialog;
@@ -52,10 +53,11 @@ pub mod theme;
 pub mod ui;
 
 pub use app::{
-    App, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory, LinkConfirmation,
-    LinkRequest, MoveRequest, OpenKind, OpenRequest, PermissionChange, PermissionRequest,
-    RenameRequest, ShellOptions,
+    App, BatchRenameRequest, BatchUndoRequest, CopyRequest, CreateRequest, DeleteRequest,
+    FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest,
+    PermissionChange, PermissionRequest, RenameRequest, ShellOptions, UndoOutcome,
 };
+pub use batch_rename_dialog::{BatchRenameDialog, RuleKind};
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use confirm_dialog::ConfirmDialog;
 pub use copy_dialog::CopyDialog;
@@ -64,8 +66,8 @@ pub use delete_dialog::{DeleteDialog, DeleteTarget};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{
-    ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput, PointerEvent,
-    PointerKind,
+    BatchRenameInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput,
+    PointerEvent, PointerKind,
 };
 pub use link_dialog::{LinkDialog, LinkField, LinkKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
@@ -170,6 +172,8 @@ fn event_loop(
     loop {
         run_pending_create(&mut app, backend);
         run_pending_rename(&mut app, backend);
+        run_pending_batch_rename(&mut app, backend);
+        run_pending_undo(&mut app, backend);
         run_pending_copy(&mut app, backend);
         run_pending_move(&mut app, backend);
         run_pending_delete(&mut app, backend);
@@ -268,6 +272,13 @@ fn event_loop(
                     continue;
                 }
 
+                if app.batch_rename_dialog_open() {
+                    if let Some(input) = input::batch_rename_input(key) {
+                        app.handle_batch_rename_input(input);
+                    }
+                    continue;
+                }
+
                 if let Some(chord) = input::chord_for(key) {
                     if let Some(action) = keymap.action_for(&chord) {
                         app.handle_action(action);
@@ -308,6 +319,72 @@ fn run_pending_rename(app: &mut App, backend: &dyn FileBackend) {
 
     let result = backend.rename(&request.source, &request.new_name, request.replace);
     app.finish_rename(&request, result);
+}
+
+/// Executes a validated batch rename plan through the backend.
+fn run_pending_batch_rename(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_batch_rename_request() else {
+        return;
+    };
+
+    let outcome = rcommander_rename::execute_plan(
+        &request.directory,
+        &request.plan,
+        |source, name, replace| backend.rename(source, name, replace).map(|_| ()),
+    );
+    app.finish_batch_rename(&request, outcome);
+}
+
+/// Plans and executes the undo of the last recorded batch rename.
+///
+/// The current directory listing is read first so an unrelated entry that
+/// took an original name blocks the undo with its exact path instead of being
+/// overwritten.
+fn run_pending_undo(app: &mut App, backend: &dyn FileBackend) {
+    let Some(request) = app.take_undo_request() else {
+        return;
+    };
+
+    let entries = match backend.list(&request.directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            app.finish_undo(
+                &request,
+                Err(format!(
+                    "cannot read {}: {error}",
+                    request.directory.display()
+                )),
+            );
+            return;
+        }
+    };
+    let existing: Vec<std::ffi::OsString> = entries.into_iter().map(|entry| entry.name).collect();
+    let changes: Vec<rcommander_rename::RenameChange> = request
+        .changes
+        .iter()
+        .map(|change| rcommander_rename::RenameChange {
+            original: change.original.clone(),
+            target: change.target.clone(),
+        })
+        .collect();
+    let plan = match rcommander_rename::build_undo_plan(&existing, &changes) {
+        Ok(plan) => plan,
+        Err(error) => {
+            let message = match &error {
+                rcommander_rename::PlanError::Collision { target, .. } => {
+                    format!("{error} ({})", request.directory.join(target).display())
+                }
+                _ => error.to_string(),
+            };
+            app.finish_undo(&request, Err(message));
+            return;
+        }
+    };
+    let outcome =
+        rcommander_rename::execute_plan(&request.directory, &plan, |source, name, replace| {
+            backend.rename(source, name, replace).map(|_| ())
+        });
+    app.finish_undo(&request, Ok(outcome));
 }
 
 /// Performs a validated copy request and reports the result back.
@@ -1287,5 +1364,266 @@ mod tests {
 
         assert!(!app.link_dialog_open());
         assert_eq!(std::fs::read_dir(temp.path()).expect("listing").count(), 0);
+    }
+
+    fn mark_entry(app: &mut App, name: &str) {
+        let index = app
+            .panel(panel::PanelId::Left)
+            .entries()
+            .iter()
+            .position(|entry| entry.name == name)
+            .unwrap_or_else(|| panic!("entry {name} not listed"));
+        app.panel_mut(panel::PanelId::Left).set_cursor(index, true);
+        app.panel_mut(panel::PanelId::Left).toggle_mark(true);
+    }
+
+    fn batch_add_rule(app: &mut App, menu_down: usize, text: Option<&str>) {
+        app.handle_batch_rename_input(BatchRenameInput::Char('a'));
+        for _ in 0..menu_down {
+            app.handle_batch_rename_input(BatchRenameInput::Down);
+        }
+        app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        if let Some(text) = text {
+            for character in text.chars() {
+                app.handle_batch_rename_input(BatchRenameInput::Char(character));
+            }
+            app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        }
+    }
+
+    #[test]
+    fn pending_batch_rename_executes_scenario_four_and_undo_restores_names() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let first = temp.path().join("Žlutá fotka 1.jpg");
+        let second = temp.path().join("Žlutá fotka 2.jpg");
+        std::fs::write(&first, b"one").expect("first");
+        std::fs::write(&second, b"two").expect("second");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        mark_entry(&mut app, "Žlutá fotka 1.jpg");
+        mark_entry(&mut app, "Žlutá fotka 2.jpg");
+
+        app.handle_action(rcommander_config::Action::BatchRename);
+        assert!(app.batch_rename_dialog_open());
+        assert_eq!(
+            app.batch_rename_dialog()
+                .map(BatchRenameDialog::candidate_count),
+            Some(2)
+        );
+        // Strip diacritics (7), spaces to hyphens (8), prefix (0).
+        batch_add_rule(&mut app, 7, None);
+        batch_add_rule(&mut app, 8, None);
+        batch_add_rule(&mut app, 0, Some("web_"));
+        let preview = app
+            .batch_rename_dialog()
+            .expect("dialog")
+            .preview()
+            .expect("preview");
+        assert_eq!(
+            preview
+                .entries
+                .iter()
+                .map(|entry| entry.target.as_str())
+                .collect::<Vec<_>>(),
+            vec!["web_Zluta-fotka-1.jpg", "web_Zluta-fotka-2.jpg"]
+        );
+
+        app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        run_pending_batch_rename(&mut app, &backend);
+
+        assert!(!app.batch_rename_dialog_open());
+        assert!(!first.exists() && !second.exists());
+        assert_eq!(
+            std::fs::read(temp.path().join("web_Zluta-fotka-1.jpg")).expect("read"),
+            b"one"
+        );
+        assert_eq!(
+            std::fs::read(temp.path().join("web_Zluta-fotka-2.jpg")).expect("read"),
+            b"two"
+        );
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Renamed 2 entries")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        load_pending_listings(&mut app, &backend);
+        app.handle_action(rcommander_config::Action::Undo);
+        run_pending_undo(&mut app, &backend);
+
+        assert_eq!(std::fs::read(&first).expect("first restored"), b"one");
+        assert_eq!(std::fs::read(&second).expect("second restored"), b"two");
+        assert!(!temp.path().join("web_Zluta-fotka-1.jpg").exists());
+        assert!(!temp.path().join("web_Zluta-fotka-2.jpg").exists());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Undid 2 renames")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        app.handle_action(rcommander_config::Action::Undo);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Undo is not available")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.take_undo_request().is_none());
+    }
+
+    #[test]
+    fn batch_rename_dialog_blocks_colliding_targets() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let a = temp.path().join("a.txt");
+        let b = temp.path().join("b.txt");
+        std::fs::write(&a, b"a").expect("a");
+        std::fs::write(&b, b"b").expect("b");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "a.txt");
+
+        app.handle_action(rcommander_config::Action::BatchRename);
+        // Replace substring (menu index 3): a=>b turns a.txt into b.txt.
+        batch_add_rule(&mut app, 3, Some("a=>b"));
+        assert!(
+            app.batch_rename_dialog()
+                .expect("dialog")
+                .preview()
+                .is_err()
+        );
+
+        app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        run_pending_batch_rename(&mut app, &backend);
+
+        assert!(app.batch_rename_dialog_open(), "dialog must stay open");
+        assert!(
+            app.batch_rename_dialog()
+                .and_then(BatchRenameDialog::error)
+                .is_some_and(|error| error.contains("already exists")),
+            "error: {:?}",
+            app.batch_rename_dialog().and_then(BatchRenameDialog::error)
+        );
+        assert!(app.take_batch_rename_request().is_none());
+        assert_eq!(std::fs::read(&a).expect("a"), b"a");
+        assert_eq!(std::fs::read(&b).expect("b"), b"b");
+    }
+
+    #[test]
+    fn undo_collision_is_refused_with_the_exact_path_and_can_be_retried() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let original = temp.path().join("a.txt");
+        std::fs::write(&original, b"payload").expect("original");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "a.txt");
+
+        app.handle_action(rcommander_config::Action::BatchRename);
+        batch_add_rule(&mut app, 0, Some("x_"));
+        app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        run_pending_batch_rename(&mut app, &backend);
+        assert!(temp.path().join("x_a.txt").exists());
+
+        // An unrelated entry takes the original name before Undo.
+        std::fs::write(&original, b"blocker").expect("blocker");
+        app.handle_action(rcommander_config::Action::Undo);
+        run_pending_undo(&mut app, &backend);
+
+        let blocked_path = original.display().to_string();
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Undo refused")
+                    && notice.contains("already exists")
+                    && notice.contains(&blocked_path)
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(std::fs::read(&original).expect("blocker"), b"blocker");
+        assert_eq!(
+            std::fs::read(temp.path().join("x_a.txt")).expect("renamed"),
+            b"payload"
+        );
+
+        std::fs::remove_file(&original).expect("remove blocker");
+        app.handle_action(rcommander_config::Action::Undo);
+        run_pending_undo(&mut app, &backend);
+
+        assert_eq!(std::fs::read(&original).expect("restored"), b"payload");
+        assert!(!temp.path().join("x_a.txt").exists());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Undid 1 renames")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn batch_rename_failure_rolls_back_and_reports_exact_state() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("a.txt");
+        let target = temp.path().join("x_a.txt");
+        std::fs::write(&source, b"original").expect("source");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "a.txt");
+
+        app.handle_action(rcommander_config::Action::BatchRename);
+        batch_add_rule(&mut app, 0, Some("x_"));
+        app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        // A concurrent file appears at the planned target before execution.
+        std::fs::write(&target, b"appeared").expect("target");
+        run_pending_batch_rename(&mut app, &backend);
+
+        assert!(!app.batch_rename_dialog_open());
+        let notice = app.notice().expect("failure notice");
+        assert!(notice.contains("Batch rename failed"), "notice: {notice}");
+        assert!(notice.contains("File exists"), "notice: {notice}");
+        assert!(
+            notice.contains("is now \"a.txt\" (restored)"),
+            "notice: {notice}"
+        );
+        assert_eq!(std::fs::read(&source).expect("restored"), b"original");
+        assert_eq!(std::fs::read(&target).expect("untouched"), b"appeared");
+
+        app.handle_action(rcommander_config::Action::Undo);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Undo is not available")),
+            "a failed batch must not leave a stale undo record: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn permanent_delete_clears_batch_undo() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        std::fs::write(temp.path().join("a.txt"), b"data").expect("file");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "a.txt");
+
+        app.handle_action(rcommander_config::Action::BatchRename);
+        batch_add_rule(&mut app, 0, Some("x_"));
+        app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        run_pending_batch_rename(&mut app, &backend);
+        load_pending_listings(&mut app, &backend);
+
+        select_entry(&mut app, "x_a.txt");
+        app.handle_action(rcommander_config::Action::Delete);
+        app.handle_delete_input(FilterInput::Confirm);
+        run_pending_delete(&mut app, &backend);
+        assert!(!temp.path().join("x_a.txt").exists());
+
+        app.handle_action(rcommander_config::Action::Undo);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Undo is not available")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.take_undo_request().is_none());
     }
 }

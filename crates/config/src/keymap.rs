@@ -321,6 +321,12 @@ pub enum Action {
     CreateDirectory,
     /// Rename the selected entry (feature 025).
     Rename,
+    /// Open the batch rename dialog for marked or current entries
+    /// (features 051–057, 059–065, 070, 072).
+    BatchRename,
+    /// Undo the last undoable operation such as a batch rename
+    /// (features 050, 071).
+    Undo,
     /// Copy the selected entry (feature 023).
     Copy,
     /// Copy the name of the selected entry to the clipboard (feature 037).
@@ -375,6 +381,8 @@ impl fmt::Display for Action {
             Self::CreateFile => "create file",
             Self::CreateDirectory => "create directory",
             Self::Rename => "rename",
+            Self::BatchRename => "batch rename",
+            Self::Undo => "undo",
             Self::Copy => "copy",
             Self::CopyName => "copy name",
             Self::CopyPath => "copy path",
@@ -580,6 +588,21 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('r')),
                 action: Action::Rename,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: true,
+                        alt: false,
+                        shift: true,
+                    },
+                    Key::Char('r'),
+                ),
+                action: Action::BatchRename,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::CTRL, Key::Char('z')),
+                action: Action::Undo,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('d')),
@@ -1012,6 +1035,11 @@ mod tests {
             Some(Action::ConfigDialog)
         );
         assert_eq!(keymap.action_for(&chord("Ctrl+R")), Some(Action::Rename));
+        assert_eq!(
+            keymap.action_for(&chord("Ctrl+Shift+R")),
+            Some(Action::BatchRename)
+        );
+        assert_eq!(keymap.action_for(&chord("Ctrl+Z")), Some(Action::Undo));
         assert_eq!(keymap.action_for(&chord("Alt+D")), Some(Action::Copy));
         assert_eq!(keymap.action_for(&chord("Alt+P")), Some(Action::Move));
         assert_eq!(keymap.action_for(&chord("Delete")), Some(Action::Delete));
@@ -1078,7 +1106,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 35);
+        assert_eq!(keymap.bindings().len(), 37);
     }
 
     #[test]
