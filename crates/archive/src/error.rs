@@ -35,6 +35,18 @@ pub enum ArchiveError {
     /// An extracted or created item would exceed configured limits.
     #[error("limit exceeded: {message}")]
     LimitError { message: String },
+
+    /// External program not found
+    #[error("external program not found: {program}")]
+    ExternalProgramNotFound { program: String },
+
+    /// External program extraction failed
+    #[error("external program extraction failed: {program}: {message}")]
+    ExtractionFailed { program: String, message: String },
+
+    /// External program creation failed
+    #[error("external program creation failed: {program}: {message}")]
+    CreationFailed { program: String, message: String },
 }
 
 impl ArchiveError {

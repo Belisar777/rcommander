@@ -14,6 +14,7 @@ use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
 use std::os::unix::ffi::OsStrExt;
+use std::process::Command;
 
 use crate::error::{ArchiveError, Result};
 use zip::ZipArchive;
@@ -121,7 +122,7 @@ pub fn extract_zip_archive(
     for i in 0..zip.len() {
         // Get the file name for this entry.
         let raw_name = zip.file_names().nth(i).transpose().unwrap_or_default();
-        let file_name = raw_name.map(|s| s.as_ref().to_owned()).unwrap_or_default();
+        let file_name = raw_name.map(|s| s.to_string()).unwrap_or_default();
 
         // Get the ZipFile for this entry (mutable borrow returns new ZipFile each time).
         let mut zip_file = zip.by_index(i).map_err(|error| ArchiveError::io(archive_path, error.into()))?;
@@ -287,4 +288,150 @@ pub fn zip_entry_size(archive_path: &Path, entry_index: usize) -> Result<u64> {
     })?;
     let entry = zip.by_index(entry_index).map_err(|error| ArchiveError::io(archive_path, error.into()))?;
     Ok(entry.size())
+}
+
+/// Check if 7-Zip is available.
+pub fn seven_z_available() -> bool {
+    let output = Command::new("7z")
+        .args(&["t"])
+        .output();
+    output.map(|o| o.status.success()).unwrap_or(false)
+}
+
+/// Check if UNRAR is available.
+pub fn unrar_available() -> bool {
+    let output = Command::new("unrar")
+        .args(&["t"])
+        .output();
+    output.map(|o| o.status.success()).unwrap_or(false)
+}
+
+/// Extract an archive using 7-Zip command-line tool.
+pub fn extract_7z_archive(
+    archive_path: &Path,
+    target_dir: &Path,
+    options: &ExtractionOptions,
+) -> Result<ExtractionReport> {
+    if !seven_z_available() {
+        return Err(ArchiveError::ExternalProgramNotFound {
+            program: "7z".to_owned(),
+        });
+    }
+    
+    let _ = std::fs::create_dir_all(target_dir);
+    
+    let status = Command::new("7z")
+        .args(&["x", archive_path.to_str().unwrap_or(""), "-o", target_dir.to_str().unwrap_or(""), "-y"])
+        .status()
+        .map_err(|e| ArchiveError::ExtractionFailed {
+            program: "7z".to_owned(),
+            message: format!("Failed to run 7z: {}", e),
+        })?;
+    
+    if status.success() {
+        let mut report = ExtractionReport::default();
+        report.extracted = 1;
+        report.truncated = false;
+        Ok(report)
+    } else {
+        Err(ArchiveError::ExtractionFailed {
+            program: "7z".to_owned(),
+            message: "7z extraction failed".to_owned(),
+        })
+    }
+}
+
+/// Extract an archive using RAR command-line tool.
+pub fn extract_rar_archive(
+    archive_path: &Path,
+    target_dir: &Path,
+    options: &ExtractionOptions,
+) -> Result<ExtractionReport> {
+    if !unrar_available() {
+        return Err(ArchiveError::ExternalProgramNotFound {
+            program: "unrar".to_owned(),
+        });
+    }
+    
+    let _ = std::fs::create_dir_all(target_dir);
+    
+    let status = Command::new("unrar")
+        .args(&["x", "-inul", archive_path.to_str().unwrap_or(""), target_dir.to_str().unwrap_or(""), "-y"])
+        .status()
+        .map_err(|e| ArchiveError::ExtractionFailed {
+            program: "unrar".to_owned(),
+            message: format!("Failed to run unrar: {}", e),
+        })?;
+    
+    if status.success() {
+        let mut report = ExtractionReport::default();
+        report.extracted = 1;
+        report.truncated = false;
+        Ok(report)
+    } else {
+        Err(ArchiveError::ExtractionFailed {
+            program: "unrar".to_owned(),
+            message: "unrar extraction failed".to_owned(),
+        })
+    }
+}
+
+/// Create a 7z archive.
+pub fn create_7z_archive(
+    source_dir: &Path,
+    archive_path: &Path,
+    options: &ExtractionOptions,
+) -> Result<()> {
+    if !seven_z_available() {
+        return Err(ArchiveError::ExternalProgramNotFound {
+            program: "7z".to_owned(),
+        });
+    }
+    
+    let status = Command::new("7z")
+        .args(&["a", "-t7z", archive_path.to_str().unwrap_or(""), source_dir.to_str().unwrap_or("")])
+        .status()
+        .map_err(|e| ArchiveError::ExtractionFailed {
+            program: "7z".to_owned(),
+            message: format!("Failed to create 7z archive: {}", e),
+        })?;
+    
+    if status.success() {
+        Ok(())
+    } else {
+        Err(ArchiveError::ExtractionFailed {
+            program: "7z".to_owned(),
+            message: "7z archive creation failed".to_owned(),
+        })
+    }
+}
+
+/// Create a RAR archive.
+pub fn create_rar_archive(
+    source_dir: &Path,
+    archive_path: &Path,
+    options: &ExtractionOptions,
+) -> Result<()> {
+    if !unrar_available() {
+        return Err(ArchiveError::ExternalProgramNotFound {
+            program: "unrar".to_owned(),
+        });
+    }
+    
+    let status = Command::new("rar")
+        .args(&["a", archive_path.to_str().unwrap_or(""), source_dir.to_str().unwrap_or("")])
+        .status()
+        .map_err(|e| ArchiveError::ExtractionFailed {
+            program: "rar".to_owned(),
+            message: format!("Failed to create RAR archive: {}", e),
+        })?;
+    
+    if status.success() {
+        Ok(())
+    } else {
+        Err(ArchiveError::ExtractionFailed {
+            program: "rar".to_owned(),
+            message: "RAR archive creation failed".to_owned(),
+        })
+    }
 }
