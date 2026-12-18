@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 1 hotová, etapa 2 běží — konfigurace, TUI a lokální soubory
+## Stav: etapa 3 hotová — konfigurace, TUI, lokální soubory a hromadné přejmenování
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -59,11 +59,21 @@ odkazy (E2-T09):
 - otevírání souborů (`Enter`) přes systémovou asociaci `gio open`, explicitní
   otevření v nakonfigurovaném externím editoru (`Ctrl+E`) a potvrzené spuštění
   spustitelného souboru (`Alt+Enter`): vše jako program + argumenty bez
-  shellu, spustitelný soubor se Enterem nespustí automaticky.
+  shellu, spustitelný soubor se Enterem nespustí automaticky;
+- chytré hromadné přejmenování v etapě 3 (funkce 051–057, 059–065, 070–072):
+  `Ctrl+Shift+R` otevře dialog nad označenými položkami (jinak nad aktuální)
+  s pravidly prefix, suffix, číslování se začátkem a šířkou, nahrazení a
+  odstranění podřetězce, malá/velká písmena, odstranění diakritiky, mezery →
+  pomlčky, odstranění nežádoucích znaků, změna přípony a datum z času změny
+  v explicitním UTC formátu. Pravidla se řetězí v zadaném pořadí, živý náhled
+  ukazuje starý → nový název, kolize/duplicity/neplatné názvy potvrzení
+  zablokují. Provedení používá dočasné názvy a nikdy nepřepisuje; úspěšnou
+  dávku lze vrátit pomocí `Ctrl+Z` (Undo), dokud ji nenahradí jiná operace
+  nebo trvalé mazání.
 
-Co zatím **není** implementované: archivy, náhledy, vyhledávání, hromadné
-přejmenování, přenosy na pozadí, ukládání změn z konfiguračního dialogu do
-souboru a další úkoly následujících etap.
+Co zatím **není** implementované: archivy, náhledy, vyhledávání, přenosy na
+pozadí, ukládání změn z konfiguračního dialogu do souboru a další úkoly
+následujících etap.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 
@@ -75,7 +85,8 @@ Co v projektu existuje:
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001, 002, 003, 004, 005, 006, 007, 008, 009,
-  010, 012, 013, 016, 020, 022, 023–027, 030, 032, 033–036, 041, 042, 049, 164)
+  010, 012, 013, 016, 020, 022, 023–027, 030, 032, 033–036, 041, 042, 049,
+  051–057, 059–065, 070–072, 164)
   s testy
   vykreslení přes `TestBackend` a korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
@@ -112,7 +123,7 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny testy v etapách 0–2 běží offline a nepoužívají skutečné uživatelské
+Všechny testy v etapách 0–3 běží offline a nepoužívají skutečné uživatelské
 adresáře; mutující testy pracují v `tempfile` adresáři. Testy přesunu mezi
 souborovými systémy používají `/dev/shm` jen tehdy, je-li to samostatný
 souborový systém, jinak se přeskočí. Vykreslení TUI se testuje přes
@@ -121,7 +132,8 @@ souborový systém, jinak se přeskočí. Vykreslení TUI se testuje přes
 ## Konfigurace
 
 Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
-Komentovaný příklad je [`config.example.toml`](config.example.toml).
+Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové vazby
+`batch_rename` (`Ctrl+Shift+R`) a `undo` (`Ctrl+Z`) jsou v příkladu uvedené.
 
 Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
 včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty

@@ -104,8 +104,10 @@ Queued -> Running -> Completed
 ```
 
 - `Paused`/`Running` musí být dosažitelné z UI bez blokování render smyčky.
-- Undo journal existuje jen pro vratné operace (přejmenování, kopírování);
-  trvalé mazání Undo nemá (funkce 050).
+- Undo journal existuje jen pro vratné operace; u hromadného přejmenování drží
+  poslední úspěšnou dávku (`directory` + páry původní/cílový název) a provádí
+  ji přes stejný dvoufázový plán (funkce 050, 071). Trvalé mazání Undo nemá a
+  jiná zaznamenaná operace předchozí dávku nahradí.
 - Read-only režim (198) blokuje zápisy ve všech vrstvách včetně archivů a akcí
   spouštěných aplikací; omezení externího shellu pouze oznámí.
 
@@ -257,6 +259,20 @@ název a příznak `allow_dangling`; event loop volá `create_symlink` nebo
 symbolického odkazu otevře potvrzovací dialog s přesnou cestou a odkaz vznikne
 až po potvrzení; `Esc` nic nevytvoří. Úspěch dialog zavře, vyžádá výpis
 a zaměří nový odkaz. Podrobnosti: ADR-030.
+
+Chytré hromadné přejmenování (`Ctrl+Shift+R`, funkce 051–057, 059–065,
+070–072) je v čistém crate `rcommander-rename`: `Rule` převádí jméno podle
+zadaného pořadí, `build_plan` ověří UTF-8, platné názvy, duplicity a kolize
+s existujícími položkami a sestaví plán přes unikátní dočasné názvy, takže
+cyklus A ↔ B i řetěz A → B → C funguje bez přepisu. `execute_plan` volá
+backend vždy s `replace == false`, při chybě obnoví již přesunuté položky
+v opačném pořadí a vrátí přesný stav každé položky. `BatchRenameDialog` drží
+uspořádaný seznam pravidel a živý náhled starý → nový; potvrzení vytvoří
+`BatchRenameRequest`, který event loop provede a úspěch uloží do
+`Journal::record_batch_rename`. `Action::Undo` (`Ctrl+Z`) načte aktuální výpis,
+`build_undo_plan` ověří, že původní jména neobsadil cizí soubor (jinak Undo
+odmítne s přesnou cestou a dávku v journalu ponechá), a teprve potom ji
+provede. Podrobnosti: ADR-032.
 
 Panely načítají skutečný adresář přes `FileBackend`: `Panel` si vyžádá výpis
 a event loop ho předá backendu; výsledek se aplikuje jen tehdy, když cesta

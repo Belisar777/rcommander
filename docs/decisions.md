@@ -984,3 +984,61 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `crates/tui/src/app.rs` testuje `OpenRequest`, Enter na spustitelném
   souboru, Edit a potvrzení/zrušení Run; `crates/config` testuje override
   výchozích vazeb a nové akce.
+
+## ADR-032 — Hromadné přejmenování, dvoufázový plán a Undo dávky
+
+- **Kontext:** Etapa 3 vyžaduje hromadné přejmenování s živým náhledem,
+  řetězením pravidel, detekcí kolizí/duplicit/neplatných názvů, bezpečným
+  provedením včetně cyklů A ↔ B a Undo dávky (funkce 051–057, 059–065,
+  070–072). Funkce 058 (regex) ani 066–069 se neimplementují.
+- **Rozhodnutí:** Logika je oddělená do čistého crate `rcommander-rename` bez
+  terminálu a I/O:
+  - `Rule` pokrývá prefix, suffix, číslování (`start,width`, bez zkrácení
+    delších čísel), nahrazení a odstranění podřetězce, velikost písmen,
+    odstranění diakritiky přes `unicode-normalization` (NFD + explicitní
+    mapování `ł/đ/ø/æ/œ/ß/þ/ð`), mezery → pomlčky, odstranění řídicích a
+    nepřenosných znaků, změnu přípony a datum z času změny v UTC.
+  - Formát data podporuje jen explicitní tokeny `%Y %m %d %H %M %S %%`;
+    neznámý token nebo chybějící čas změny je chyba, ne tiché vynechání.
+    Kalendářní převod je vlastní (bez nové závislosti na `chrono`).
+  - Prefix, suffix, číslo a datum mění jen stem před příponou; nahrazení,
+    odstranění a změny písmen/diakritiky pracují na celém názvu.
+  - `build_plan` přijímá kandidáty (jméno + čas změny) a všechny existující
+    názvy v adresáři. Non-UTF-8 vstup, neplatné názvy (prázdný, `.`, `..`,
+    `/`, NUL, řídicí znaky), duplicity cílových jmen a kolize s existující
+    nebo nezměněnou položkou plán odmítnou. Cíl, který je zdrojem jiné měněné
+    položky, je povolený; každá měněná položka jde vždy přes unikátní
+    `.rcommander-rename-tmp-N` (source → temp → target).
+  - `execute_plan` volá backend vždy s `replace == false`. Při selhání kroku
+    vrátí dokončené kroky v opačném pořadí, pokusí se obnovit všechny
+    dosažitelné položky a vrátí selhaný krok, případné problémy obnovy a
+    přesný stav každé měněné položky (`original`, `target`, `current`,
+    `restored`).
+  - `Journal` nově nese `BatchRenameRecord { directory, changes }`; úspěch
+    dávky jej uloží, selhání nebo trvalé mazání journal vyčistí a nová
+    jednoúčelová operace předchozí dávku nahradí. Undo načte aktuální výpis
+    adresáře, sestaví opačný plán přes `build_undo_plan` a při kolizi s cizí
+    položkou odmítne s přesnou cestou a journal ponechá pro pozdější pokus.
+  - TUI dialog `BatchRenameDialog` je čistý stav: pravidla se přidávají z
+    nabídky, upravují, mažou a řadí (`u`/`j`), náhled se počítá při každém
+    překreslení. `Ctrl+Shift+R` otevře dialog nad označenými položkami
+    seřazenými jako v panelu (jinak nad aktuální); `Ctrl+Z` spustí Undo.
+- **Důvod:** Dvoufázový plán s výhradně `replace == false` chrání data i při
+  souběhu a umožňuje bezpečně řešit výměny názvů. Oddělení čistého enginu od
+  backendu dovoluje testovat všechny chybové stavy bez terminálu. Vlastní UTC
+  formátování nepřidává další závislost a je deterministické v testech.
+- **Důsledky:** Hromadné přejmenování je v etapě 3 synchronní v event loopu
+  (dlouhé operace patří do fronty etapy 7). Non-UTF-8 názvy lze dál
+  přejmenovat jednotlivě přes `Ctrl+R`, ale pravidla hromadné dávky je
+  odmítnou s přesnou položkou. Regrese: `crates/config` získalo akce
+  `BatchRename`/`Undo` a výchozí vazby `Ctrl+Shift+R`/`Ctrl+Z`.
+- **Ověření:** Testy `rcommander-rename` pokrývají každé pravidlo, řetězení,
+  diakritiku včetně scénáře 4, číslování s nulami, datum a chybové vstupy,
+  náhled, cyklus A ↔ B, řetěz A → B → C, kolize, duplicity, neplatné a
+  non-UTF-8 názvy, provedení přes `TempDir`, chybu v první i druhé fázi,
+  částečnou obnovu a Undo. Testy `rcommander-core` ověřují batch record v
+  journalu. Testy `rcommander-tui` ověřují ovládání dialogu, živý náhled,
+  blokování kolizí, provedení scénáře 4 přes `LocalBackend`, Undo včetně
+  kolize a opakování, přesné hlášení stavu po selhání, vymazání journalu po
+  trvalém mazání a vykreslení dialogu. Testy `rcommander-config` ověřují nové
+  akce, vazby a `config.example.toml`.

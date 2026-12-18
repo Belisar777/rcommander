@@ -547,7 +547,103 @@ Po dokončení E2-T13 proběhne regresní ověření etap 0–2, aktualizace
 `PROGRESS.md`, `docs/architecture.md` a release build. Etapa 3 nezačne bez
 výslovného schválení.
 
-## Etapy 3–9
+## Etapa 3 — Přejmenování
 
-Zatím nerozčleněné na úkoly; čekají na dokončení a schválení etapy 2.
+Funkční rozsah: 051–057, 059–065, 070–072 (`SPEC.md` §3.3, §6, §7 scénář 4).
+Funkce 058 (regex v přejmenování) ani 066–069 se neimplementují.
+
+### E3-T01 — Pravidla hromadného přejmenování
+
+- Funkce: 051, 053, 054, 055, 056, 057, 059, 060, 061, 062, 063, 064, 065, 070.
+- Cíl: čistý transformační engine v `crates/rename` aplikuje řetěz pravidel
+  v zadaném pořadí na název a vrací nový název nebo typovanou chybu.
+- Soubory: `crates/rename/src/{lib,rules}.rs`, `Cargo.toml`.
+- Akceptace:
+  - prefix, suffix, číslování se začátkem a šířkou, nahrazení a odstranění
+    podřetězce, malá/velká písmena, odstranění diakritiky, mezery → pomlčky,
+    odstranění nežádoucích znaků, změna přípony a datum z času změny
+    v explicitním formátu;
+  - pravidla se řetězí v zadaném pořadí (změna pořadí změní výsledek);
+  - prázdný podřetězec, neplatný formát data i chybějící čas změny vrátí
+    srozumitelnou chybu, ne tiché ignorování;
+  - testy pokryjí každé pravidlo, řetězení, diakritiku (scénář 4), datum,
+    číslování s nulami a chybové vstupy.
+- Stav: **DONE**.
+
+### E3-T02 — Náhled, kolize, duplicity a plán přes dočasné názvy
+
+- Funkce: 052, 072.
+- Cíl: z kandidátů a seznamu existujících názvů sestavit náhled starý →
+  nový a bezpečný plán; kolize, duplicity, neplatné názvy a non-UTF-8 názvy
+  operaci zablokují.
+- Soubory: `crates/rename/src/{lib,plan}.rs`.
+- Akceptace:
+  - náhled obsahuje každý kandidát, starý i nový název a příznak změny;
+  - cílový název, který patří nezměněné položce nebo existujícímu souboru,
+    je kolize; přesun na jméno jiné měněné položky (včetně cyklu A ↔ B)
+    je povolen pouze přes unikátní dočasné názvy;
+  - duplicity cílových jmen, neplatné názvy (prázdný, `.`, `..`, `/`, NUL)
+    a non-UTF-8 vstup jsou ohlášeny s přesnou položkou a plán je neplatný;
+  - plán obsahuje přesnou sekvenci kroků (`source` → dočasný → cíl) a
+    testy pokryjí cyklus A ↔ B, řetěz A→B→C, sebe-přejmenování, kolizi,
+    duplicitu, neplatný název a nezměněnou položku.
+- Stav: **DONE**.
+
+### E3-T03 — Provedení plánu, obnova při chybě a Undo
+
+- Funkce: 051, 071.
+- Cíl: provést plán přes `FileBackend::rename` bez přepisování; při selhání
+  vrátit již přesunuté položky a přesně popsat stav; uložit Undo dávky.
+- Soubory: `crates/rename/src/{lib,execute}.rs`, `crates/core/src/journal.rs`.
+- Akceptace:
+  - provedení každého kroku používá `replace == false` a chyba backendu
+    nezastaví pokus o obnovu už přesunutých položek;
+  - výsledek selhání obsahuje selhaný krok, příčinu, výsledek obnovy a přesný
+    stav každé položky (původní cesta, aktuální cesta, obnoveno ano/ne);
+  - úspěšné provedení vrátí seznam změn pro Undo; testy s reálným
+    `TempDir` pokryjí úspěch, cyklus A ↔ B, chybu v první i druhé fázi,
+    obnovu a neúplnou obnovu s přesně popsaným stavem.
+- Stav: **DONE**.
+
+### E3-T04 — TUI dialog hromadného přejmenování, preview a Undo
+
+- Funkce: 051, 052, 071, 072.
+- Cíl: dialog pro skládání a řazení pravidel s živým náhledem, potvrzením
+  a akcí Undo; napojení na backend a obnovení panelu.
+- Soubory: `crates/tui/src/{app,batch_rename_dialog,input,lib,ui}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
+- Akceptace:
+  - akce `BatchRename` (`Ctrl+Shift+R`) otevře dialog nad označenými
+    položkami (jinak nad aktuální položkou), ukazuje pravidla v pořadí a
+    živý náhled starý → nový;
+  - přidání, úprava, smazání a změna pořadí pravidla; Enter při neplatném
+    plánu nebo beze změn dialog neopustí a zobrazí důvod;
+  - potvrzení vytvoří požadavek, event loop plán provede přes backend,
+    úspěch zavře dialog, obnoví panel a nabídne Undo (`Ctrl+Z`);
+  - Undo po úspěchu vrátí původní názvy, kolizi při návratu ohlásí s cestou,
+    po trvalém mazání hlásí, že Undo není k dispozici;
+  - testy pokryjí ovládání dialogu, neplatné vstupy, potvrzení, úspěch,
+    selhání, Undo i klávesové mapování a `config.example.toml`.
+- Stav: **DONE**.
+
+### E3-T05 — Akceptační scénář, dokumentace a regresní ověření
+
+- Funkce: 051–057, 059–065, 070–072.
+- Cíl: ověřit scénář 4 ze `SPEC.md`, popsat engine a bezpečnost a projít
+  povinné kontroly celého workspace.
+- Soubory: `docs/{architecture,decisions}.md`, `README.md`, `TASKS.md`,
+  `PROGRESS.md`, testy v `crates/rename` a `crates/tui`.
+- Akceptace:
+  - test se `Žlutá fotka 1.jpg` a `Žlutá fotka 2.jpg` s odstraněním
+    diakritiky, mezerami → pomlčkami a prefixem ověří přesný náhled,
+    zablokování kolizních názvů a Undo obnovující původní názvy;
+  - chování je zdokumentované včetně formátu data (UTC), číslování a Undo;
+  - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+    `cargo clippy --workspace --all-targets -- -D warnings`,
+    `cargo test --workspace` a `cargo build --release` projdou.
+- Stav: **DONE**.
+
+## Etapy 4–9
+
+Zatím nerozčleněné na úkoly; čekají na výslovné schválení etapy 4.
 Rozsah a pořadí určuje `SPEC.md` kapitola 8.
