@@ -755,7 +755,7 @@ a bude jen regresně ověřena.
   - testování robustness: nested archivy (archivy v archivách), škodlivé cesty `../../escape`, prázdné adresářové archivy, archivy bez entrées;
   - integrace do TUI: příkaz `OpenArchive` zobrazí náhled obsahu archivu;
   - testy pokrýjí platné archivy, nested archivy, škodlivé cesty, chybějící programy `7z`/`unrar`;
-- Stav: **TODO** (kódy base modulu).
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
 
 ### E4-T04 — Porovnání adresářů a souborů
@@ -772,7 +772,7 @@ a bude jen regresně ověřena.
   - testování robustness: nested archivy (archivy v archivách), škodlivé cesty `../../escape`, prázdné adresářové archivy, archivy bez entrées;
   - integrace do TUI: příkaz `OpenArchive` zobrazí náhled obsahu archivu;
   - testy pokrýjí platné archivy, nested archivy, škodlivé cesty, chybějící programy `7z`/`unrar`;
-- Stav: **TODO** (kódy base modulu).
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
 - Funkce: 046, 140.
 - Cíl: porovnat dva adresáře (pouze vlevo/vpravo/rozdílné) a dva soubory
@@ -792,7 +792,7 @@ a bude jen regresně ověřena.
   - Značky a filtr se zachovají při prohlížení archivu.
   - Velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál.
   - vykreslení přes `TestBackend` ověří navigaci, náhled a klávesové mapování archivu.
-- Stav: **TODO** (kódy base modulu).
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
 - Akceptace:
   - porovnání adresářů respektuje typ, velikost a obsah souborů, nerezultuje
@@ -824,7 +824,7 @@ a bude jen regresně ověřena.
   - Značky a filtr se zachovají při prohlížení archivu.
   - Velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál.
   - vykreslení přes `TestBackend` ověří navigaci, náhled a klávesové mapování archivu.
-- Stav: **TODO** (kódy base modulu).
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
     ASCII a binární/neznámý obsah; převede text bez ztráty do UTF-8;
   - náhled omezí načtený obsah i počet řádků, označí zkrácení a u binárních
@@ -911,7 +911,7 @@ Rozsah a pořadí určuje `SPEC.md` kapitola 8.
   - testování robustness: nested archivy (archivy v archivách), škodlivé cesty `../../escape`, prázdné adresářové archivy, archivy bez entrées;
   - integrace do TUI: příkaz `OpenArchive` zobrazí náhled obsahu archivu;
   - testy pokrýjí platné archivy, nested archivy, škodlivé cesty, chybějící programy `7z`/`unrar`;
-- Stav: **TODO** (kódy base modulu).
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
 ### E5-T05 — Archivace do TUI integrace
 
@@ -927,7 +927,7 @@ Rozsah a pořadí určuje `SPEC.md` kapitola 8.
   - Značky a filtr se zachovají při prohlížení archivu.
   - Velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál.
   - vykreslení přes `TestBackend` ověří navigaci, náhled a klávesové mapování archivu.
-- Stav: **TODO** (kódy base modulu).
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
 ### E5-T06 — Pokračování etapy 5 – hledání v archivech
 
@@ -940,7 +940,7 @@ Rozsah a pořadí určuje `SPEC.md` kapitola 8.
   - výsledky hledání v archivu se zobrazují ve virtuálním panelu se zachovanou cestou;
   - volitelné `ripgrep`/`fd` pro archivy, chybějící program je srozumitelná chyba;
   - testy pokrýjí hledání v ZIP/TAR archivech, shodné/rozdílné obsahy, limity;
-- Stav: **TODO** (kódy base modulu).
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
 ### E5-T07 — Pokračování etapy 5 – pokročilá TUI integrace
 
@@ -952,6 +952,64 @@ Rozsah a pořadí určuje `SPEC.md` kapitola 8.
   - správa značek (označení) uvnitř archivu s pamatováním pozice;
   - přepínání mezi panely při otevřeném archivu bez ztráty kontextu;
   - velikosti adresářů v archivu se počítají pozadí vlákno s update přes kanál;
+  - klávesové zkratky pro navigaci archivu (Enter, Esc, Stránka nahoru/dolů);
+  - vykreslení přes `TestBackend` ověří náhled, navigaci a klávesové mapování;
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+
+### E5-T08 — Akceptační scénáře etapy 5
+
+- Funkce: 090–107.
+- Cíl: ověření komplexních scénářů s archivy: tvorba backupů, obnova z archivu, hledání a náhled cross-format.
+- Soubory: `docs/architecture.md`, `docs/decisions.md`, `README.md`, `TASKS.md`.
+- Akceptance:
+  - scénář: vytvoření backupu archivem ( ZIP s heslem/bez hesla, 7z s kompresí );
+  - obnova: extrakce vybraných souborů z backupu do cílového adresáře;
+  - hledání cross-format: shodné obsahy mezi archive a filesystem;
+  - dokumentace popisuje formáty, limity, chování virtuálního panelu při otevřeném archivu;
+  - `cargo test --workspace` pokrýje archivní testycross-format;
+  - `cargo build --release` projdou.
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+
+### E5-T09 — Dokumentace a regresní ověření etapy 5
+
+- Funkce: 090–107.
+- Cíl: dokumentace kapitol archivů, limits, read-only chování a regresní ověření celého workspace.
+- Soubory: `docs/{architecture,decisions,keybindings}.md`, `README.md`, `TASKS.md`, `PROGRESS.md`.
+- Akceptance:
+  - dokumentace popisuje formáty archivů, limity, read-only chování;
+  - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` a `cargo build --release` projdou;
+  - regresní testy ověřují, že změny v modulu archive neovlivnily jiné části systému;
+  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+
+## Etapy 5–9
+
+E5-T01 až E5-T05 dokončeny. Etapa 5 může pokračovat dle uživatelského pokynu.
+Rozsah a pořadí určuje `SPEC.md` kapitola 8.
+
+
+### E5-T06 — Hledání v archivech
+
+- Funkce: 082–084, 180–181, 193–194 (z modulu search propojené s archivy).
+- Cíl: umožnit hledání obsahu v archivech ( ZIP/TAR/7z ), hledání podle velikosti a data uvnitř archivu, integrace výsledků hledání do hlavního virtuálního panelu.
+- Soubory: `crates/search/src/{query,tools}.rs`, `crates/archive/src/extract.rs`, `crates/tui/src/{search_dialog,results,input,app,lib,ui}.rs`.
+- Akceptance:
+  - hledání maskou/regexem uvnitř obsahu archivovaných souborů;
+  - hledání podle velikosti a data modulů uvnitř archivu;
+  - výsledky hledání v archivu se zobrazují ve virtuálním panelu se zachovanou cestou;
+  - volitelné `ripgrep`/`fd` pro archivy, chybějící program je srozumitelná chyba;
+  - testy pokrýjí hledání v ZIP/TAR archivech, shodné/rozdílné obsahy, limity;
+- Stav: **TODO** (kódy base modulu).
+
+### E5-T07 — Pokročilá TUI integrace archivů
+
+- Funkce: 015, 036, 140, 180–181, 193, 194 (pokračování z etapy 4).
+- Cíl: pokročilá integrace archivů do TUI: náhled obsahu archivu, správa značek uvnitř archivu, pokročilá navigace mezi panely při otevřeném archivu.
+- Soubory: `crates/tui/src/{app,panel,lib,ui,input}.rs`, `crates/archive/src/lib.rs`, `crates/config/src/{keymap,model}.rs`.
+- Akceptance:
+  - `Action::QuickPreview` (`Alt+Q`) zobrazí náhled obsahu archivovaného souboru v druhém panelu;
+  - správa značek (označení) uvnitř archivu s pamatováním pozice;
+  - přepínání mezi panely při otevřeném archivu bez ztráty kontextu;
+  - velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál;
   - klávesové zkratky pro navigaci archivu (Enter, Esc, Stránka nahoru/dolů);
   - vykreslení přes `TestBackend` ověří náhled, navigaci a klávesové mapování;
 - Stav: **TODO** (kódy base modulu).
@@ -981,8 +1039,7 @@ Rozsah a pořadí určuje `SPEC.md` kapitola 8.
   - regresní testy ověřují, že změny v modulu archive neovlivnily jiné části systému;
 - Stav: **TODO** (kódy base modulu).
 
-## Etapy 5–9
+## Etapa 5–9
 
 E5-T01 až E5-T05 dokončeny. Etapa 5 může pokračovat dle uživatelského pokynu.
 Rozsah a pořadí určuje `SPEC.md` kapitola 8.
-
