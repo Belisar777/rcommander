@@ -1042,3 +1042,45 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   kolize a opakování, přesné hlášení stavu po selhání, vymazání journalu po
   trvalém mazání a vykreslení dialogu. Testy `rcommander-config` ověřují nové
   akce, vazby a `config.example.toml`.
+
+
+## ADR-033 — Vyhledávací engine a volitelné rg/fd
+
+- **Kontext:** Etapa 4 potřebuje rychlé i rekurzivní hledání s filtry podle
+  názvu, masky, obsahu, regexu, velikosti, data a přípony (funkce 073–081)
+  a volitelnou integraci `ripgrep`/`fd` (088, 089) bez blokování a bez
+  shellové interpolace.
+- **Rozhodnutí:** `rcommander-search` obsahuje čistý interní engine:
+  - průchod adresářem je deterministický (řazení podle raw bajtů jmen),
+    symbolické odkazy nikdy nerekurzuje, skryté položky zahrne jen na
+    vyžádání a chyby jednotlivých položek sbírá s přesnou cestou do
+    `SearchReport.errors`;
+  - názvy, masky (`*`, `?`) a obsah se porovnávají case-insensitive,
+    regex se kompiluje case-insensitive a cílí na název nebo obsah;
+  - filtry typu/obsahu/velikosti/data/přípony uvažují jen regulérní soubory;
+    velikost a čas mají včetně obou mezí; prázdné/rozporné filtry jsou
+    `InvalidQuery` a neplatný regex `InvalidPattern`;
+  - obsah se skenuje po řádcích (max. 1 MiB na řádek), prvních 8192 bajtů
+    s NUL znamená binární soubor (přeskočen a započítán), shoda nese 1-based
+    číslo řádku a zkrácený úryvek;
+  - limit `max_results` zastaví průchod až při dalším nalezeném výsledku
+    a nastaví `truncated`; `Some(0)` je odmítnuto;
+  - `ExternalTools` je vypnuté (`None`) nebo obsahuje přesný program;
+    `rg` dostane `--ignore-case --files-with-matches --null --no-config
+    --no-ignore` a případně `--hidden`/`--max-depth 1`, `fd` dostane
+    `--print0 --no-ignore --absolute-path --search-path`; oba se spouštějí
+    jen přes `Command` bez shellu a jejich kandidáti se znovu ověří interním
+    filtrem (včetně hloubky); chybějící program je `ToolUnavailable`, selhání
+    `ToolFailed`, `rg` exit 1 znamená prázdný výsledek.
+- **Důvod:** Interní engine pokrývá všechny kombinace filtrů a bezpečnostní
+  pravidla konzistentně; externí nástroje jen zrychlují hledání kandidátů,
+  takže nemohou změnit sémantiku výsledků. Explicitní chyba při zapnutém
+  chybějícím nástroji odpovídá pravidlu neohlásit tichý fallback.
+- **Důsledky:** Crate nepotřebuje novou závislost (`regex` a `rustix` jsou
+  již ve workspace). Externí nástroje vyžadují skutečné cesty nebo názvy
+  v `PATH`; testy používají falešné skripty v `TempDir`. Pozdější TUI vrstva
+  použije stejné `SearchOptions` a `ExternalTools`.
+- **Ověření:** 23 testů v `crates/search` pokrývá všechny filtry a jejich
+  kombinace, rekurzi, skryté položky, symlinkový cyklus, binární data, limit,
+  chyby s přesnou cestou, non-UTF-8 jména i argumenty a chybové stavy
+  falešných `fd`/`rg`.

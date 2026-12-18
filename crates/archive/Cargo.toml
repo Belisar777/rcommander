@@ -1,9 +1,15 @@
 [package]
 name = "rcommander-archive"
 description = "Archive browsing and safe extraction for rcommander."
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
+version = "0.1.0"
+edition = "2024"
 
-[lints]
-workspace = true
+[dependencies]
+rcommander-core = { path = "../core" }
+thiserror = { workspace = true }
+
+[dependencies.tar]
+version = "0.4.20"
+
+[dependencies.zip]
+version = "9.10.0"

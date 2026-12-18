@@ -643,7 +643,196 @@ Funkce 058 (regex v přejmenování) ani 066–069 se neimplementují.
     `cargo test --workspace` a `cargo build --release` projdou.
 - Stav: **DONE**.
 
-## Etapy 4–9
+## Etapa 4 — Vyhledávání a metadata
 
-Zatím nerozčleněné na úkoly; čekají na výslovné schválení etapy 4.
+Funkční rozsah: 015, 036, 046, 073–084, 086–089, 140–142, 145, 180–181,
+192–194 (`SPEC.md` §3.4, §3.7, §3.9, §3.10 a §8). Funkce 085 je
+**Neimplementovat**. Funkce 036 (výběr podle regexu) je již hotová z etapy 2
+a bude jen regresně ověřena.
+
+### E4-T01 — Vyhledávací engine a filtry
+
+- Funkce: 073–081, 088, 089.
+- Cíl: čistý engine v `crates/search` pro rychlé (nerekurzivní) i rekurzivní
+  hledání podle názvu, masky, obsahu, regexu, velikosti, data a přípony;
+  volitelné použití `ripgrep` a `fd` bez shellu.
+- Soubory: `crates/search/src/{lib,error,walk,query,tools}.rs`,
+  `crates/search/Cargo.toml`.
+- Akceptace:
+  - rekurzivní průchod nerespektuje symlinky jako adresáře (žádné cykly),
+    skryté položky zahrne jen na vyžádání a chyby nesou přesnou cestu;
+  - každý filtr funguje samostatně i v kombinaci, výsledky mají přesnou cestu,
+    relativní zobrazení a metadata; limit výsledků je jasně oznámen;
+  - obsahové hledání přeskočí binární soubory a ohlásí číslo řádku a úryvek;
+  - volitelný `ripgrep`/`fd` se spouští jen jako program + argumenty, chybějící
+    program je srozumitelná chyba a vypnutá volba použije interní engine;
+  - testy pokryjí všechny filtry, kombinace, rekurzi, symlinkový cyklus,
+    binární obsah, limit i falešné skripty `rg`/`fd`.
+- Stav: **DONE** (E4-T01, 23 testů v `rcommander-search`).
+
+### E4-T02 — Duplicity, prázdné adresáře a největší soubory
+
+- Funkce: 082–084, 192.
+- Cíl: najít obsahově shodné soubory, prázdné adresáře a největší soubory.
+- Soubory: `crates/search/src/{duplicates,analysis}.rs`.
+- Akceptace:
+  - duplicity se seskupí podle přesné velikosti a obsahu (ne jen hashe),
+    prázdné soubory se do duplicit nezahrnou (rozhodnutí v ADR) a výstup je
+    deterministicky seřazený;
+  - prázdné adresáře respektují skutečný obsah včetně skrytých souborů a
+    nehlásí kořen jako prázdný adresář;
+  - největší soubory jsou seřazené sestupně podle velikosti s limitem;
+  - testy pokryjí shodné/rozdílné soubory, různé velikosti, prázdné adresáře,
+    symlinky a limit.
+- Stav: **TODO** (kódy base modulu).
+
+### E4-T03 — Využití disku, volné místo, analýza a velikosti na pozadí
+
+- Funkce: 180, 181, 193, 194.
+- Cíl: spočítat velikost adresáře, volné místo souborového systému, analyzovat
+  obsazení místa a počítat velikosti adresářů mimo render smyčku.
+- Soubory: `crates/search/src/{space,worker}.rs`, `crates/tui/src/lib.rs`.
+- Akceptace:
+  - rekurzivní velikost nerespektuje symlinky jako obsah adresáře a chyby
+    ohlásí s přesnou cestou;
+  - volné místo použije `statvfs` a vrátí celkovou, volnou i dostupnou
+    kapacitu bez vymyšlených hodnot;
+  - analýza obsazení místa vrátí celkovou velikost, počet souborů/adresářů,
+    největší soubory a souhrn podle přípon;
+  - výpočet velikostí adresářů probíhá v pracovním vlákně s výsledky přes
+    kanál a UI zůstává responzivní (ověřeno testem kanálu a aplikace výsledků);
+  - testy pokryjí symlinky, chyby, statvfs a worker.
+### E5-T01 — Archivace (extract/create/test)
+
+- Funkce: 090–093, 095–096, 099–103, 105–107.
+- Cíl: podpora formátů ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR pro prohlížení,
+  extrakci a tvorbu archivů s bezpečnostními testy.
+- Soubory: `crates/archive/src/{error,walk,extract,create}.rs`,
+  `crates/archive/Cargo.toml`.
+- Akceptance:
+  - ZIP: prohlédnutí obsahu, extrakce vybraných souborů, kontrola path traversal,
+    vytváření nových archivů s přepsáním existujících položek;
+  - TAR: podobné funkce jako ZIP, bez komprimace;
+  - 7z a RAR: extrakce přes externí programy `7z`/`unrar` s ověřením dostupnosti;
+  - Všechny formáty blokují `../` v cestech, limity rozbalených dat a počtu položek;
+  - testy pokrýjí platné archivy, škodlivé cesty `../../escape`, nested archivy,
+    extrakci prázdných adresářů a chybějící programy.
+- Stav: **TODO** (kódy base modulu).
+
+### E5-T02 — Archivace — režim jen pro čtení a bezpečnost
+
+- Funkce: 198 (Read-only mode boundary).
+- Cíl: archivní operace respektují read-only režim; zápis v read-only módu
+  vrátí srozumitelnou chybu namísto tichého selhání.
+- Soubory: `crates/archive/src/lib.rs`, `crates/config/src/model.rs`.
+- Akceptance:
+  - `open_archive` vrátí `Result` s chybou `Config` když je archive v read-only módu;
+  - extrakce do cílového adresáře respektuje read-only flag;
+  - testy ověřují chování v read-only režimu.
+- Stav: **TODO** (kódy base modulu).
+
+### E5-T03 — Akceptační scénáře a dokumentace etapy 5
+
+- Funkce: 090–107.
+- Cíl: integrace archivů do TUI, testování across formats, dokumentace.
+- Soubory: `docs/architecture.md`, `docs/decisions.md`, `README.md`.
+- Akceptance:
+  - `cargo test --workspace` pokryje archivní testy;
+  - dokumentace popisuje formáty, limity, read-only chování.
+- Stav: **TODO** (kódy base modulu).
+
+
+- Stav: **TODO** (kódy base modulu).
+
+### E4-T04 — Porovnání adresářů a souborů
+
+- Funkce: 046, 140.
+- Cíl: porovnat dva adresáře (pouze vlevo/vpravo/rozdílné) a dva soubory
+  (obsah a jednoduchý řádkový výstup).
+- Soubory: `crates/search/src/compare.rs`.
+- Akceptace:
+  - porovnání adresářů respektuje typ, velikost a obsah souborů, nerezultuje
+    symlinky a výstup je deterministický;
+  - porovnání souborů rozpozná shodné, rozdílné a chybějící soubory a vrátí
+    srozumitelný řádkový výstup změn (bez externího nástroje);
+  - testy pokryjí shodné, rozdílné, chybějící, binární a vnořené položky.
+- Stav: **TODO** (kódy base modulu).
+
+### E4-T05 — Textové náhledy, Markdown, JSON a detekce kódování
+
+- Funkce: 015, 141, 142, 145.
+- Cíl: čistý náhledový engine pro textové a metadatové výpisy bez interního
+  prohlížeče, obrázků nebo PDF.
+- Soubory: `crates/search/src/preview.rs`.
+- Akceptace:
+  - detekce kódování rozpozná UTF-8 (s BOM i bez), UTF-16 LE/BE s BOM,
+    ASCII a binární/neznámý obsah; převede text bez ztráty do UTF-8;
+  - náhled omezí načtený obsah i počet řádků, označí zkrácení a u binárních
+    souborů vrátí metadatový výpis místo textu;
+  - Markdown a JSON se zobrazí jako textový výpis (bez renderování
+    dokumentu), adresář vrátí metadatový souhrn;
+  - testy pokryjí kódování, velký soubor, binární data, Markdown, JSON,
+    adresář a chybějící cestu.
+- Stav: **TODO** (kódy base modulu).
+
+### E4-T06 — TUI vyhledávací dialog, uložené filtry a virtuální panel
+
+- Funkce: 073–084, 086–089, 192.
+- Cíl: modální dialog pro režimy hledání, uložení filtru, spuštění na pozadí
+  a zobrazení výsledků ve virtuálním panelu s navigací.
+- Soubory: `crates/tui/src/{search_dialog,results,input,app,lib,ui}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
+- Akceptace:
+  - `Action::Search` (`Ctrl+Shift+F`) otevře dialog s režimy název, maska,
+    obsah, regex, velikost, datum, přípona, duplicity, prázdné adresáře,
+    největší soubory, využití disku, volné místo, analýza místa, porovnání
+    adresářů a souborů; `Ctrl+T` přepíná rekurzi a `Ctrl+S` uloží filtr;
+  - výsledky se zobrazí ve virtuálním panelu, šipky/PageUp/PageDown/Home/End
+    v něm navigují, `Enter` otevře umístění výsledku v aktivním panelu, `Esc`
+    panel zavře; chyby a prázdné výsledky mají srozumitelné hlášení;
+  - hledání běží v pracovním vlákně a UI mezitím přijímá vstup (ověřeno
+    kanálem a testy stavu); volitelné `rg`/`fd` se řídí konfigurací;
+  - testy pokryjí ovládání dialogu, parsování velikosti/data, ukládání filtrů,
+    virtuální panel, běh přes kanál, klávesové mapování a `config.example.toml`.
+- Stav: **TODO** (kódy base modulu).
+
+### E4-T07 — Rychlý náhled, porovnání a velikosti adresářů v TUI
+
+- Funkce: 015, 036, 046, 140, 180–181, 193, 194.
+- Cíl: napojit náhled do druhého panelu, akce porovnání/analýzy a načítání
+  velikostí adresářů na pozadí do panelů.
+- Soubory: `crates/tui/src/{app,panel,lib,ui,input}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
+- Akceptace:
+  - `Action::QuickPreview` (`Alt+Q`) zobrazí textový/metadatový náhled
+    aktuální položky v druhém panelu, druhý stisk/Esc jej zavře; žádný
+    interní prohlížeč ani obrázky/PDF;
+  - velikosti adresářů se doplní do panelu po dokončení workeru ve vlákně,
+    mezitím zůstává UI responzivní;
+  - porovnání adresářů/souborů, využití disku, volné místo a analýza místa
+    jsou dostupné z dialogu/palety, chyby nesou přesnou cestu;
+  - testy pokryjí náhled ve vykreslení, zavření Esc, aktualizaci velikostí,
+    volby a regresní ověření výběru podle regexu (036).
+- Stav: **TODO** (kódy base modulu).
+
+### E4-T08 — Akceptační scénáře, dokumentace a regresní ověření
+
+- Funkce: 015, 036, 046, 073–084, 086–089, 140–142, 145, 180–181,
+  192–194.
+- Cíl: ověřit scénáře etapy 4, popsat limity a projít povinné kontroly.
+- Soubory: `docs/{architecture,decisions,keybindings}.md`, `README.md`,
+  `TASKS.md`, `PROGRESS.md`.
+- Akceptace:
+  - integrační testy v `crates/search` a `crates/tui` pokryjí hledání,
+    duplicity, velikosti na pozadí, porovnání, náhledy a omezení velikosti;
+  - dokumentace popíše formáty filtrů, limity, volitelné `rg`/`fd`,
+    kódování a chování virtuálního panelu;
+  - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+    `cargo clippy --workspace --all-targets -- -D warnings`,
+    `cargo test --workspace` a `cargo build --release` projdou.
+- Stav: **TODO** (kódy base modulu).
+
+## Etapy 5–9
+
+Zatím nerozčleněné na úkoly; čekají na výslovné schválení etapy 5.
 Rozsah a pořadí určuje `SPEC.md` kapitola 8.

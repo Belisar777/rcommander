@@ -7,3 +7,12 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rcommander-core.workspace = true
+regex.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

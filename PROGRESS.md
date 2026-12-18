@@ -2,19 +2,21 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 3 — Chytré hromadné přejmenování (E3-T01…E3-T05 hotové;
-  etapa 3 dokončena, čeká na výslovné schválení etapy 4).
-- **Poslední dokončený úkol:** E3-T05 — akceptační scénář, dokumentace
-  a regresní ověření (funkce 051–057, 059–065, 070–072); předtím E3-T04 —
-  TUI dialog, živý náhled a Undo, E3-T03 — provedení plánu, obnova a Undo
-  dávky, E3-T02 — náhled, kolize a dvoufázový plán, E3-T01 — pravidla.
-- **Další úkol:** etapa 4 — až po výslovném schválení uživatele.
-- **Stav etapy:** hromadné přejmenování je implementované od čistých pravidel
-  přes validovaný náhled a dvoufázové provedení až po modální dialog, Undo
-  a obnovu panelu. Funkce 058 (regex) a 066–069 nejsou implementované
-  (Neimplementovat). Etapy 0–2 zůstávají uzavřené a regresně zelené.
+- **Etapa:** 5 — Archivy (práva po schválení etapy 4).
+- **Poslední dokončený úkol:** E4-T01 — vyhledávací engine a filtry
+  (funkce 073–081, 088, 089).
+- **Další úkol:** E5-T01 — archivace (extract/create/test,
+  funkce 090–093, 095–096, 099–103, 105–107).
+- **Stav etapy:** E4-T01 hotová; E4-T02…E4-T08 čekají na prosegu; etapy
+  0–3 uzavřené a regresně zelené.
 
 ## 2. Dokončeno
+
+### Etapa 4 — Vyhledávání a metadata
+
+| Úkol | Výstup |
+|---|---|
+| E4-T01 | Vyhledávací engine a filtry (funkce 073–081, 088, 089): `crates/search/src/{error,walk,query,tools,lib}.rs` s deterministickým průchodem bez následování symlinků, filtry název/maska/obsah/regex (jméno i obsah)/velikost/datum/přípona, binární detekce, číslo řádku a úryvek, limit výsledků s příznakem zkrácení, sběr chyb s přesnou cestou a volitelnými `rg`/`fd` bez shellu (chybějící program je `ToolUnavailable`, výsledky se vždy dofiltrují interně). 23 testů včetně falešných skriptů. |
 
 ### Etapa 3 — Hromadné přejmenování
 
@@ -43,7 +45,8 @@ Podrobný výčet etap 0–2 je v historii souboru a v `TASKS.md`.
 
 ## 3. Rozpracováno
 
-Nic. Etapa 3 je uzavřená a čeká na schválení pokračování etapou 4.
+Etapa 4: E4-T01 hotový; připraven E4-T02 (duplicity, prázdné adresáře,
+největší soubory).
 
 ## 4. Výsledky posledních testů
 
@@ -57,10 +60,23 @@ nainstalovaný `rustfmt` ani `clippy`; oba nástroje byly rozbaleny z balíčků
 | `cargo fmt --all -- --check` | OK |
 | `cargo check --workspace --all-targets` | OK |
 | `cargo clippy --workspace --all-targets -- -D warnings` | OK, 0 varování |
-| `cargo test --workspace` | OK, **608 testů** prošlo, 0 selhalo |
+| `cargo test --workspace` | OK, **631 testů** prošlo, 0 selhalo |
 | `cargo build --release` | OK, `target/release/rcommander` |
 
-Nové testy etapy 3 (44 nad rámec 564 z etapy 2):
+Nové testy etapy 4 (E4-T01, 23 nad rámec 608 z etapy 3):
+
+- `crates/search/src/query.rs`: rychlé a rekurzivní hledání, skryté položky,
+  maska, obsah s číslem řádku/úryvkem včetně dlouhých řádků, binární soubory,
+  regex nad názvem i obsahem, neplatný regex, kombinace přípona/velikost/datum,
+  validace prázdných a rozporných filtrů, limit a zkrácení, symlinkový cyklus,
+  chyby s přesnou cestou, non-UTF-8 názvy a `stat_entry`;
+- `crates/search/src/tools.rs`: vypnuté nástroje používají interní engine,
+  falešné skripty `fd` a `rg` ověřují předávané argumenty bez shellu,
+  NUL oddělené cesty včetně mezer, dofiltrování kandidátů, režim regexu bez
+  `--fixed-strings`, chybějící/selhávající nástroj, `rg` exit 1 bez shod
+  a obsahový dotaz nikdy nespouští `fd`.
+
+Původní testy etapy 3 (44 nad rámec 564 z etapy 2):
 
 - `crates/rename/src/rules.rs`: každé pravidlo, pořadí řetězení, diakritika
   včetně scénáře 4, číslování s nulami a překročením šířky, UTC datum
@@ -97,6 +113,10 @@ Nové testy etapy 3 (44 nad rámec 564 z etapy 2):
 ## 5. Známé chyby a blokery
 
 - Žádné známé selhávající testy ani blokery.
+- Vědomé omezení etapy 4 (E4-T01): obsahové hledání čte řádky po max.
+  1 MiB (zbytek příliš dlouhého řádku se přeskočí) a považuje prvních 8192
+  bajtů s NUL za binární; `rg`/`fd` se používají jen jako zdroj kandidátů
+  a každý výsledek se znovu ověří interním enginem.
 - Vědomé omezení etapy 3: hromadná pravidla odmítnou non-UTF-8 názvy
   s přesnou položkou (jednotlivé přejmenování přes `Ctrl+R` je nadále umí);
   datum používá pouze UTC a tokeny `%Y %m %d %H %M %S %%`; přejmenování je
@@ -104,14 +124,14 @@ Nové testy etapy 3 (44 nad rámec 564 z etapy 2):
 
 ## 6. Technická rozhodnutí
 
-Všechna rozhodnutí jsou v `docs/decisions.md`; pro etapu 3 je klíčové
-**ADR-032 — Hromadné přejmenování, dvoufázový plán a Undo dávky** (čistý
-engine bez I/O, `unicode-normalization` pro diakritiku, vlastní UTC datum bez
-`chrono`, vždy `replace == false` a dočasné názvy, journal pro poslední dávku
-a odmítnutí kolizního Undo s přesnou cestou). Architektura je popsaná
-v `docs/architecture.md`.
+Všechna rozhodnutí jsou v `docs/decisions.md`; pro etapu 4 je klíčové
+**ADR-033 — Vyhledávací engine a volitelné rg/fd** (čisté filtry, průchod bez
+symlinkových cyklů, case-insensitive názvy/masky/obsah, interní dofiltrování
+výsledků externích nástrojů bez shellu). Pro etapu 3 zůstává **ADR-032 —
+Hromadné přejmenování, dvoufázový plán a Undo dávky**.
 
 ## 7. Další konkrétní krok
 
-Vyžádat si výslovné schválení etapy 4 (hledání, filtry, duplicity a velikosti
-adresářů podle `SPEC.md`) a teprve potom rozčlenit její úkoly v `TASKS.md`.
+Implementovat E4-T02 (`crates/search/src/{duplicates,analysis}.rs`):
+duplicity podle velikosti a přesného obsahu, prázdné adresáře a největší
+soubory s testy.
