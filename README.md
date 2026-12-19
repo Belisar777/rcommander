@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 3 hotová — konfigurace, TUI, lokální soubory a hromadné přejmenování
+## Stav: etapa 4 hotová — hledání, metadata, náhledy a velikosti adresářů
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -70,10 +70,27 @@ odkazy (E2-T09):
   zablokují. Provedení používá dočasné názvy a nikdy nepřepisuje; úspěšnou
   dávku lze vrátit pomocí `Ctrl+Z` (Undo), dokud ji nenahradí jiná operace
   nebo trvalé mazání.
+- vyhledávání a metadata v etapě 4 (funkce 015, 036, 046, 073–084, 086–089,
+  140–142, 145, 180–181, 192–194): `Ctrl+S` otevře modální dialog s režimy
+  název, maska, obsah, regex, velikost, datum, přípona, duplicity, prázdné
+  adresáře, největší soubory, využití disku, volné místo, analýza místa,
+  porovnání adresářů a porovnání souborů. Dialog se ovládá bez F1–F10
+  (`Up`/`Down` nebo `Left`/`Right` přepínají režim, `Tab` pole, `Space`
+  zaškrtává volby, `Enter` spustí, `Ctrl+S` uloží filtr, `Esc` zruší).
+  Výsledky se zobrazí ve virtuálním panelu s navigací šipkami,
+  `PageUp`/`PageDown`, `Home`/`End`, `Enter` odhalí umístění v aktivním
+  panelu a `Esc` panel zavře. Hledání, porovnání, duplicity, analýza místa
+  a velikosti adresářů běží v pracovních vláknech s výsledky přes kanál,
+  takže UI zůstává responzivní. Volitelné `rg`/`fd` se zapínají v sekci
+  `[search]` a výsledky se vždy znovu ověřují interním enginem. `Alt+Q`
+  zobrazí textový nebo metadatový rychlý náhled aktuální položky v druhém
+  panelu (`Esc` nebo druhý stisk jej zavře) – bez interního prohlížeče,
+  obrázků a PDF. Uložené filtry se validují a ukládají do `[search]`.
 
-Co zatím **není** implementované: archivy, náhledy, vyhledávání, přenosy na
-pozadí, ukládání změn z konfiguračního dialogu do souboru a další úkoly
-následujících etap.
+Co zatím **není** implementované: archivy (etapa 5), vzdálené systémy
+(etapa 6), fronty a synchronizace (etapa 7), Linux integrace (etapa 8),
+stabilizace (etapa 9), ukládání změn z konfiguračního dialogu do souboru.
+Podrobný přehled je v `TASKS.md` a `PROGRESS.md`.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 
@@ -84,15 +101,15 @@ Co v projektu existuje:
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
-- TUI v `rcommander-tui` (funkce 001, 002, 003, 004, 005, 006, 007, 008, 009,
-  010, 012, 013, 016, 020, 022, 023–027, 030, 032, 033–036, 041, 042, 049,
-  051–057, 059–065, 070–072, 164)
+- TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
+  030, 032–036, 041–042, 046, 049, 051–057, 059–065, 070–075, 080–089,
+  140–142, 145, 164, 180–181, 192–194)
   s testy
   vykreslení přes `TestBackend` a korektním obnovením terminálu;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
-- dokumentace: `docs/architecture.md`, `docs/decisions.md`, `TASKS.md`,
-  `PROGRESS.md`, `config.example.toml`;
+- dokumentace: `docs/architecture.md`, `docs/decisions.md`,
+  `docs/keybindings.md`, `TASKS.md`, `PROGRESS.md`, `config.example.toml`;
 - CI workflow (fmt, check, clippy, test, release build).
 
 ## Požadavky
@@ -148,8 +165,10 @@ běžící relaci a `config.toml` nikdy nezapisuje.
 ## Dokumentace
 
 - [`SPEC.md`](SPEC.md) — schválený rozsah funkcí a etap;
-- [`docs/architecture.md`](docs/architecture.md) — vrstvy a rozhraní;
+- [`docs/architecture.md`](docs/architecture.md) — vrstvy, rozhraní a chování
+  hledání/náhledů;
 - [`docs/decisions.md`](docs/decisions.md) — technická rozhodnutí;
+- [`docs/keybindings.md`](docs/keybindings.md) — výchozí klávesy a dialogy;
 - [`TASKS.md`](TASKS.md) — etapy, úkoly a stav;
 - [`PROGRESS.md`](PROGRESS.md) — aktuální stav a výsledky testů.
 

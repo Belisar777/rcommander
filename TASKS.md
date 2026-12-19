@@ -643,13 +643,13 @@ Funkce 058 (regex v přejmenování) ani 066–069 se neimplementují.
     `cargo test --workspace` a `cargo build --release` projdou.
 - Stav: **DONE**.
 
-## Etapa 4 — Vyhledávání a metadata
+## Etapa 4 — Vyhledávání a metadata (DONE)
 
 Funkční rozsah: 015, 036, 046, 073–084, 086–089, 140–142, 145, 180–181,
 192–194 (`SPEC.md` §3.4, §3.7, §3.9, §3.10 a §8). Funkce 085 je
 **Neimplementovat**. Funkce 036 (výběr podle regexu) je hotová z etapy 2
-a bude jen regresně ověřena. Poznámka k auditu 2026-12-19: etapa byla dříve
-chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
+a regresně ověřena v E4-T07/T08. Všechny úkoly E4-T01 až E4-T08 jsou
+**DONE** (2026-12-19).
 
 ### E4-T01 — Vyhledávací engine a filtry
 
@@ -803,7 +803,12 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
   - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
     `cargo clippy --workspace --all-targets -- -D warnings`,
     `cargo test --workspace` a `cargo build --release` projdou.
-- Stav: **TODO**.
+- Stav: **DONE** — integrační testy `crates/search/tests/acceptance.rs`
+  (3 testy) a `crates/tui/tests/acceptance.rs` (4 testy), dokumentace
+  formátů/limitů/`rg`/`fd`/kódování/virtuálního panelu v `docs/` a `README.md`.
+  `cargo test --workspace` (703 testů), `cargo check --workspace --all-targets`
+  a `cargo build --release` prošly; `cargo fmt` a `cargo clippy` nelze spustit
+  (chybí komponenty `cargo-fmt` a `cargo-clippy`; zaznamenáno v `PROGRESS.md`).
 
 ## Etapa 5 — Archivy
 

@@ -139,8 +139,17 @@ jsou normalizované, viz ADR-015.
 - `app.rs` — čistý stav (`App`): dva panely, aktivní panel, přepínač skrytých
   souborů, příznak ukončení, oznámení, režim úprav rychlého filtru a modální
   overlaye příkazové palety, konfiguračního dialogu, kontextové nabídky,
-  oblíbených adresářů a informací o souboru; akce z keymapy a události myši
-  mění stav bez terminálu;
+  oblíbených adresářů, informací o souboru, hledání, virtuálního panelu
+  výsledků a rychlého náhledu; akce z keymapy a události myši mění stav bez
+  terminálu;
+- `search_dialog.rs` — čistý model 15 režimů hledání/metadat
+  (`SearchDialog`), parsery velikostí a dat, validace regexů a převod na
+  `SearchRequest` nebo `SavedFilter`;
+- `search_worker.rs` — pracovní vlákno `spawn_search` s kanálem `mpsc`,
+  převod `SearchReport`/`DirectoryComparison`/`FileComparison`/analýz na
+  řádky virtuálního panelu a přesné chybové hlášky;
+- `virtual_panel.rs` — čistý model `VirtualPanel` s kurzorem, scrollem,
+  chybami a otevíráním umístění výsledku;
 - `palette.rs` — čistý model příkazové palety (`CommandPalette`), fuzzy
   skórování a kontextové nabídky (`ContextMenu`) nad akcemi keymapy;
 - `config_dialog.rs` — čistý model konfiguračního dialogu (`ConfigDialog`) nad
@@ -175,7 +184,8 @@ jsou normalizované, viz ADR-015.
 - `ui.rs` — čistá render funkce (dva panely, aktivní ohraničení, seznam,
   kurzor, značky, spodní řádek);
 - `lib.rs` — životní cyklus terminálu (`try_init`/`restore`, panic hook),
-  zapnutí/vypnutí myši a smyčka událostí.
+  zapnutí/vypnutí myši, neblokující smyčka událostí (`event::poll` 50 ms),
+  správa kanálů hledání a velikostí adresářů na pozadí.
 
 Navigace je čistě stavová: `Up`/`Down`/`PageUp`/`PageDown`/`Home`/`End` hýbou
 kurzorem aktivního panelu v mezích viditelných položek, scroll drží kurzor
@@ -326,3 +336,61 @@ ADR-016…ADR-021.
 Binárka z etapy 0 neotevírá terminálové UI, nenačítá konfiguraci, nečte
 adresáře a neprovádí žádné souborové operace. To je záměr: kostra nesmí
 předstírat hotové funkce.
+
+## Etapa 4 — vyhledávání, metadata, náhledy a velikosti
+
+- `rcommander-search::query` nabízí `SearchQuery` s filtry `name`, `mask`
+  (`*`, `?`), `content`, `regex` (`RegexTarget::Name`/`Content`, case
+  insensitive), `extension`, `size` (`SizeFilter { min, max }`, včetně obou
+  mezí) a `modified` (`TimeFilter { after, before }`). `SearchOptions` drží
+  `root`, `recursive`, `include_hidden`, `max_results` (výchozí 10 000,
+  `None` bez limitu) a `query`. Neplatný regex je `InvalidPattern`, prázdné
+  nebo rozporné filtry `InvalidQuery`. Binární soubory (prvních 8192 bajtů
+  obsahuje NUL) se obsahovým filtrem přeskočí a započítají do
+  `skipped_binary`; shoda nese 1-based číslo řádku a ohraničený úryvek.
+- Dialog hledání (`Ctrl+S`): `Up`/`Down` nebo `Left`/`Right` přepíná režim,
+  `Tab` pole (u porovnání přibývá druhé pole), `Space` přepíná zaškrtávací
+  volby nebo vkládá mezeru, `Backspace` maže, `Enter` validuje a spustí
+  požadavek, `Ctrl+S` uloží pojmenovaný filtr, `Esc` dialog zavře. Režimy:
+  `name`, `mask`, `content`, `regex`, `size`, `date`, `extension`,
+  `duplicates`, `empty_directories`, `largest_files`, `disk_usage`,
+  `free_space`, `space_analysis`, `compare_directories`, `compare_files`.
+  Syntaxe velikosti přijímá bajty i `K`/`KiB`, `M`/`MiB`, `G`/`GiB`,
+  `T`/`TiB` (desetinné `KB`/`MB`/`GB`/`TB` jsou 1000-násobky), tvary
+  `>=1MiB`, `<=10KiB`, `>5`, `<5`, `7` a rozsah `1KiB..2MiB`. Datum je
+  `YYYY-MM-DD` (UTC, celý den), `>=`/`<=`/`>`/`<` nebo rozsah `A..B`.
+- Uložené filtry (`[search]` v TOML): povolené režimy jsou `name`, `mask`,
+  `content`, `regex`, `size`, `date`, `extension`; `name` i `query` musí být
+  neprázdné, bez řídicích znaků a názvy jedinečné. Stejný název existující
+  filtr nahradí až po validaci celé konfigurace, takže při chybě se nic
+  nezmění.
+- Volitelné `[search] ripgrep`/`fd`: prázdná nebo chybějící hodnota znamená
+  vypnuto. Zapnutý nástroj se spouští bez shellu jako program + argumenty;
+  pokud není k dispozici, vrátí se `ToolUnavailable` s názvem programu,
+  nikoli tichý fallback. Kandidáti z `rg`/`fd` se znovu ověří interním
+  filtrem, takže sémantika výsledků zůstává stejná.
+- Výsledky se předají do `VirtualPanel`: `Up`/`Down`, `PageUp`/`PageDown`,
+  `Home`/`End` mění kurzor, `Enter` zavře panel a v aktivním panelu otevře
+  adresář výsledku nebo zaměří soubor (je-li nutné, načte jeho adresář),
+  `Esc` panel jen zavře. Prázdný výsledek zobrazí `No results.`, chyby
+  zůstávají v panelu i ve stavovém řádku s přesnou cestou. `App` zůstává
+  `Clone + PartialEq + Eq`; kanály a pracovní vlákna vlastní event loop.
+- Rychlý náhled (`Alt+Q`): `preview_path` čte nejvýše výchozích 64 KiB a
+  200 řádků (limity lze předat přes `PreviewOptions`), textové typy jsou
+  prostý text/Markdown/JSON jako zdroj, binární/PDF/obrázky jen metadata
+  (`Binary file`, bez bajtů) a adresáře metadata s počtem položek. Detekce
+  kódování rozlišuje ASCII, UTF-8, UTF-8 BOM, UTF-16 LE/BE a binární data;
+  nevalidní data se nikdy tiše nenahrazují. Zkrácení nese příznak
+  `truncated` a zprávu `… preview truncated …`. Druhý stisk `Alt+Q` nebo
+  `Esc` náhled zavře; jiná akce náhled nejprve zavře.
+- Velikosti adresářů (`193`) počítá `spawn_directory_sizes` bez následování
+  symlinků a vrací `DirectoryUsage`; TUI je odebírá neblokujícím `try_recv`
+  v event loopu, doplní `PanelEntry.size` v obou panelech a naměřené hodnoty
+  si pamatuje pro další výpisy. `disk_space` (`statvfs`) vrací celkovou,
+  volnou a dostupnou kapacitu; `analyze_space` počítá celkovou velikost,
+  počty, největší soubory a souhrn podle přípon. Chyby nesou přesnou cestu.
+- Porovnání adresářů (`compare_directories`) je deterministické a bez
+  následování symlinků, rozlišuje `OnlyLeft`/`OnlyRight`/`Different`
+  (typ, velikost, obsah byte-for-byte, cíl symlinku) a respektuje
+  `include_hidden`; porovnání souborů (`compare_files`) detekuje binární
+  obsah a vrací řádkový výstup bez externího `diff`.

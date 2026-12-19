@@ -2,12 +2,12 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 4 — Vyhledávání a metadata (dle `SPEC.md` kapitoly 8).
-- **Poslední ověřené hotové úkoly:** E4-T03, E4-T06 a E4-T07 (TUI dialog
-  hledání, virtuální panel, uložené filtry, rychlý náhled v druhém panelu,
-  velikosti adresářů na pozadí, akce analýzy/porovnání z dialogu/palety).
-- **Rozpracovaný úkol:** E4-T08 — akceptační scénáře, dokumentace a regresní
-  ověření celé etapy 4.
+- **Etapa:** 4 — Vyhledávání a metadata (dle `SPEC.md` kapitoly 8) — **DONE**.
+- **Poslední ověřené hotové úkoly:** E4-T01 až E4-T08 (kompletní etapa 4:
+  vyhledávací engine, duplicity/analýzy, prostor a velikosti na pozadí,
+  porovnání, náhledy a kódování, TUI dialog a virtuální panel, rychlý náhled,
+  akceptační testy, dokumentace).
+- **Rozpracovaný úkol:** žádný. Čeká se na schválení pokračování do etapy 5.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 4 se zastaví a vyžádá schválení
   etapy 5.
@@ -47,7 +47,7 @@
 - Pravidla přejmenování, náhled, detekce kolizí a duplicit, plán přes dočasné
   názvy včetně cyklu A ↔ B, rollback při chybě, TUI dialog a Undo dávky.
 
-### Etapa 4 — Vyhledávání a metadata (rozpracováno)
+### Etapa 4 — Vyhledávání a metadata (DONE)
 
 - **E4-T01** — Vyhledávací engine a filtry (073–081, 088, 089): hotovo,
   23 testů v `crates/search` (`query.rs`, `tools.rs`, `walk.rs`).
@@ -81,8 +81,17 @@
   a výsledky se promítnou do sloupců panelů. Chyby nesou přesnou cestu.
   Testy: náhled textu/binárky/chyby ve vykreslení, Esc, přepínání, velikosti
   po pozadí i po relistingu, regrese výběru podle regexu (036).
-- **E4-T08**: TODO. Chybí akceptační/regresní ověření, dokumentace
-  formátů/limitů/`rg`/`fd`/kódování/virtuálního panelu a release build.
+- **E4-T08** — Akceptační scénáře, dokumentace a regresní ověření
+  (015, 036, 046, 073–084, 086–089, 140–142, 145, 180–181, 192–194):
+  hotovo. Integrační testy `crates/search/tests/acceptance.rs` (3 testy:
+  hledání/filtry/limit/regex, duplicity/prázdné adresáře/největší soubory,
+  porovnání/prostor/analýza/náhledy/worker/volitelné nástroje) a
+  `crates/tui/tests/acceptance.rs` (4 testy: dialog→worker→virtuální panel,
+  rychlý náhled a uložené filtry včetně roundtripu TOML, velikosti adresářů
+  a chybové cesty, všech 15 režimů bez F-kláves). Dokumentace
+  `docs/architecture.md`, `docs/keybindings.md`, `README.md` popisuje formáty
+  filtrů, limity (výchozí 64 KiB/200 řádků náhledu, 10 000 výsledků,
+  8192 bajtů binární sonda), volitelné `rg`/`fd`, kódování a virtuální panel.
 
 ### Etapa 5 — Archivy (prototyp, NEHOTOVO)
 
@@ -112,15 +121,15 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-19, po obnovení tří souborů do HEAD.
+bez `rustup`). Datum: 2026-12-19, po dokončení E4-T08.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Nelze spustit** — `error: no such command: fmt` (chybí `cargo-fmt`). |
 | `cargo check --workspace --all-targets` | **Prošlo** s varováním: `rcommander-archive` hlásí 23 varování (unused variables, dead code, private bounds, unnecessary mut). |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Nelze spustit** — `error: no such command: clippy` (chybí `cargo-clippy`). |
-| `cargo test --workspace` | **Prošlo: 696 testů, 0 selhalo** po E4-T07 (`rcommander-tui` 388, `search` 55, `config` 77+3+14, `app` 26, `fs-local` 27, `rename` 76, zbytek beze změny). |
-| `cargo build --release` | **Prošlo** s 23 varováními archive crate; binárka `target/release/rcommander` sestavena. |
+| `cargo test --workspace` | **Prošlo: 703 testů, 0 selhalo** po E4-T08 (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 26, `fs-local` 27, `rename` 76, ostatní beze změny). |
+| `cargo build --release` | **Prošlo** s 23 varováními archive crate; binárka `target/release/rcommander` (5,8 MB) sestavena. |
 
 Poznámka: bez nainstalovaných komponent `rustfmt` a `clippy` není možné
 ověřit `fmt --check` ani `clippy -D warnings`; v tomto prostředí je nelze
@@ -134,17 +143,20 @@ prohlásit za prošlé. Po doplnění toolchainu je nutné je spustit znovu.
   budoucí `clippy -D warnings` (varování jsou v `walk.rs`, `create.rs`,
   `zip.rs`). Prototyp navíc obsahuje `create_rar_archive()` v rozporu se
   `SPEC.md` 096.
-- **Etapa 4:** hotové E4-T01 až E4-T07; chybí E4-T08 (akceptační a regresní
-  ověření, dokumentace, finální release build).
-- **Etapy 5–9:** neimplementováno; žádné falešné `DONE`.
+- **Etapa 4:** hotové E4-T01 až E4-T08; jediné omezení prostředí je absence
+  `cargo-fmt` a `cargo-clippy` (nelze ověřit fmt/clippy, viz sekce 4 a 5).
+- **Etapy 5–9:** neimplementováno; žádné falešné `DONE`. Etapa 5 (archivy)
+  vyžaduje před dokončením opravu nebo nahrazení prototypu v `crates/archive`
+  a odstranění `create_rar_archive()` v rozporu se `SPEC.md` 096.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool`;
   chybí `7z/7zz`, `unrar/rar`, `rg`, `fd/fdfind`, `smbclient`.
 
 ## 6. Technická rozhodnutí
 
-- Rozhodnutí etap 0–4: `docs/decisions.md` (ADR-001 až ADR-034).
-- Etapa 4 navazuje na ADR-033 (search engine a volitelné `rg`/`fd`).
+- Rozhodnutí etap 0–4: `docs/decisions.md` (ADR-001 až ADR-035).
+- Etapa 4 navazuje na ADR-033 (search engine a volitelné `rg`/`fd`) a
+  ADR-035 (rychlý náhled a velikosti adresářů v TUI na pozadí).
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -154,11 +166,11 @@ prohlásit za prošlé. Po doplnění toolchainu je nutné je spustit znovu.
 
 ## 7. Další konkrétní krok
 
-- Dokončit **E4-T08**: akceptační/regresní testy v `crates/search` a
-  `crates/tui` (hledání, duplicity, velikosti na pozadí, porovnání, náhledy,
-  limity), dokumentovat formáty/limity, `rg`/`fd`, kódování a virtuální panel
-  v `docs/` a `README.md`, spustit povinné kontroly (fmt/clippy přesně uvést
-  jako nedostupné, pokud zůstanou), `cargo build --release`.
-- Po dokončení celé etapy 4 zastavit a vyžádat schválení etapy 5.
-- Po dokončení a ověření etapy 4 zastavit a vyžádat schválení pokračování
-  do etapy 5.
+- **Zastavit a vyžádat od uživatele schválení pokračování do etapy 5
+  (Archivy).** Bez výslovného pokynu nezačínat etapu 5.
+- Po schválení nejprve provést audit a opravu prototypu v `crates/archive`
+  (E5-T01: bezpečný read-only walk, traversal/symlink limity, detekce formátu,
+  odebrání `create_rar_archive()` dle `SPEC.md` 096) a teprve poté další
+  úkoly E5.
+- Pokud bude doplněn toolchain (`rustfmt`/`clippy`), znovu spustit
+  `cargo fmt --all -- --check` a `cargo clippy --workspace --all-targets -- -D warnings`.
