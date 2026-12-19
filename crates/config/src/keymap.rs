@@ -305,6 +305,10 @@ pub enum Action {
     ShowFavorites,
     /// Show information about the selected entry (feature 016).
     FileInfo,
+    /// Open the search and metadata dialog (features 073–084, 086–089, 192).
+    Search,
+    /// Toggle a plain-text or metadata preview in the other panel (feature 015).
+    QuickPreview,
     /// Select visible entries by a shell-like mask (feature 034).
     SelectByMask,
     /// Select visible entries by a regular expression (feature 036).
@@ -373,6 +377,8 @@ impl fmt::Display for Action {
             Self::HistoryForward => "history forward",
             Self::ShowFavorites => "favorite directories",
             Self::FileInfo => "file info",
+            Self::Search => "search",
+            Self::QuickPreview => "quick preview",
             Self::SelectByMask => "select by mask",
             Self::SelectByRegex => "select by regex",
             Self::InvertSelection => "invert selection",
@@ -556,6 +562,14 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('i')),
                 action: Action::FileInfo,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::CTRL, Key::Char('s')),
+                action: Action::Search,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('q')),
+                action: Action::QuickPreview,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('m')),
@@ -1034,6 +1048,11 @@ mod tests {
             keymap.action_for(&chord("Alt+C")),
             Some(Action::ConfigDialog)
         );
+        assert_eq!(keymap.action_for(&chord("Ctrl+S")), Some(Action::Search));
+        assert_eq!(
+            keymap.action_for(&chord("Alt+Q")),
+            Some(Action::QuickPreview)
+        );
         assert_eq!(keymap.action_for(&chord("Ctrl+R")), Some(Action::Rename));
         assert_eq!(
             keymap.action_for(&chord("Ctrl+Shift+R")),
@@ -1106,7 +1125,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 37);
+        assert_eq!(keymap.bindings().len(), 39);
     }
 
     #[test]

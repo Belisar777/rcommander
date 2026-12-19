@@ -77,6 +77,8 @@ fn example_config_parses_and_validates() {
             select_by_regex: "Alt+R".to_owned(),
             invert_selection: "Alt+V".to_owned(),
             config_dialog: "Alt+C".to_owned(),
+            search: "Ctrl+S".to_owned(),
+            quick_preview: "Alt+Q".to_owned(),
         }
     );
     assert_eq!(
@@ -87,6 +89,9 @@ fn example_config_parses_and_validates() {
     );
     assert_eq!(config.favorites, Favorites::default());
     assert_eq!(config.transfers.concurrency, 2);
+    assert_eq!(config.search.ripgrep, None);
+    assert_eq!(config.search.fd, None);
+    assert!(config.search.saved_filters.is_empty());
 }
 
 #[test]
@@ -117,6 +122,8 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.select_by_regex,
         &config.keybindings.invert_selection,
         &config.keybindings.config_dialog,
+        &config.keybindings.search,
+        &config.keybindings.quick_preview,
     ] {
         assert!(
             !chord.starts_with('F'),

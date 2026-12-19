@@ -83,6 +83,10 @@ select_by_regex = "Alt+R"
 invert_selection = "Alt+V"
 # Dialog konfigurace v TUI (Alt+C).
 config_dialog = "Alt+C"
+# Vyhledávání a metadata: dialog režimů a filtrů (Ctrl+S).
+search = "Ctrl+S"
+# Rychlý textový/metadatový náhled v druhém panelu (Alt+Q).
+quick_preview = "Alt+Q"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).
@@ -99,3 +103,14 @@ entries = []
 [transfers]
 # Maximální počet souběžných přenosů v etapě 7.
 concurrency = 2
+
+[search]
+# Volitelná integrace externích nástrojů (funkce 088, 089).
+# Program se spouští bez shellu jako program + argumenty; výsledky jsou vždy
+# znovu ověřeny interním vyhledávačem. Prázdná hodnota nebo vynechání = vypnuto.
+# ripgrep = "rg"
+# fd = "fd"
+#
+# Uložené pojmenované filtry (funkce 086). Názvy musí být jedinečné a neprázdné,
+# dotaz nesmí být prázdný ani obsahovat řídicí znaky.
+saved_filters = []

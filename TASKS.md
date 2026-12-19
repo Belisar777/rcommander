@@ -762,7 +762,8 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
   - uložené filtry (086) se bezpečně validují a ukládají bez ztráty dat;
   - testy pokryjí ovládání dialogu, parsování velikosti/data, ukládání filtrů,
     virtuální panel, běh přes kanál, klávesové mapování a `config.example.toml`.
-- Stav: **TODO**.
+- Stav: **DONE** — `search_dialog.rs`, `search_worker.rs`, `virtual_panel.rs`
+  zapojeny v `input.rs`, `app.rs`, `ui.rs` a `lib.rs`; 381 testů TUI prošlo.
 
 ### E4-T07 — Rychlý náhled, porovnání a velikosti adresářů v TUI
 

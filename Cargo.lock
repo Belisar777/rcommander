@@ -804,6 +804,7 @@ dependencies = [
  "rcommander-core",
  "rcommander-fs-local",
  "rcommander-rename",
+ "rcommander-search",
  "regex",
  "tempfile",
  "thiserror",

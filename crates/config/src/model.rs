@@ -33,6 +33,8 @@ pub struct Config {
     /// Transfer queue settings (concurrency for feature 187; queue itself is
     /// implemented in stage 7).
     pub transfers: Transfers,
+    /// Search tool integration and saved filters (features 086, 088, 089).
+    pub search: SearchConfig,
 }
 
 impl Config {
@@ -61,6 +63,7 @@ impl Config {
         self.external.validate()?;
         self.favorites.validate()?;
         self.transfers.validate()?;
+        self.search.validate()?;
         self.keymap()?;
         Ok(())
     }
@@ -73,7 +76,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 29] = [
+        let entries: [(&str, &str, &str, Action); 31] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -242,6 +245,18 @@ impl Config {
                 &bindings.config_dialog,
                 &defaults.config_dialog,
                 Action::ConfigDialog,
+            ),
+            (
+                "keybindings.search",
+                &bindings.search,
+                &defaults.search,
+                Action::Search,
+            ),
+            (
+                "keybindings.quick_preview",
+                &bindings.quick_preview,
+                &defaults.quick_preview,
+                Action::QuickPreview,
             ),
         ];
 
@@ -504,6 +519,10 @@ pub struct Keybindings {
     pub invert_selection: String,
     /// Key chord opening the TUI configuration dialog (feature 164).
     pub config_dialog: String,
+    /// Key chord opening the search and metadata dialog (features 073–084).
+    pub search: String,
+    /// Key chord toggling the quick preview in the other panel (feature 015).
+    pub quick_preview: String,
 }
 
 impl Default for Keybindings {
@@ -540,6 +559,8 @@ impl Default for Keybindings {
             select_by_regex: "Alt+R".to_owned(),
             invert_selection: "Alt+V".to_owned(),
             config_dialog: "Alt+C".to_owned(),
+            search: "Ctrl+S".to_owned(),
+            quick_preview: "Alt+Q".to_owned(),
         }
     }
 }
@@ -724,6 +745,116 @@ impl Transfers {
     }
 }
 
+/// Search related configuration: optional external tools and saved filters.
+///
+/// `ripgrep` and `fd` are disabled when absent. When enabled they are invoked
+/// as a program plus arguments without a shell and every result is checked by
+/// the internal engine again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchConfig {
+    /// Optional ripgrep program for content searches (feature 088).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ripgrep: Option<String>,
+    /// Optional fd program for name and metadata searches (feature 089).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fd: Option<String>,
+    /// Named, validated saved search filters (feature 086).
+    pub saved_filters: Vec<SavedFilter>,
+}
+
+impl SearchConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        for (field, value) in [("search.ripgrep", &self.ripgrep), ("search.fd", &self.fd)] {
+            if let Some(program) = value {
+                if program.trim().is_empty() {
+                    return Err(ConfigError::invalid(field, "must not be empty when set"));
+                }
+                if program.chars().any(char::is_control) {
+                    return Err(ConfigError::invalid(
+                        field,
+                        "must not contain control characters",
+                    ));
+                }
+            }
+        }
+
+        let mut names = std::collections::BTreeSet::new();
+        for (index, filter) in self.saved_filters.iter().enumerate() {
+            let base = format!("search.saved_filters[{index}]");
+            if filter.name.trim().is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.name"),
+                    "must not be empty",
+                ));
+            }
+            if filter.name.chars().any(char::is_control) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.name"),
+                    "must not contain control characters",
+                ));
+            }
+            if !names.insert(filter.name.as_str()) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.name"),
+                    format!("duplicate saved filter \"{}\"", filter.name),
+                ));
+            }
+            if filter.query.trim().is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.query"),
+                    "must not be empty",
+                ));
+            }
+            if filter.query.chars().any(char::is_control) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.query"),
+                    "must not contain control characters",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Search modes accepted in saved filters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedFilterMode {
+    /// Name substring.
+    Name,
+    /// Wildcard mask.
+    Mask,
+    /// File content substring.
+    Content,
+    /// Regular expression.
+    Regex,
+    /// Size comparison.
+    Size,
+    /// Modification date comparison.
+    Date,
+    /// File extension.
+    Extension,
+}
+
+/// One named saved search filter (feature 086).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedFilter {
+    /// Unique non-empty display name.
+    pub name: String,
+    /// Search mode the query belongs to.
+    pub mode: SavedFilterMode,
+    /// Query text validated by the search dialog.
+    pub query: String,
+    /// Whether subdirectories are included.
+    #[serde(default)]
+    pub recursive: bool,
+    /// Whether hidden entries are included.
+    #[serde(default)]
+    pub include_hidden: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,6 +896,11 @@ mod tests {
         assert_eq!(config.keybindings.select_by_regex, "Alt+R");
         assert_eq!(config.keybindings.invert_selection, "Alt+V");
         assert_eq!(config.keybindings.config_dialog, "Alt+C");
+        assert_eq!(config.keybindings.search, "Ctrl+S");
+        assert_eq!(config.keybindings.quick_preview, "Alt+Q");
+        assert!(config.search.ripgrep.is_none());
+        assert!(config.search.fd.is_none());
+        assert!(config.search.saved_filters.is_empty());
         assert!(config.favorites.entries.is_empty());
         assert_eq!(config.transfers.concurrency, 2);
         assert_eq!(
@@ -1267,4 +1403,64 @@ mod tests {
 
         assert_eq!(parse(&text), config);
     }
+    #[test]
+    fn search_section_parses_saved_filters_and_tools() {
+        let config = parse(
+            r#"
+            [search]
+            ripgrep = "rg"
+            fd = "/usr/bin/fd"
+
+            [[search.saved_filters]]
+            name = "Big images"
+            mode = "size"
+            query = ">=1MiB"
+            recursive = true
+
+            [[search.saved_filters]]
+            name = "Logs"
+            mode = "extension"
+            query = "log"
+            include_hidden = true
+            "#,
+        );
+
+        assert_eq!(config.search.ripgrep.as_deref(), Some("rg"));
+        assert_eq!(config.search.fd.as_deref(), Some("/usr/bin/fd"));
+        assert_eq!(config.search.saved_filters.len(), 2);
+        assert_eq!(config.search.saved_filters[0].mode, SavedFilterMode::Size);
+        assert!(config.search.saved_filters[0].recursive);
+        assert_eq!(
+            config.search.saved_filters[1].mode,
+            SavedFilterMode::Extension
+        );
+        assert!(config.search.saved_filters[1].include_hidden);
+
+        let text = config.to_toml_string().expect("serialize");
+        assert_eq!(parse(&text), config);
+    }
+
+    #[test]
+    fn saved_filters_reject_empty_duplicate_and_control_values() {
+        let empty_name = parse_error(
+            "[search]\nsaved_filters = [{ name = \"  \", mode = \"name\", query = \"a\" }]\n",
+        );
+        assert!(empty_name.contains("search.saved_filters[0].name"), "{empty_name}");
+
+        let duplicate = parse_error(
+            "[search]\nsaved_filters = [{ name = \"A\", mode = \"name\", query = \"a\" }, { name = \"A\", mode = \"mask\", query = \"b\" }]\n",
+        );
+        assert!(duplicate.contains("duplicate saved filter"), "{duplicate}");
+
+        let empty_query = parse_error(
+            "[search]\nsaved_filters = [{ name = \"A\", mode = \"name\", query = \" \" }]\n",
+        );
+        assert!(empty_query.contains("search.saved_filters[0].query"), "{empty_query}");
+
+        let bad_tool = parse_error("[search]\nripgrep = \" \"\n");
+        assert!(bad_tool.contains("search.ripgrep"), "{bad_tool}");
+        let control = parse_error("[search]\nfd = \"f\\u0001d\"\n");
+        assert!(control.contains("search.fd"), "{control}");
+    }
+
 }

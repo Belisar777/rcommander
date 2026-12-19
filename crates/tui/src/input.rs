@@ -358,6 +358,121 @@ pub fn batch_rename_input(event: KeyEvent) -> Option<BatchRenameInput> {
     }
 }
 
+/// One keystroke while the search dialog owns the keyboard
+/// (features 073–084, 086–089, 192).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchInput {
+    /// Append a printable character to the focused field.
+    Char(char),
+    /// Insert a space or toggle a checkbox in the focused field.
+    Space,
+    /// Remove the last character from a text field.
+    Backspace,
+    /// Focus the next field.
+    NextField,
+    /// Switch to the previous search mode.
+    PreviousMode,
+    /// Switch to the next search mode.
+    NextMode,
+    /// Validate and run the current search mode.
+    Run,
+    /// Validate and save the current filter into the configuration.
+    Save,
+    /// Close the dialog without running anything.
+    Cancel,
+}
+
+/// Converts a key press to a search-dialog input.
+///
+/// Up/Left cycle to the previous mode and Down/Right to the next one, so
+/// every mode is reachable without function keys. Tab switches fields,
+/// Enter runs, Esc cancels and Ctrl+S saves the filter. Unsupported
+/// shortcuts are ignored so panel actions cannot fire behind the modal.
+#[must_use]
+pub fn search_input(event: KeyEvent) -> Option<SearchInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    let control = event.modifiers.contains(KeyModifiers::CONTROL);
+    let blocked = event.modifiers.intersects(
+        KeyModifiers::ALT
+            | KeyModifiers::SUPER
+            | KeyModifiers::HYPER
+            | KeyModifiers::META,
+    );
+
+    match event.code {
+        KeyCode::Enter if !control && !blocked => Some(SearchInput::Run),
+        KeyCode::Esc if !blocked => Some(SearchInput::Cancel),
+        KeyCode::Backspace if !control && !blocked => Some(SearchInput::Backspace),
+        KeyCode::Tab | KeyCode::BackTab if !control && !blocked => {
+            Some(SearchInput::NextField)
+        }
+        KeyCode::Up | KeyCode::Left if !control && !blocked => Some(SearchInput::PreviousMode),
+        KeyCode::Down | KeyCode::Right if !control && !blocked => Some(SearchInput::NextMode),
+        KeyCode::Char(character)
+            if control
+                && !blocked
+                && matches!(character, 's' | 'S') =>
+        {
+            Some(SearchInput::Save)
+        }
+        KeyCode::Char(' ') if !control && !blocked => Some(SearchInput::Space),
+        KeyCode::Char(character)
+            if !character.is_control() && !control && !blocked =>
+        {
+            Some(SearchInput::Char(character))
+        }
+        _ => None,
+    }
+}
+
+/// One keystroke while the virtual results panel owns the keyboard
+/// (feature 087).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VirtualPanelInput {
+    /// Move the cursor one result up.
+    Up,
+    /// Move the cursor one result down.
+    Down,
+    /// Move the cursor one page up.
+    PageUp,
+    /// Move the cursor one page down.
+    PageDown,
+    /// Move to the first result.
+    Home,
+    /// Move to the last result.
+    End,
+    /// Reveal the selected result location in the active panel.
+    Open,
+    /// Close the virtual panel.
+    Close,
+}
+
+/// Converts a key press to a virtual-panel input.
+///
+/// The virtual panel owns the keyboard while open; only navigation keys,
+/// Enter and Esc are mapped.
+#[must_use]
+pub fn virtual_panel_input(event: KeyEvent) -> Option<VirtualPanelInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Up => Some(VirtualPanelInput::Up),
+        KeyCode::Down => Some(VirtualPanelInput::Down),
+        KeyCode::PageUp => Some(VirtualPanelInput::PageUp),
+        KeyCode::PageDown => Some(VirtualPanelInput::PageDown),
+        KeyCode::Home => Some(VirtualPanelInput::Home),
+        KeyCode::End => Some(VirtualPanelInput::End),
+        KeyCode::Enter => Some(VirtualPanelInput::Open),
+        KeyCode::Esc => Some(VirtualPanelInput::Close),
+        _ => None,
+    }
+}
+
 /// Converts a key press to the equivalent configured chord.
 ///
 /// Returns `None` for key releases, repeats, unknown keys and modifiers that
@@ -811,5 +926,92 @@ mod tests {
         ] {
             assert_eq!(config_dialog_input(event), None, "event {event:?}");
         }
+    }
+
+    #[test]
+    fn search_input_maps_modes_fields_run_save_and_cancel() {
+        assert_eq!(
+            search_input(press(KeyCode::Char('a'), KeyModifiers::NONE)),
+            Some(SearchInput::Char('a'))
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Char(' '), KeyModifiers::NONE)),
+            Some(SearchInput::Space)
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Backspace, KeyModifiers::NONE)),
+            Some(SearchInput::Backspace)
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Tab, KeyModifiers::NONE)),
+            Some(SearchInput::NextField)
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Up, KeyModifiers::NONE)),
+            Some(SearchInput::PreviousMode)
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Down, KeyModifiers::NONE)),
+            Some(SearchInput::NextMode)
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(SearchInput::Run)
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(SearchInput::Cancel)
+        );
+        assert_eq!(
+            search_input(press(KeyCode::Char('s'), KeyModifiers::CONTROL)),
+            Some(SearchInput::Save)
+        );
+        for event in [
+            press(KeyCode::F(5), KeyModifiers::NONE),
+            press(KeyCode::Char('x'), KeyModifiers::ALT),
+            press(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        ] {
+            assert_eq!(search_input(event), None, "event {event:?}");
+        }
+    }
+
+    #[test]
+    fn virtual_panel_input_maps_navigation_open_and_close() {
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Up, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::Up)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Down, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::Down)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::PageUp, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::PageUp)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::PageDown, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::PageDown)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Home, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::Home)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::End, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::End)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::Open)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::Close)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Char('a'), KeyModifiers::NONE)),
+            None
+        );
     }
 }

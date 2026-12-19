@@ -28,8 +28,10 @@ use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
 use crate::permission_dialog::{OwnerField, PermissionDialog, PermissionKind, mode_label};
 use crate::rename_dialog::RenameDialog;
+use crate::search_dialog::{SearchDialog, SearchField};
 use crate::selection::SelectionDialog;
 use crate::theme::Theme;
+use crate::virtual_panel::VirtualPanel;
 
 const PALETTE_WIDTH: u16 = 60;
 const PALETTE_HEIGHT: u16 = 16;
@@ -55,6 +57,10 @@ const DELETE_WIDTH: u16 = 72;
 const BATCH_RENAME_WIDTH: u16 = 76;
 const BATCH_RENAME_HEIGHT: u16 = 20;
 const CONTEXT_MENU_WIDTH: u16 = 38;
+const SEARCH_DIALOG_WIDTH: u16 = 76;
+const SEARCH_DIALOG_HEIGHT: u16 = 16;
+const VIRTUAL_PANEL_WIDTH: u16 = 76;
+const VIRTUAL_PANEL_HEIGHT: u16 = 20;
 
 /// Draws the whole interface into the frame.
 pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
@@ -73,6 +79,10 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
 
     if let Some(palette) = app.palette() {
         render_palette_dialog(frame, palette, theme);
+    } else if let Some(dialog) = app.search_dialog() {
+        render_search_dialog(frame, dialog, theme);
+    } else if let Some(panel) = app.virtual_panel() {
+        render_virtual_panel(frame, panel, theme);
     } else if let Some(dialog) = app.config_dialog() {
         render_config_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.selection_dialog() {
@@ -170,6 +180,175 @@ fn render_palette_dialog(frame: &mut Frame<'_>, palette: &CommandPalette, theme:
     state.select(Some(cursor.saturating_sub(start)));
     let list = List::new(items).highlight_style(theme.cursor_style());
     frame.render_stateful_widget(list, list_area, &mut state);
+}
+
+fn render_search_dialog(frame: &mut Frame<'_>, dialog: &SearchDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), SEARCH_DIALOG_WIDTH, SEARCH_DIALOG_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(
+            " Search - {} (Enter run, Esc cancel) ",
+            dialog.mode().label()
+        ))
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let marker = |field: SearchField| {
+        if dialog.field() == field {
+            ">"
+        } else {
+            " "
+        }
+    };
+    let mut lines: Vec<Line<'_>> = vec![
+        Line::from(columns::fit(
+            &format!(
+                "Mode: {}  (Up/Down or Left/Right switch modes)",
+                dialog.mode().label()
+            ),
+            inner.width,
+        )),
+        Line::from(format!(
+            "{} {}: {}_",
+            marker(SearchField::Query),
+            dialog.mode().prompt().trim_end_matches(':'),
+            dialog.input()
+        )),
+    ];
+    if dialog.mode().uses_second() {
+        let prompt = dialog
+            .mode()
+            .second_prompt()
+            .unwrap_or("Second path:")
+            .trim_end_matches(':');
+        lines.push(Line::from(format!(
+            "{} {prompt}: {}_",
+            marker(SearchField::Second),
+            dialog.second_input()
+        )));
+    }
+    lines.push(Line::from(format!(
+        "{} [{}] Recursive",
+        marker(SearchField::Recursive),
+        if dialog.recursive() { "x" } else { " " }
+    )));
+    lines.push(Line::from(format!(
+        "{} [{}] Include hidden",
+        marker(SearchField::Hidden),
+        if dialog.include_hidden() { "x" } else { " " }
+    )));
+    lines.push(Line::from(format!(
+        "{} Save filter name: {}_  (Ctrl+S saves)",
+        marker(SearchField::SaveName),
+        dialog.save_name()
+    )));
+    lines.push(Line::from(columns::fit(
+        "Tab switches fields; Enter runs the current mode.",
+        inner.width,
+    )));
+
+    if let Some(error) = dialog.error() {
+        lines.push(Line::styled(
+            columns::fit(&format!("Error: {error}"), inner.width),
+            theme.danger_style(),
+        ));
+    }
+
+    let paragraph = Paragraph::new(lines);
+    frame.render_widget(paragraph, inner);
+}
+
+fn render_virtual_panel(frame: &mut Frame<'_>, panel: &VirtualPanel, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), VIRTUAL_PANEL_WIDTH, VIRTUAL_PANEL_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(
+            " Results: {} (Enter open location, Esc close) ",
+            panel.title()
+        ))
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let summary = Paragraph::new(Line::from(columns::fit(panel.summary(), inner.width)));
+    frame.render_widget(summary, Rect::new(inner.x, inner.y, inner.width, 1));
+
+    let rows_height = inner.height.saturating_sub(2);
+    let rows_area = Rect::new(inner.x, inner.y.saturating_add(1), inner.width, rows_height);
+
+    if panel.is_empty() {
+        let mut messages = vec![Line::from("No results.")];
+        for error in panel.errors() {
+            messages.push(Line::styled(
+                columns::fit(&format!("Error: {error}"), inner.width),
+                theme.danger_style(),
+            ));
+        }
+        let paragraph = Paragraph::new(messages);
+        frame.render_widget(paragraph, Rect::new(inner.x, inner.y.saturating_add(1), inner.width, inner.height.saturating_sub(1)));
+    } else if rows_height > 0 {
+        let entries = panel.entries();
+        let start = panel.scroll().min(entries.len());
+        let capacity = usize::from(rows_height);
+        let end = start.saturating_add(capacity).min(entries.len());
+        let half = inner.width / 2;
+        let items: Vec<ListItem<'_>> = entries[start..end]
+            .iter()
+            .map(|entry| {
+                let label = columns::fit(&entry.label, half);
+                let detail_width = inner.width.saturating_sub(half + 1);
+                let detail = columns::fit(&entry.detail, detail_width);
+                ListItem::new(Line::from(format!("{label} {detail}")))
+            })
+            .collect();
+        let mut state = ListState::default();
+        state.select(
+            panel
+                .cursor()
+                .checked_sub(start)
+                .filter(|offset| *offset < items.len()),
+        );
+        let list = List::new(items).highlight_style(theme.cursor_style());
+        frame.render_stateful_widget(list, rows_area, &mut state);
+    }
+
+    let footer_area = Rect::new(
+        inner.x,
+        inner.y.saturating_add(inner.height.saturating_sub(1)),
+        inner.width,
+        1,
+    );
+    let footer = if let Some(error) = panel.errors().first() {
+        Line::styled(
+            columns::fit(&format!("Error: {error}"), inner.width),
+            theme.danger_style(),
+        )
+    } else {
+        Line::from(columns::fit(
+            "Up/Down/PageUp/PageDown/Home/End navigate; Enter reveals location; Esc closes.",
+            inner.width,
+        ))
+    };
+    frame.render_widget(Paragraph::new(footer), footer_area);
 }
 
 fn render_config_dialog(frame: &mut Frame<'_>, dialog: &ConfigDialog, theme: Theme) {
@@ -1099,7 +1278,10 @@ mod tests {
 
     use super::*;
     use crate::app::{FavoriteDirectory, ShellOptions};
-    use crate::input::{ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind};
+    use crate::input::{
+        ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind, SearchInput,
+        VirtualPanelInput,
+    };
     use crate::panel::PanelEntry;
     use crate::theme::EntryKind;
 
@@ -2284,5 +2466,80 @@ mod tests {
         );
         assert!(rendered.contains("missing"), "buffer: {rendered}");
         assert!(rendered.contains("/dir/broken"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn search_dialog_renders_modes_fields_and_validation_errors() {
+        let mut app = App::new();
+        app.start_both(std::path::Path::new("/work"));
+        let _ = app.take_listing_requests();
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+        app.handle_action(Action::Search);
+        for character in "report".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Search - Name"), "buffer: {rendered}");
+        assert!(rendered.contains("report_"), "buffer: {rendered}");
+        assert!(rendered.contains("[x] Recursive"), "buffer: {rendered}");
+        assert!(rendered.contains("[ ] Include hidden"), "buffer: {rendered}");
+        assert!(rendered.contains("Tab switches fields"), "buffer: {rendered}");
+
+        app.handle_search_input(SearchInput::NextMode);
+        app.handle_search_input(SearchInput::NextMode);
+        app.handle_search_input(SearchInput::NextMode);
+        app.handle_search_input(SearchInput::Char('['));
+        app.handle_search_input(SearchInput::Run);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Search - Regex"), "buffer: {rendered}");
+        assert!(rendered.contains("Error:"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Invalid regex"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn virtual_panel_renders_results_cursor_errors_and_empty_state() {
+        let mut app = app_with(&["a.txt"]);
+        app.apply_search_outcome(crate::SearchOutcome {
+            title: "Name".to_owned(),
+            entries: vec![
+                crate::ResultEntry::new(PathBuf::from("/work/alpha.txt"), "alpha.txt", "12 B"),
+                crate::ResultEntry::new(PathBuf::from("/work/beta.txt"), "beta.txt", "34 B"),
+            ],
+            summary: "2 result(s)".to_owned(),
+            errors: Vec::new(),
+        });
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+        assert!(rendered.contains("Results: Name"), "buffer: {rendered}");
+        assert!(rendered.contains("2 result(s)"), "buffer: {rendered}");
+        assert!(rendered.contains("alpha.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("beta.txt"), "buffer: {rendered}");
+        let (_, row) = position_of(&buffer, "alpha.txt");
+        assert!(
+            buffer[(0, row)].modifier.contains(Modifier::BOLD)
+                || row_text(&buffer, row).contains("alpha.txt"),
+            "row: {}",
+            row_text(&buffer, row)
+        );
+
+        app.handle_virtual_panel_input(VirtualPanelInput::Down);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Enter open location"), "buffer: {rendered}");
+
+        app.apply_search_outcome(crate::SearchOutcome {
+            title: "Regex".to_owned(),
+            entries: Vec::new(),
+            summary: "0 result(s)".to_owned(),
+            errors: vec!["invalid pattern '[' at /work".to_owned()],
+        });
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("No results."), "buffer: {rendered}");
+        assert!(
+            rendered.contains("invalid pattern '[' at /work"),
+            "buffer: {rendered}"
+        );
     }
 }

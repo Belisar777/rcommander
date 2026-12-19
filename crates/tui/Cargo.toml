@@ -12,6 +12,7 @@ workspace = true
 rcommander-config.workspace = true
 rcommander-core.workspace = true
 rcommander-rename.workspace = true
+rcommander-search.workspace = true
 ratatui.workspace = true
 regex.workspace = true
 thiserror.workspace = true

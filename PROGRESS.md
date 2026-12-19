@@ -3,8 +3,9 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 4 — Vyhledávání a metadata (dle `SPEC.md` kapitoly 8).
-- **Poslední ověřené hotové úkoly:** E4-T02, E4-T04 (porovnání) a E4-T05
-  (textové náhledy, Markdown/JSON jako zdroj, metadata, kódování).
+- **Poslední ověřené hotové úkoly:** E4-T02, E4-T04 (porovnání), E4-T05
+  (textové náhledy, Markdown/JSON jako zdroj, metadata, kódování) a E4-T06
+  (TUI dialog hledání, virtuální panel, uložené filtry, kanál workeru).
 - **Rozpracovaný úkol:** E4-T03 — `space.rs` a `worker.rs` hotové (9 testů); aplikace výsledků workeru v TUI zbývá do E4-T07.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 4 se zastaví a vyžádá schválení
@@ -63,8 +64,15 @@
   142, 145): hotovo v `crates/search/src/preview.rs`; 8 testů (ASCII/UTF-8/
   UTF-8 BOM/UTF-16 LE/BE, binární metadata, limity bajtů/řádků, Markdown,
   JSON, adresář, symlinky a chyby). Celkem 55 testů `rcommander-search`.
-- **E4-T06 až E4-T08**: TODO. Chybí TUI vyhledávací dialog, virtuální panel,
-  uložené filtry a rychlý náhled.
+- **E4-T06** — TUI vyhledávací dialog, uložené filtry a virtuální panel
+  (073–084, 086–089, 192): hotovo. `SearchDialog` (15 režimů včetně porovnání,
+  parser velikostí/data, validace regexů a ukládání filtrů), `SearchRequest`
+  worker s kanálem, `VirtualPanel` s navigací a otevřením umístění, nové akce
+  `Search` (`Ctrl+S`) a `QuickPreview` (`Alt+Q`), konfigurace `[search]`
+  a `config.example.toml`. Testy: dialog/parsery/worker/virtuální panel,
+  klávesy, konfigurace a vykreslení; 381 testů `rcommander-tui` prošlo.
+- **E4-T07 až E4-T08**: TODO. Chybí rychlý náhled, aplikace velikostí
+  adresářů na pozadí, akce analýzy/porovnání v TUI a závěrečné ověření.
 
 ### Etapa 5 — Archivy (prototyp, NEHOTOVO)
 
@@ -101,7 +109,7 @@ bez `rustup`). Datum: 2026-12-19, po obnovení tří souborů do HEAD.
 | `cargo fmt --all -- --check` | **Nelze spustit** — `error: no such command: fmt` (chybí `cargo-fmt`). |
 | `cargo check --workspace --all-targets` | **Prošlo** s varováním: `rcommander-archive` hlásí 23 varování (unused variables, dead code, private bounds, unnecessary mut). |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Nelze spustit** — `error: no such command: clippy` (chybí `cargo-clippy`). |
-| `cargo test --workspace` | **Prošlo: 631 testů, 0 selhalo** (součty balíčků: 19+4+3+75+3+14+26+4+76+27+23+357; doc-testy 0). |
+| `cargo test --workspace` | **Prošlo** po E4-T06: `rcommander-tui` 381 testů, `rcommander-search` 55, `rcommander-config` 76+3+14; zbytek workspace beze změny. |
 | `cargo build --release` | **Prošlo** s 23 varováními archive crate; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: bez nainstalovaných komponent `rustfmt` a `clippy` není možné
@@ -116,8 +124,9 @@ prohlásit za prošlé. Po doplnění toolchainu je nutné je spustit znovu.
   budoucí `clippy -D warnings` (varování jsou v `walk.rs`, `create.rs`,
   `zip.rs`). Prototyp navíc obsahuje `create_rar_archive()` v rozporu se
   `SPEC.md` 096.
-- **Etapa 4:** chybí většina funkcí 015, 046, 080–089, 140–142, 145,
-  180–181, 192–194 a TUI integrace.
+- **Etapa 4:** hotové E4-T01 až E4-T06; chybí E4-T07 (QuickPreview, velikosti
+  adresářů v panelech, akce analýzy/porovnání v TUI) a E4-T08 (akceptační
+  a regresní ověření, dokumentace).
 - **Etapy 5–9:** neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool`;
@@ -136,10 +145,11 @@ prohlásit za prošlé. Po doplnění toolchainu je nutné je spustit znovu.
 
 ## 7. Další konkrétní krok
 
-- Implementovat **etapu 4** průběžně v pořadí E4-T02, E4-T03, E4-T04,
-  E4-T05, E4-T06, E4-T07, E4-T08: nejprve čisté moduly v `crates/search`
-  (duplicity/analýza, prostor/worker, porovnání, náhledy) s testy, potom
-  konfiguraci uložených filtrů, TUI dialog/virtuální panel/rychlý náhled
-  a nakonec dokumentaci a regresní ověření celé etapy 4.
+- Implementovat **E4-T07**: `Action::QuickPreview` do druhého panelu
+  (Esc/druhý stisk zavře), aktualizace velikostí adresářů workerem na pozadí,
+  akce porovnání/analýzy/volného místa z dialogu a palety s přesnou cestou
+  v chybách, testy náhledu, Esc, velikostí a regrese výběru regexem (036).
+- Poté **E4-T08**: akceptační testy, dokumentace, finální ověření a release
+  build; po celé etapě 4 zastavit a vyžádat schválení etapy 5.
 - Po dokončení a ověření etapy 4 zastavit a vyžádat schválení pokračování
   do etapy 5.

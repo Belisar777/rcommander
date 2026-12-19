@@ -14,7 +14,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
-use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SortKey};
+use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SavedFilter, SortKey};
 use rcommander_core::journal::{BatchRenameChange, BatchRenameRecord};
 use rcommander_core::{CoreError, Result};
 use rcommander_rename::{
@@ -32,7 +32,7 @@ use crate::geometry;
 use crate::info::FileInfo;
 use crate::input::{
     BatchRenameInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput,
-    PointerEvent, PointerKind,
+    PointerEvent, PointerKind, SearchInput, VirtualPanelInput,
 };
 use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
@@ -41,8 +41,11 @@ use crate::palette::{
 use crate::panel::{Motion, Panel, PanelEntry, PanelId};
 use crate::permission_dialog::{PermissionDialog, PermissionKind, mode_label};
 use crate::rename_dialog::RenameDialog;
+use crate::search_dialog::{SearchDialog, SearchDialogAction, external_tools};
+use crate::search_worker::{SearchOutcome, SearchRequest};
 use crate::selection::{SelectionDialog, SelectionMode};
 use crate::theme::EntryKind;
+use crate::virtual_panel::VirtualPanel;
 
 /// One configured favorite directory shown in the favorites overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,6 +382,9 @@ pub struct App {
     copy_dialog: Option<CopyDialog>,
     link_dialog: Option<LinkDialog>,
     permission_dialog: Option<PermissionDialog>,
+    search_dialog: Option<SearchDialog>,
+    virtual_panel: Option<VirtualPanel>,
+    pending_search: Option<SearchRequest>,
     pending_rename: Option<RenameRequest>,
     pending_batch_rename: Option<BatchRenameRequest>,
     pending_undo: Option<BatchUndoRequest>,
@@ -452,6 +458,9 @@ impl App {
             copy_dialog: None,
             link_dialog: None,
             permission_dialog: None,
+            search_dialog: None,
+            virtual_panel: None,
+            pending_search: None,
             pending_rename: None,
             pending_batch_rename: None,
             pending_undo: None,
@@ -534,6 +543,36 @@ impl App {
         let panel = self.panel(self.active_panel);
         let entry = panel.current_entry(self.show_hidden)?;
         Some(FileInfo::for_entry(entry, panel.current_directory()))
+    }
+
+    /// Open search and metadata dialog, if any (features 073–084, 086–089).
+    #[must_use]
+    pub fn search_dialog(&self) -> Option<&SearchDialog> {
+        self.search_dialog.as_ref()
+    }
+
+    /// True while the search dialog owns the keyboard.
+    #[must_use]
+    pub fn search_dialog_open(&self) -> bool {
+        self.search_dialog.is_some()
+    }
+
+    /// Virtual results panel, if any (feature 087).
+    #[must_use]
+    pub fn virtual_panel(&self) -> Option<&VirtualPanel> {
+        self.virtual_panel.as_ref()
+    }
+
+    /// True while the virtual results panel owns the keyboard.
+    #[must_use]
+    pub fn virtual_panel_open(&self) -> bool {
+        self.virtual_panel.is_some()
+    }
+
+    /// Takes the pending background search request for the event loop.
+    #[must_use]
+    pub fn take_search_request(&mut self) -> Option<SearchRequest> {
+        self.pending_search.take()
     }
 
     /// Open command palette, if any (feature 003).
@@ -887,6 +926,9 @@ impl App {
             self.panels[id.index()].set_visible_rows(rows);
             self.panels[id.index()].reconcile(self.show_hidden);
         }
+        if let Some(panel) = self.virtual_panel.as_mut() {
+            panel.set_visible_rows(area.height.min(20).saturating_sub(4).max(1));
+        }
     }
 
     /// Requests shutdown.
@@ -910,6 +952,22 @@ impl App {
         if self.palette.is_some() {
             if matches!(action, Action::Cancel | Action::CommandPalette) {
                 self.palette = None;
+                self.notice = None;
+            }
+            return;
+        }
+
+        if self.search_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.search_dialog = None;
+                self.notice = None;
+            }
+            return;
+        }
+
+        if self.virtual_panel.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.virtual_panel = None;
                 self.notice = None;
             }
             return;
@@ -1054,6 +1112,10 @@ impl App {
             Action::HistoryForward => self.history_forward(),
             Action::ShowFavorites => self.open_favorites(),
             Action::FileInfo => self.show_file_info(),
+            Action::Search => self.open_search_dialog(),
+            Action::QuickPreview => {
+                self.set_notice("Quick preview is not implemented yet.");
+            }
             Action::SelectByMask => self.open_selection_dialog(SelectionMode::Mask),
             Action::SelectByRegex => self.open_selection_dialog(SelectionMode::Regex),
             Action::InvertSelection => self.invert_selection(),
@@ -2513,6 +2575,8 @@ impl App {
         if self.palette.is_some()
             || self.favorites_open
             || self.info_open
+            || self.search_dialog.is_some()
+            || self.virtual_panel.is_some()
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
             || self.create_dialog.is_some()
@@ -2638,6 +2702,227 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn open_search_dialog(&mut self) {
+        self.search_dialog = Some(SearchDialog::new());
+        self.context_menu = None;
+        self.notice = None;
+    }
+
+    /// Applies one search-dialog keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_search_input(&mut self, input: SearchInput) -> bool {
+        if self.search_dialog.is_none() {
+            return false;
+        }
+
+        let action = self
+            .search_dialog
+            .as_mut()
+            .map_or(SearchDialogAction::Cancel, |dialog| dialog.handle_input(input));
+
+        match action {
+            SearchDialogAction::Continue => {}
+            SearchDialogAction::Run => self.submit_search(),
+            SearchDialogAction::Save => self.save_search_filter(),
+            SearchDialogAction::Cancel => {
+                self.search_dialog = None;
+                self.notice = None;
+            }
+        }
+
+        true
+    }
+
+    fn submit_search(&mut self) {
+        if self.pending_search.is_some() {
+            return;
+        }
+        let Some(dialog) = self.search_dialog.as_ref() else {
+            return;
+        };
+
+        let root = self.panels[self.active_panel.index()]
+            .current_directory()
+            .map(Path::to_path_buf);
+        let Some(root) = root else {
+            if let Some(dialog) = self.search_dialog.as_mut() {
+                dialog.set_error("No active directory to search.");
+            }
+            return;
+        };
+        let current_file = self.panels[self.active_panel.index()]
+            .current_entry(self.show_hidden)
+            .filter(|entry| !entry.is_dir)
+            .map(|entry| entry.path.clone());
+        let tools = external_tools(&self.config);
+        let request = dialog.build_request(&root, current_file.as_deref(), &tools);
+
+        match request {
+            Ok(request) => {
+                self.pending_search = Some(request);
+                self.search_dialog = None;
+                self.notice = Some("Starting search...".to_owned());
+            }
+            Err(message) => {
+                if let Some(dialog) = self.search_dialog.as_mut() {
+                    dialog.set_error(message);
+                }
+            }
+        }
+    }
+
+    fn save_search_filter(&mut self) {
+        let filter = {
+            let Some(dialog) = self.search_dialog.as_mut() else {
+                return;
+            };
+            match dialog.to_saved_filter() {
+                Ok(filter) => filter,
+                Err(message) => {
+                    dialog.set_error(message);
+                    return;
+                }
+            }
+        };
+
+        match self.store_saved_filter(filter.clone()) {
+            Ok(()) => {
+                if let Some(dialog) = self.search_dialog.as_mut() {
+                    dialog.clear_error();
+                }
+                self.notice = Some(format!("Saved filter '{}'.", filter.name));
+            }
+            Err(message) => {
+                if let Some(dialog) = self.search_dialog.as_mut() {
+                    dialog.set_error(message);
+                }
+            }
+        }
+    }
+
+    /// Stores one validated saved filter without losing other configured
+    /// filters or changing anything when validation fails (feature 086).
+    fn store_saved_filter(&mut self, filter: SavedFilter) -> std::result::Result<(), String> {
+        let mut candidate = self.config.clone();
+        if let Some(existing) = candidate
+            .search
+            .saved_filters
+            .iter_mut()
+            .find(|existing| existing.name == filter.name)
+        {
+            *existing = filter;
+        } else {
+            candidate.search.saved_filters.push(filter);
+        }
+        candidate.validate().map_err(|error| error.to_string())?;
+        self.config = candidate;
+        Ok(())
+    }
+
+    /// Shows the finished background task in the virtual results panel.
+    pub fn apply_search_outcome(&mut self, outcome: SearchOutcome) {
+        if outcome.entries.is_empty() && !outcome.errors.is_empty() {
+            self.notice = Some(format!("Task failed: {}", outcome.errors[0]));
+        } else {
+            self.notice = None;
+        }
+        self.virtual_panel = Some(VirtualPanel::new(
+            outcome.title,
+            outcome.entries,
+            outcome.summary,
+            outcome.errors,
+        ));
+        if let Some(panel) = self.virtual_panel.as_mut() {
+            panel.set_visible_rows(14);
+        }
+    }
+
+    /// Reports a worker that could not start or ended without a result.
+    pub fn finish_search_failure(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.notice = Some(message.clone());
+        self.virtual_panel = Some(VirtualPanel::new(
+            "Search",
+            Vec::new(),
+            "Task failed.",
+            vec![message],
+        ));
+    }
+
+    /// Applies one virtual results panel keystroke.
+    ///
+    /// Returns false when the panel is not open, so the caller can fall back
+    /// to the configured keymap.
+    pub fn handle_virtual_panel_input(&mut self, input: VirtualPanelInput) -> bool {
+        if self.virtual_panel.is_none() {
+            return false;
+        }
+
+        match input {
+            VirtualPanelInput::Up => self.move_virtual(Motion::Up),
+            VirtualPanelInput::Down => self.move_virtual(Motion::Down),
+            VirtualPanelInput::PageUp => self.move_virtual(Motion::PageUp),
+            VirtualPanelInput::PageDown => self.move_virtual(Motion::PageDown),
+            VirtualPanelInput::Home => self.move_virtual(Motion::Home),
+            VirtualPanelInput::End => self.move_virtual(Motion::End),
+            VirtualPanelInput::Open => self.open_virtual_result(),
+            VirtualPanelInput::Close => {
+                self.virtual_panel = None;
+                self.notice = None;
+            }
+        }
+
+        true
+    }
+
+    fn move_virtual(&mut self, motion: Motion) {
+        if let Some(panel) = self.virtual_panel.as_mut() {
+            panel.move_cursor(motion);
+        }
+    }
+
+    fn open_virtual_result(&mut self) {
+        let Some(entry) = self
+            .virtual_panel
+            .as_ref()
+            .and_then(VirtualPanel::current)
+            .cloned()
+        else {
+            self.set_notice("There is no result to open.");
+            return;
+        };
+
+        if entry.is_directory {
+            self.virtual_panel = None;
+            self.active_panel_mut().visit_directory(entry.path);
+            self.notice = None;
+            return;
+        }
+
+        let Some(parent) = entry.path.parent().map(Path::to_path_buf) else {
+            self.set_notice(format!(
+                "Result {} has no parent directory.",
+                entry.path.display()
+            ));
+            return;
+        };
+        self.virtual_panel = None;
+        let show_hidden = self.show_hidden;
+        let panel = self.active_panel_mut();
+        if panel.is_current_directory(&parent) {
+            if !panel.focus_path(&entry.path, show_hidden) {
+                panel.request_reload();
+                panel.request_focus(entry.path);
+            }
+        } else {
+            panel.visit_directory(parent);
+            panel.request_focus(entry.path);
+        }
+        self.notice = None;
     }
 
     fn open_selected_favorite(&mut self) {
@@ -3036,6 +3321,8 @@ mod tests {
     use crate::panel::PanelEntry;
     use crate::permission_dialog::OwnerField;
     use crate::theme::EntryKind;
+    use crate::virtual_panel::ResultEntry;
+    use std::path::Path;
 
     fn viewport() -> Rect {
         Rect::new(0, 0, 80, 24)
@@ -6093,5 +6380,295 @@ mod tests {
         app.handle_action(Action::Cancel);
         assert!(!app.permission_dialog_open());
         assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn search_action_opens_dialog_and_cycles_modes_without_function_keys() {
+        use crate::search_dialog::SearchMode;
+
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::Search);
+        assert!(app.search_dialog_open());
+        assert_eq!(app.search_dialog().map(SearchDialog::mode), Some(SearchMode::Name));
+
+        app.handle_search_input(SearchInput::NextMode);
+        assert_eq!(
+            app.search_dialog().map(SearchDialog::mode),
+            Some(SearchMode::Mask)
+        );
+        for _ in 1..SearchMode::ALL.len() {
+            app.handle_search_input(SearchInput::NextMode);
+        }
+        assert_eq!(
+            app.search_dialog().map(SearchDialog::mode),
+            Some(SearchMode::Name)
+        );
+        app.handle_search_input(SearchInput::PreviousMode);
+        assert_eq!(
+            app.search_dialog().map(SearchDialog::mode),
+            Some(SearchMode::CompareFiles)
+        );
+
+        app.handle_search_input(SearchInput::Cancel);
+        assert!(!app.search_dialog_open());
+        assert!(!app.is_quitting());
+        assert!(app.notice().is_none());
+    }
+
+    #[test]
+    fn search_dialog_submits_a_request_for_the_active_directory() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::Search);
+        for character in "alpha".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        app.handle_search_input(SearchInput::Run);
+
+        assert!(!app.search_dialog_open());
+        let request = app.take_search_request().expect("search request");
+        match request {
+            SearchRequest::Search {
+                title,
+                options,
+                tools,
+            } => {
+                assert_eq!(title, "Name");
+                assert_eq!(options.root, PathBuf::from("/dir"));
+                assert_eq!(options.query.name.as_deref(), Some("alpha"));
+                assert!(options.recursive);
+                assert!(!options.include_hidden);
+                assert!(!tools.is_enabled());
+            }
+            other => panic!("unexpected request {other:?}"),
+        }
+    }
+
+    #[test]
+    fn search_dialog_invalid_regex_keeps_dialog_open_with_error() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::Search);
+        for _ in 0..3 {
+            app.handle_search_input(SearchInput::NextMode);
+        }
+        app.handle_search_input(SearchInput::Char('['));
+        app.handle_search_input(SearchInput::Run);
+
+        assert!(app.search_dialog_open());
+        assert!(app.take_search_request().is_none());
+        assert!(
+            app.search_dialog()
+                .and_then(SearchDialog::error)
+                .is_some_and(|error| error.contains("Invalid regex")),
+            "error: {:?}",
+            app.search_dialog().and_then(SearchDialog::error)
+        );
+    }
+
+    #[test]
+    fn saved_filters_validate_preserve_existing_and_do_not_lose_data() {
+        use rcommander_config::SavedFilterMode;
+
+        let mut app = app_in_directory("/dir");
+        app.config.search.saved_filters.push(SavedFilter {
+            name: "Existing".to_owned(),
+            mode: SavedFilterMode::Name,
+            query: "old".to_owned(),
+            recursive: true,
+            include_hidden: false,
+        });
+        app.handle_action(Action::Search);
+        for character in "notes".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        for _ in 0..3 {
+            app.handle_search_input(SearchInput::NextField);
+        }
+        for character in "Docs".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        app.handle_search_input(SearchInput::Save);
+
+        assert!(app.search_dialog().is_some());
+        assert!(app.notice().is_some_and(|notice| notice.contains("Docs")));
+        assert_eq!(app.config().search.saved_filters.len(), 2);
+        let saved = app
+            .config()
+            .search
+            .saved_filters
+            .iter()
+            .find(|filter| filter.name == "Docs")
+            .expect("saved filter");
+        assert_eq!(saved.mode, SavedFilterMode::Name);
+        assert_eq!(saved.query, "notes");
+        assert!(saved.recursive);
+        assert!(
+            app.config()
+                .search
+                .saved_filters
+                .iter()
+                .any(|filter| filter.name == "Existing" && filter.query == "old")
+        );
+
+        app.handle_search_input(SearchInput::NextMode);
+        assert_eq!(
+            app.search_dialog().map(SearchDialog::mode),
+            Some(crate::search_dialog::SearchMode::Mask)
+        );
+        for character in "*.rs".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        for _ in 0..3 {
+            app.handle_search_input(SearchInput::NextField);
+        }
+        for character in "Docs".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        app.handle_search_input(SearchInput::Save);
+        assert_eq!(app.config().search.saved_filters.len(), 2);
+        assert!(
+            app.config()
+                .search
+                .saved_filters
+                .iter()
+                .any(|filter| filter.name == "Docs"
+                    && filter.mode == SavedFilterMode::Mask
+                    && filter.query == "*.rs")
+        );
+
+        let before = app.config().search.saved_filters.clone();
+        for _ in 0..3 {
+            app.handle_search_input(SearchInput::NextMode);
+        }
+        assert_eq!(
+            app.search_dialog().map(SearchDialog::mode),
+            Some(crate::search_dialog::SearchMode::Size)
+        );
+        for character in "nonsense".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        for _ in 0..3 {
+            app.handle_search_input(SearchInput::NextField);
+        }
+        for character in "Bad".chars() {
+            app.handle_search_input(SearchInput::Char(character));
+        }
+        app.handle_search_input(SearchInput::Save);
+        assert_eq!(app.config().search.saved_filters, before);
+        assert!(
+            app.search_dialog()
+                .and_then(SearchDialog::error)
+                .is_some(),
+            "invalid saved filter must report an error"
+        );
+
+        let roundtrip = app.config().to_toml_string().expect("serialize config");
+        assert_eq!(
+            Config::from_toml_str(&roundtrip).expect("parse config"),
+            *app.config()
+        );
+    }
+
+    #[test]
+    fn virtual_panel_navigates_opens_results_and_closes_with_escape() {
+        let mut app = App::new();
+        app.start_both(Path::new("/work"));
+        let _ = app.take_listing_requests();
+        let mut b = PanelEntry::new("b.txt", EntryKind::Regular);
+        b.path = PathBuf::from("/work/b.txt");
+        let mut a = PanelEntry::new("a.txt", EntryKind::Regular);
+        a.path = PathBuf::from("/work/a.txt");
+        app.panel_mut(PanelId::Left).set_entries(vec![b, a]);
+        app.set_viewport(viewport());
+        app.apply_search_outcome(SearchOutcome {
+            title: "Name".to_owned(),
+            entries: vec![
+                ResultEntry::new(PathBuf::from("/work/a.txt"), "a.txt", "10 B"),
+                ResultEntry::new(PathBuf::from("/work/sub"), "sub", "directory").with_directory(true),
+            ],
+            summary: "2 result(s)".to_owned(),
+            errors: Vec::new(),
+        });
+        assert!(app.virtual_panel_open());
+
+        app.handle_virtual_panel_input(VirtualPanelInput::Down);
+        assert_eq!(app.virtual_panel().map(VirtualPanel::cursor), Some(1));
+        app.handle_virtual_panel_input(VirtualPanelInput::End);
+        assert_eq!(app.virtual_panel().map(VirtualPanel::cursor), Some(1));
+        app.handle_virtual_panel_input(VirtualPanelInput::Home);
+        assert_eq!(app.virtual_panel().map(VirtualPanel::cursor), Some(0));
+        app.handle_virtual_panel_input(VirtualPanelInput::PageDown);
+        assert_eq!(app.virtual_panel().map(VirtualPanel::cursor), Some(1));
+        app.handle_virtual_panel_input(VirtualPanelInput::PageUp);
+        assert_eq!(app.virtual_panel().map(VirtualPanel::cursor), Some(0));
+
+        app.handle_virtual_panel_input(VirtualPanelInput::Open);
+        assert!(!app.virtual_panel_open());
+        assert!(app.panel(PanelId::Left).is_current_directory(Path::new("/work")));
+        assert_eq!(
+            app.panel(PanelId::Left).current_entry(true).map(|entry| entry.path.clone()),
+            Some(PathBuf::from("/work/a.txt"))
+        );
+
+        app.apply_search_outcome(SearchOutcome {
+            title: "Empty directories".to_owned(),
+            entries: vec![
+                ResultEntry::new(PathBuf::from("/work/sub"), "sub", "empty directory")
+                    .with_directory(true),
+            ],
+            summary: "1 empty directory".to_owned(),
+            errors: Vec::new(),
+        });
+        app.handle_virtual_panel_input(VirtualPanelInput::Open);
+        assert!(app.panel(PanelId::Left).is_current_directory(Path::new("/work/sub")));
+        assert_eq!(
+            app.take_listing_requests(),
+            vec![(PanelId::Left, PathBuf::from("/work/sub"))]
+        );
+
+        app.apply_search_outcome(SearchOutcome {
+            title: "Empty".to_owned(),
+            entries: Vec::new(),
+            summary: "0 result(s)".to_owned(),
+            errors: Vec::new(),
+        });
+        assert!(app.virtual_panel().is_some_and(VirtualPanel::is_empty));
+        app.handle_virtual_panel_input(VirtualPanelInput::Close);
+        assert!(!app.virtual_panel_open());
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn failed_search_outcomes_keep_an_exact_error_message() {
+        let mut app = App::new();
+        app.apply_search_outcome(SearchOutcome {
+            title: "Regex".to_owned(),
+            entries: Vec::new(),
+            summary: "0 result(s)".to_owned(),
+            errors: vec!["invalid pattern '[' at /work".to_owned()],
+        });
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("invalid pattern")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            app.virtual_panel()
+                .map(VirtualPanel::errors)
+                .unwrap_or(&[])
+                .first()
+                .map(String::as_str),
+            Some("invalid pattern '[' at /work")
+        );
+
+        app.finish_search_failure("Cannot start search worker: too many threads");
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("too many threads")),
+            "notice: {:?}",
+            app.notice()
+        );
+        app.handle_virtual_panel_input(VirtualPanelInput::Close);
+        assert!(!app.virtual_panel_open());
     }
 }

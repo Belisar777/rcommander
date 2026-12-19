@@ -18,6 +18,8 @@
 //! ADR-024.
 
 use std::io::IsTerminal;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
@@ -48,9 +50,12 @@ pub mod palette;
 pub mod panel;
 pub mod permission_dialog;
 pub mod rename_dialog;
+pub mod search_dialog;
+pub mod search_worker;
 pub mod selection;
 pub mod theme;
 pub mod ui;
+pub mod virtual_panel;
 
 pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, CopyRequest, CreateRequest, DeleteRequest,
@@ -67,7 +72,7 @@ pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{
     BatchRenameInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput,
-    PointerEvent, PointerKind,
+    PointerEvent, PointerKind, SearchInput, VirtualPanelInput,
 };
 pub use link_dialog::{LinkDialog, LinkField, LinkKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
@@ -76,8 +81,14 @@ pub use permission_dialog::{
     OwnerField, PermissionDialog, PermissionKind, mode_label, symbolic_permissions,
 };
 pub use rename_dialog::RenameDialog;
+pub use search_dialog::{
+    SearchDialog, SearchDialogAction, SearchField, SearchMode, external_tools,
+    parse_size_filter, parse_size_value, parse_time_filter,
+};
+pub use search_worker::{SearchOutcome, SearchRequest, execute_search, spawn_search};
 pub use selection::{Matcher, SelectionDialog, SelectionMode};
 pub use theme::{EntryKind, Theme};
+pub use virtual_panel::{ResultEntry, VirtualPanel};
 
 /// Crossterm types re-exported for callers that build key events.
 pub use ratatui::crossterm;
@@ -163,6 +174,7 @@ fn event_loop(
     launcher: &mut dyn FileLauncher,
 ) -> Result<(), TuiError> {
     let mut app = App::with_options(options);
+    let mut search_results: Option<Receiver<SearchOutcome>> = None;
 
     match std::env::current_dir() {
         Ok(directory) => app.start_both(&directory),
@@ -170,6 +182,8 @@ fn event_loop(
     }
 
     loop {
+        run_pending_search(&mut app, &mut search_results);
+        poll_search_results(&mut app, &mut search_results);
         run_pending_create(&mut app, backend);
         run_pending_rename(&mut app, backend);
         run_pending_batch_rename(&mut app, backend);
@@ -186,6 +200,10 @@ fn event_loop(
 
         if app.is_quitting() {
             return Ok(());
+        }
+
+        if !event::poll(Duration::from_millis(50))? {
+            continue;
         }
 
         match event::read()? {
@@ -205,6 +223,20 @@ fn event_loop(
                 if app.palette_open() {
                     if let Some(input) = input::palette_input(key) {
                         app.handle_palette_input(input);
+                    }
+                    continue;
+                }
+
+                if app.search_dialog_open() {
+                    if let Some(input) = input::search_input(key) {
+                        app.handle_search_input(input);
+                    }
+                    continue;
+                }
+
+                if app.virtual_panel_open() {
+                    if let Some(input) = input::virtual_panel_input(key) {
+                        app.handle_virtual_panel_input(input);
                     }
                     continue;
                 }
@@ -292,6 +324,45 @@ fn event_loop(
             }
             _ => {}
         }
+    }
+}
+
+/// Starts a background search or metadata worker requested by the dialog.
+fn run_pending_search(app: &mut App, receiver: &mut Option<Receiver<SearchOutcome>>) {
+    let Some(request) = app.take_search_request() else {
+        return;
+    };
+
+    match spawn_search(request) {
+        Ok(results) => {
+            *receiver = Some(results);
+            app.set_notice("Search running in the background...");
+        }
+        Err(error) => app.finish_search_failure(format!("Cannot start search worker: {error}")),
+    }
+}
+
+/// Applies a finished background result without blocking the event loop.
+fn poll_search_results(app: &mut App, receiver: &mut Option<Receiver<SearchOutcome>>) {
+    let outcome = match receiver.as_ref() {
+        Some(results) => match results.try_recv() {
+            Ok(outcome) => Some(Ok(outcome)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(())),
+        },
+        None => None,
+    };
+
+    match outcome {
+        Some(Ok(outcome)) => {
+            *receiver = None;
+            app.apply_search_outcome(outcome);
+        }
+        Some(Err(())) => {
+            *receiver = None;
+            app.finish_search_failure("Search worker stopped without returning a result.");
+        }
+        None => {}
     }
 }
 
