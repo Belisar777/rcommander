@@ -687,7 +687,7 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
   - největší soubory jsou seřazené sestupně podle velikosti s limitem;
   - testy pokryjí shodné/rozdílné soubory, různé velikosti, prázdné adresáře,
     symlinky, chyby s přesnou cestou a limit.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E4-T03 — Využití disku, volné místo, analýza a velikosti na pozadí
 

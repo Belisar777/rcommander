@@ -3,8 +3,8 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 4 — Vyhledávání a metadata (dle `SPEC.md` kapitoly 8).
-- **Poslední ověřený hotový úkol:** E4-T01 — Vyhledávací engine a filtry (23 testů).
-- **Nejbližší úkol:** E4-T02 — Duplicity, prázdné adresáře a největší soubory.
+- **Poslední ověřený hotový úkol:** E4-T02 — Duplicity, prázdné adresáře a největší soubory.
+- **Nejbližší úkol:** E4-T03 — Využití disku, volné místo, analýza a velikosti na pozadí.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 4 se zastaví a vyžádá schválení
   etapy 5.
@@ -48,9 +48,13 @@
 
 - **E4-T01** — Vyhledávací engine a filtry (073–081, 088, 089): hotovo,
   23 testů v `crates/search` (`query.rs`, `tools.rs`, `walk.rs`).
-- **E4-T02 až E4-T08**: TODO. Chybí duplicity, prázdné adresáře, největší
-  soubory, diskový prostor/velikosti na pozadí, porovnání, textové náhledy,
-  TUI vyhledávací dialog, virtuální panel, uložené filtry a rychlý náhled.
+- **E4-T02** — Duplicity, prázdné adresáře a největší soubory (082–084, 192):
+  hotovo v `crates/search/src/{duplicates,analysis}.rs`; 9 nových testů
+  (obsahové duplicity bez hash-only důvěry, prázdné adresáře včetně skrytých
+  položek, největší soubory s limitem). Celkem 32 testů `rcommander-search`.
+- **E4-T03 až E4-T08**: TODO. Chybí diskový prostor/velikosti na pozadí,
+  porovnání, textové náhledy, TUI vyhledávací dialog, virtuální panel,
+  uložené filtry a rychlý náhled.
 
 ### Etapa 5 — Archivy (prototyp, NEHOTOVO)
 

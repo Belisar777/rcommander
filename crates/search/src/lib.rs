@@ -11,10 +11,17 @@
 //! The crate is independent of the terminal and never invokes a shell.
 
 pub mod error;
+mod analysis;
+mod duplicates;
 mod query;
 mod tools;
 mod walk;
 
+pub use analysis::{
+    EmptyDirectoriesReport, LargestFilesReport, find_empty_directories, find_largest_files,
+    largest_files,
+};
+pub use duplicates::{DuplicateGroup, DuplicateReport, find_duplicates};
 pub use error::{Result, SearchError};
 pub use query::{
     ContentMatch, DEFAULT_MAX_RESULTS, RegexTarget, SearchOptions, SearchQuery, SearchReport,
