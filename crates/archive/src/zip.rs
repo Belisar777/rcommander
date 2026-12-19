@@ -1,5 +1,5 @@
 //! Extraction of ZIP archive contents to the filesystem.
-//! 
+//!
 //! Every extraction is subject to safety rules:
 //! - Path traversal (`../`) is always rejected.
 //! - Absolute paths are rejected.
@@ -9,18 +9,15 @@
 //!   extraction, but the error is recorded in the report.
 
 use std::ffi::OsStr;
-use std::io;
-use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::path::PathBuf;
-use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
 
 use crate::error::{ArchiveError, Result};
-use zip::ZipArchive;
 
 /// Options for archive extraction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ExtractionOptions {
     /// Maximum total decompressed bytes (0 = no limit).
     pub max_total_bytes: u64,
@@ -30,17 +27,6 @@ pub struct ExtractionOptions {
     pub preserve_symlinks: bool,
     /// When true, hidden files (starting with `.`) are extracted.
     pub include_hidden: bool,
-}
-
-impl Default for ExtractionOptions {
-    fn default() -> Self {
-        Self {
-            max_total_bytes: 0,
-            max_items: 0,
-            preserve_symlinks: false,
-            include_hidden: false,
-        }
-    }
 }
 
 /// Result of attempting to extract one archive entry.
@@ -67,8 +53,10 @@ impl ExtractOutcome {
     /// True when the outcome is a success (extracted or directory created).
     #[must_use]
     pub fn is_success(&self) -> bool {
-        matches!(self, ExtractOutcome::Extracted { .. }
-            | ExtractOutcome::DirectoryCreated { .. })
+        matches!(
+            self,
+            ExtractOutcome::Extracted { .. } | ExtractOutcome::DirectoryCreated { .. }
+        )
     }
     /// True when the outcome means the entry was skipped.
     #[must_use]
@@ -112,7 +100,8 @@ pub fn extract_zip_archive(
     let mut report = ExtractionReport::default();
 
     // Open the ZIP archive (mutable, needed for by_index()).
-    let file = std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
+    let file =
+        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|error| ArchiveError::ReadError {
         message: format!("cannot open ZIP archive: {error}"),
     })?;
@@ -125,7 +114,9 @@ pub fn extract_zip_archive(
         let file_name = raw_name.map(|s| s.to_string()).unwrap_or_default();
 
         // Get the ZipFile for this entry (mutable borrow returns new ZipFile each time).
-        let mut zip_file = zip.by_index(i).map_err(|error| ArchiveError::io(archive_path, error.into()))?;
+        let mut zip_file = zip
+            .by_index(i)
+            .map_err(|error| ArchiveError::io(archive_path, error.into()))?;
 
         // Determine if this entry is a directory.
         let is_dir = zip_file.is_dir();
@@ -142,7 +133,7 @@ pub fn extract_zip_archive(
         }
 
         // Check hidden files.
-        let file_name_obj = path.file_name().map_or_else(|| OsStr::new(""), |n| n);
+        let file_name_obj = path.file_name().unwrap_or(OsStr::new(""));
         let is_hidden = file_name_obj.as_bytes().first() == Some(&b'.');
         if is_hidden && !options.include_hidden {
             report.skipped += 1;
@@ -169,8 +160,10 @@ pub fn extract_zip_archive(
             }
 
             // Extract the file using io::copy from the ZipFile reader.
-            let mut out_file = std::fs::File::create(&target_path).map_err(|error| ArchiveError::io(&target_path, error))?;
-            std::io::copy(&mut zip_file, &mut out_file).map_err(|error| ArchiveError::io(&target_path, error))?;
+            let mut out_file = std::fs::File::create(&target_path)
+                .map_err(|error| ArchiveError::io(&target_path, error))?;
+            std::io::copy(&mut zip_file, &mut out_file)
+                .map_err(|error| ArchiveError::io(&target_path, error))?;
             report.extracted += 1;
             items_extracted += 1;
 
@@ -193,17 +186,24 @@ pub fn extract_zip_entry(
     options: &ExtractionOptions,
 ) -> Result<ExtractOutcome> {
     // Open the ZIP archive (mutable, needed for by_index()).
-    let file = std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
+    let file =
+        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|error| ArchiveError::ReadError {
         message: format!("cannot open ZIP archive: {error}"),
     })?;
 
     // Get the file name for this entry.
-    let raw_name = zip.file_names().nth(entry_index).transpose().unwrap_or_default();
+    let raw_name = zip
+        .file_names()
+        .nth(entry_index)
+        .transpose()
+        .unwrap_or_default();
     let file_name = raw_name.map(|s| s.to_string()).unwrap_or_default();
 
     // Get the ZipFile for this entry.
-    let mut zip_file = zip.by_index(entry_index).map_err(|error| ArchiveError::io(archive_path, error.into()))?;
+    let mut zip_file = zip
+        .by_index(entry_index)
+        .map_err(|error| ArchiveError::io(archive_path, error.into()))?;
 
     // Determine if this entry is a directory.
     let is_dir = zip_file.is_dir();
@@ -218,7 +218,7 @@ pub fn extract_zip_entry(
         });
     }
 
-    let file_name_obj = path.file_name().map_or_else(|| OsStr::new(""), |n| n);
+    let file_name_obj = path.file_name().unwrap_or(OsStr::new(""));
     let is_hidden = file_name_obj.as_bytes().first() == Some(&b'.');
     if is_hidden && !options.include_hidden {
         return Ok(ExtractOutcome::Skipped {
@@ -237,8 +237,10 @@ pub fn extract_zip_entry(
         if let Some(parent) = target_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let mut out_file = std::fs::File::create(&target_path).map_err(|error| ArchiveError::io(&target_path, error))?;
-        std::io::copy(&mut zip_file, &mut out_file).map_err(|error| ArchiveError::io(&target_path, error))?;
+        let mut out_file = std::fs::File::create(&target_path)
+            .map_err(|error| ArchiveError::io(&target_path, error))?;
+        std::io::copy(&mut zip_file, &mut out_file)
+            .map_err(|error| ArchiveError::io(&target_path, error))?;
         Ok(ExtractOutcome::Extracted {
             output_path: target_path,
         })
@@ -247,21 +249,27 @@ pub fn extract_zip_entry(
 
 /// Get information about a ZIP archive entry.
 pub fn zip_entry_info(archive_path: &Path, entry_index: usize) -> Result<String> {
-    let mut zip = zip::ZipArchive::new(
-        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?
-    ).map_err(|error| ArchiveError::ReadError {
+    let zip = zip::ZipArchive::new(
+        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?,
+    )
+    .map_err(|error| ArchiveError::ReadError {
         message: format!("cannot open ZIP archive: {error}"),
     })?;
-    let raw_name = zip.file_names().nth(entry_index).transpose().unwrap_or_default();
+    let raw_name = zip
+        .file_names()
+        .nth(entry_index)
+        .transpose()
+        .unwrap_or_default();
     let name = raw_name.map(|s| s.to_string()).unwrap_or_default();
     Ok(name)
 }
 
 /// Count entries in a ZIP archive.
 pub fn zip_entry_count(archive_path: &Path) -> Result<usize> {
-    let mut zip = zip::ZipArchive::new(
-        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?
-    ).map_err(|error| ArchiveError::ReadError {
+    let zip = zip::ZipArchive::new(
+        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?,
+    )
+    .map_err(|error| ArchiveError::ReadError {
         message: format!("cannot open ZIP archive: {error}"),
     })?;
     Ok(zip.len())
@@ -270,39 +278,44 @@ pub fn zip_entry_count(archive_path: &Path) -> Result<usize> {
 /// Get the name of a ZIP archive entry.
 pub fn zip_entry_name(archive_path: &Path, entry_index: usize) -> Result<String> {
     let mut zip = zip::ZipArchive::new(
-        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?
-    ).map_err(|error| ArchiveError::ReadError {
+        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?,
+    )
+    .map_err(|error| ArchiveError::ReadError {
         message: format!("cannot open ZIP archive: {error}"),
     })?;
-    let entry = zip.by_index(entry_index).map_err(|error| ArchiveError::io(archive_path, error.into()))?;
-    let name = entry.name().map_err(|error| ArchiveError::io(archive_path, error.into()))?.to_string();
+    let entry = zip
+        .by_index(entry_index)
+        .map_err(|error| ArchiveError::io(archive_path, error.into()))?;
+    let name = entry
+        .name()
+        .map_err(|error| ArchiveError::io(archive_path, error.into()))?
+        .to_string();
     Ok(name)
 }
 
 /// Get the size of a ZIP archive entry.
 pub fn zip_entry_size(archive_path: &Path, entry_index: usize) -> Result<u64> {
     let mut zip = zip::ZipArchive::new(
-        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?
-    ).map_err(|error| ArchiveError::ReadError {
+        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?,
+    )
+    .map_err(|error| ArchiveError::ReadError {
         message: format!("cannot open ZIP archive: {error}"),
     })?;
-    let entry = zip.by_index(entry_index).map_err(|error| ArchiveError::io(archive_path, error.into()))?;
+    let entry = zip
+        .by_index(entry_index)
+        .map_err(|error| ArchiveError::io(archive_path, error.into()))?;
     Ok(entry.size())
 }
 
 /// Check if 7-Zip is available.
 pub fn seven_z_available() -> bool {
-    let output = Command::new("7z")
-        .args(&["t"])
-        .output();
+    let output = Command::new("7z").args(["t"]).output();
     output.map(|o| o.status.success()).unwrap_or(false)
 }
 
 /// Check if UNRAR is available.
 pub fn unrar_available() -> bool {
-    let output = Command::new("unrar")
-        .args(&["t"])
-        .output();
+    let output = Command::new("unrar").args(["t"]).output();
     output.map(|o| o.status.success()).unwrap_or(false)
 }
 
@@ -310,29 +323,35 @@ pub fn unrar_available() -> bool {
 pub fn extract_7z_archive(
     archive_path: &Path,
     target_dir: &Path,
-    options: &ExtractionOptions,
+    _options: &ExtractionOptions,
 ) -> Result<ExtractionReport> {
     if !seven_z_available() {
         return Err(ArchiveError::ExternalProgramNotFound {
             program: "7z".to_owned(),
         });
     }
-    
+
     let _ = std::fs::create_dir_all(target_dir);
-    
+
     let status = Command::new("7z")
-        .args(&["x", archive_path.to_str().unwrap_or(""), "-o", target_dir.to_str().unwrap_or(""), "-y"])
+        .args([
+            "x",
+            archive_path.to_str().unwrap_or(""),
+            "-o",
+            target_dir.to_str().unwrap_or(""),
+            "-y",
+        ])
         .status()
         .map_err(|e| ArchiveError::ExtractionFailed {
             program: "7z".to_owned(),
             message: format!("Failed to run 7z: {}", e),
         })?;
-    
+
     if status.success() {
-        let mut report = ExtractionReport::default();
-        report.extracted = 1;
-        report.truncated = false;
-        Ok(report)
+        Ok(ExtractionReport {
+            extracted: 1,
+            ..ExtractionReport::default()
+        })
     } else {
         Err(ArchiveError::ExtractionFailed {
             program: "7z".to_owned(),
@@ -345,29 +364,35 @@ pub fn extract_7z_archive(
 pub fn extract_rar_archive(
     archive_path: &Path,
     target_dir: &Path,
-    options: &ExtractionOptions,
+    _options: &ExtractionOptions,
 ) -> Result<ExtractionReport> {
     if !unrar_available() {
         return Err(ArchiveError::ExternalProgramNotFound {
             program: "unrar".to_owned(),
         });
     }
-    
+
     let _ = std::fs::create_dir_all(target_dir);
-    
+
     let status = Command::new("unrar")
-        .args(&["x", "-inul", archive_path.to_str().unwrap_or(""), target_dir.to_str().unwrap_or(""), "-y"])
+        .args([
+            "x",
+            "-inul",
+            archive_path.to_str().unwrap_or(""),
+            target_dir.to_str().unwrap_or(""),
+            "-y",
+        ])
         .status()
         .map_err(|e| ArchiveError::ExtractionFailed {
             program: "unrar".to_owned(),
             message: format!("Failed to run unrar: {}", e),
         })?;
-    
+
     if status.success() {
-        let mut report = ExtractionReport::default();
-        report.extracted = 1;
-        report.truncated = false;
-        Ok(report)
+        Ok(ExtractionReport {
+            extracted: 1,
+            ..ExtractionReport::default()
+        })
     } else {
         Err(ArchiveError::ExtractionFailed {
             program: "unrar".to_owned(),
@@ -380,22 +405,27 @@ pub fn extract_rar_archive(
 pub fn create_7z_archive(
     source_dir: &Path,
     archive_path: &Path,
-    options: &ExtractionOptions,
+    _options: &ExtractionOptions,
 ) -> Result<()> {
     if !seven_z_available() {
         return Err(ArchiveError::ExternalProgramNotFound {
             program: "7z".to_owned(),
         });
     }
-    
+
     let status = Command::new("7z")
-        .args(&["a", "-t7z", archive_path.to_str().unwrap_or(""), source_dir.to_str().unwrap_or("")])
+        .args([
+            "a",
+            "-t7z",
+            archive_path.to_str().unwrap_or(""),
+            source_dir.to_str().unwrap_or(""),
+        ])
         .status()
         .map_err(|e| ArchiveError::ExtractionFailed {
             program: "7z".to_owned(),
             message: format!("Failed to create 7z archive: {}", e),
         })?;
-    
+
     if status.success() {
         Ok(())
     } else {
@@ -410,22 +440,26 @@ pub fn create_7z_archive(
 pub fn create_rar_archive(
     source_dir: &Path,
     archive_path: &Path,
-    options: &ExtractionOptions,
+    _options: &ExtractionOptions,
 ) -> Result<()> {
     if !unrar_available() {
         return Err(ArchiveError::ExternalProgramNotFound {
             program: "unrar".to_owned(),
         });
     }
-    
+
     let status = Command::new("rar")
-        .args(&["a", archive_path.to_str().unwrap_or(""), source_dir.to_str().unwrap_or("")])
+        .args([
+            "a",
+            archive_path.to_str().unwrap_or(""),
+            source_dir.to_str().unwrap_or(""),
+        ])
         .status()
         .map_err(|e| ArchiveError::ExtractionFailed {
             program: "rar".to_owned(),
             message: format!("Failed to create RAR archive: {}", e),
         })?;
-    
+
     if status.success() {
         Ok(())
     } else {

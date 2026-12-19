@@ -6,17 +6,16 @@
 //! unsafe symbolic links. Limits on decompressed data and item count are
 //! configurable.
 
-pub mod error;
-pub mod walk;
-pub mod extract;
 pub mod create;
+pub mod error;
+pub mod extract;
+pub mod walk;
 pub mod zip;
 
+pub use create::{CreateFormat, CreationOptions, create_tar_archive};
 pub use error::ArchiveError;
+pub use extract::{ExtractionOptions, extract_archive};
 pub use walk::{ArchiveEntry, ArchiveFormat};
-pub use extract::{extract_archive, ExtractionOptions};
-pub use create::{create_tar_archive, CreateFormat, CreationOptions};
 pub use zip::{
-    extract_zip_archive, extract_zip_entry, zip_entry_count, zip_entry_info,
-    zip_entry_size,
+    extract_zip_archive, extract_zip_entry, zip_entry_count, zip_entry_info, zip_entry_size,
 };

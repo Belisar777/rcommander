@@ -3,12 +3,9 @@
 //! Currently supports creating TAR archives. Other formats (ZIP, 7z, RAR)
 //! can be invoked via external programs.
 
-use std::io;
 use std::path::Path;
-use std::path::PathBuf;
 
 use crate::error::{ArchiveError, Result};
-use crate::walk::ArchiveFormat;
 
 /// Format of archive to create.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,28 +62,30 @@ impl CreationReport {
 pub fn create_tar_archive(
     source_dir: &Path,
     archive_path: &Path,
-    options: &CreationOptions,
+    _options: &CreationOptions,
 ) -> Result<CreationReport> {
     // Ensure parent directory exists.
     if let Some(parent) = archive_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let file = std::fs::File::create(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
+    let file = std::fs::File::create(archive_path)
+        .map_err(|error| ArchiveError::io(archive_path, error))?;
     let mut tar = tar::Builder::new(file);
 
     // Read directory entries and add them to the tar.
     // Walk the directory recursively.
-    let add_result = add_dir_all(&source_dir, &mut tar)?;
-    let tar_result = tar.finish()?;
+    add_dir_all(source_dir, &mut tar)?;
+    tar.finish()?;
 
-    Ok(CreationReport { added: 1, errors: vec![], truncated: false })
+    Ok(CreationReport {
+        added: 1,
+        errors: vec![],
+        truncated: false,
+    })
 }
 
-fn add_dir_all(
-    dir: &Path,
-    tar: &mut tar::Builder<std::fs::File>,
-) -> Result<()> {
+fn add_dir_all(dir: &Path, tar: &mut tar::Builder<std::fs::File>) -> Result<()> {
     let entries = std::fs::read_dir(dir).map_err(|error| ArchiveError::io(dir, error))?;
 
     for entry_result in entries {
@@ -104,7 +103,7 @@ fn add_dir_all(
             // second is the file to read data from.
             // Hmm, for directories, `append_dir_all` might just record the directory entry.
             // Let me just recurse and add files within.
-            let _ = add_dir_all_recursive(&path, tar);
+            add_dir_all_recursive(&path, tar);
         } else {
             // For files, we need to open them and pass a reader
             // Actually, tar::Builder::append_file takes `path: P: AsRef<Path>` and `file: &mut Read`
@@ -119,10 +118,7 @@ fn add_dir_all(
     Ok(())
 }
 
-fn add_dir_all_recursive(
-    dir: &Path,
-    tar: &mut tar::Builder<std::fs::File>,
-) {
+fn add_dir_all_recursive(dir: &Path, tar: &mut tar::Builder<std::fs::File>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,

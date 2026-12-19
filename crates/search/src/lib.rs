@@ -10,10 +10,10 @@
 //!
 //! The crate is independent of the terminal and never invokes a shell.
 
-pub mod error;
 mod analysis;
 mod compare;
 mod duplicates;
+pub mod error;
 mod preview;
 mod query;
 mod space;

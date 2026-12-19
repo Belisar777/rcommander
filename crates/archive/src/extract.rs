@@ -9,17 +9,14 @@
 //!   extraction, but the error is recorded in the report.
 
 use std::ffi::OsStr;
-use std::io;
-use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::path::PathBuf;
-use std::os::unix::ffi::OsStrExt;
 
 use crate::error::{ArchiveError, Result};
-use crate::walk::{ArchiveEntry, WalkControl};
 
 /// Options for archive extraction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ExtractionOptions {
     /// Maximum total decompressed bytes (0 = no limit).
     pub max_total_bytes: u64,
@@ -29,17 +26,6 @@ pub struct ExtractionOptions {
     pub preserve_symlinks: bool,
     /// When true, hidden files (starting with `.`) are extracted.
     pub include_hidden: bool,
-}
-
-impl Default for ExtractionOptions {
-    fn default() -> Self {
-        Self {
-            max_total_bytes: 0,
-            max_items: 0,
-            preserve_symlinks: false,
-            include_hidden: false,
-        }
-    }
 }
 
 /// Result of attempting to extract one archive entry.
@@ -66,8 +52,10 @@ impl ExtractOutcome {
     /// True when the outcome is a success (extracted or directory created).
     #[must_use]
     pub fn is_success(&self) -> bool {
-        matches!(self, ExtractOutcome::Extracted { .. }
-            | ExtractOutcome::DirectoryCreated { .. })
+        matches!(
+            self,
+            ExtractOutcome::Extracted { .. } | ExtractOutcome::DirectoryCreated { .. }
+        )
     }
     /// True when the outcome means the entry was skipped.
     #[must_use]
@@ -111,19 +99,24 @@ pub fn extract_archive(
     let mut report = ExtractionReport::default();
 
     // Read the TAR archive.
-    let file = std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
+    let file =
+        std::fs::File::open(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
     let mut archive = tar::Archive::new(file);
 
     let mut items_extracted: u64 = 0;
 
     // Iterate over entries in the archive.
     // Use map_err to convert io::Error to ArchiveError, then iterate.
-    let entries_result = archive.entries().map_err(|error| ArchiveError::io(archive_path, error))?;
+    let entries_result = archive
+        .entries()
+        .map_err(|error| ArchiveError::io(archive_path, error))?;
     for entry_result in entries_result {
         let mut entry = entry_result.map_err(|error| ArchiveError::io(archive_path, error))?;
 
         // Get the path of the entry.
-        let path = entry.path().map_err(|error| ArchiveError::io(archive_path, error))?;
+        let path = entry
+            .path()
+            .map_err(|error| ArchiveError::io(archive_path, error))?;
 
         // Safety: reject path traversal and absolute paths.
         // Check the full path string for ".." to catch traversal attempts.
@@ -136,7 +129,7 @@ pub fn extract_archive(
         }
 
         // Check hidden files.
-        let file_name = path.file_name().map_or_else(|| OsStr::new(""), |n| n);
+        let file_name = path.file_name().unwrap_or(OsStr::new(""));
         let is_hidden = file_name.as_bytes().first() == Some(&b'.');
         if is_hidden && !options.include_hidden {
             report.skipped += 1;
@@ -163,8 +156,10 @@ pub fn extract_archive(
             }
 
             // Extract the file using std::io::copy with Entry's Read impl.
-            let mut out_file = std::fs::File::create(&target_path).map_err(|error| ArchiveError::io(&target_path, error))?;
-            std::io::copy(&mut entry, &mut out_file).map_err(|error| ArchiveError::io(&target_path, error))?;
+            let mut out_file = std::fs::File::create(&target_path)
+                .map_err(|error| ArchiveError::io(&target_path, error))?;
+            std::io::copy(&mut entry, &mut out_file)
+                .map_err(|error| ArchiveError::io(&target_path, error))?;
             report.extracted += 1;
             items_extracted += 1;
 

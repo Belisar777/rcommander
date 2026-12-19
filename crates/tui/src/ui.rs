@@ -204,11 +204,7 @@ fn render_search_dialog(frame: &mut Frame<'_>, dialog: &SearchDialog, theme: The
     }
 
     let marker = |field: SearchField| {
-        if dialog.field() == field {
-            ">"
-        } else {
-            " "
-        }
+        if dialog.field() == field { ">" } else { " " }
     };
     let mut lines: Vec<Line<'_>> = vec![
         Line::from(columns::fit(
@@ -304,7 +300,15 @@ fn render_virtual_panel(frame: &mut Frame<'_>, panel: &VirtualPanel, theme: Them
             ));
         }
         let paragraph = Paragraph::new(messages);
-        frame.render_widget(paragraph, Rect::new(inner.x, inner.y.saturating_add(1), inner.width, inner.height.saturating_sub(1)));
+        frame.render_widget(
+            paragraph,
+            Rect::new(
+                inner.x,
+                inner.y.saturating_add(1),
+                inner.width,
+                inner.height.saturating_sub(1),
+            ),
+        );
     } else if rows_height > 0 {
         let entries = panel.entries();
         let start = panel.scroll().min(entries.len());
@@ -1150,10 +1154,10 @@ fn render_quick_preview_panel(
     preview: &QuickPreview,
     theme: Theme,
 ) {
-    let name = preview
-        .path
-        .file_name()
-        .map_or_else(|| preview.path.display().to_string(), |name| name.to_string_lossy().into_owned());
+    let name = preview.path.file_name().map_or_else(
+        || preview.path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
     let block = Block::default()
         .borders(Borders::ALL)
         .title(format!(" Quick preview: {name} "))
@@ -1184,9 +1188,7 @@ fn render_quick_preview_panel(
                 ),
                 inner.width,
             )));
-            lines.push(Line::from(
-                "Esc or the preview shortcut closes this panel.",
-            ));
+            lines.push(Line::from("Esc or the preview shortcut closes this panel."));
             lines.push(Line::from(""));
             for line in data.content.lines() {
                 let mut sanitized = String::with_capacity(line.len());
@@ -1202,17 +1204,12 @@ fn render_quick_preview_panel(
         }
         Err(error) => {
             lines.push(Line::styled(error.as_str(), theme.danger_style()));
-            lines.push(Line::from(
-                "Esc or the preview shortcut closes this panel.",
-            ));
+            lines.push(Line::from("Esc or the preview shortcut closes this panel."));
         }
     }
 
     lines.truncate(usize::from(inner.height));
-    frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }),
-        inner,
-    );
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn entry_line(
@@ -2561,8 +2558,14 @@ mod tests {
         assert!(rendered.contains("Search - Name"), "buffer: {rendered}");
         assert!(rendered.contains("report_"), "buffer: {rendered}");
         assert!(rendered.contains("[x] Recursive"), "buffer: {rendered}");
-        assert!(rendered.contains("[ ] Include hidden"), "buffer: {rendered}");
-        assert!(rendered.contains("Tab switches fields"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("[ ] Include hidden"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("Tab switches fields"),
+            "buffer: {rendered}"
+        );
 
         app.handle_search_input(SearchInput::NextMode);
         app.handle_search_input(SearchInput::NextMode);
@@ -2572,10 +2575,7 @@ mod tests {
         let rendered = text(&draw(&app, Theme::new(true)));
         assert!(rendered.contains("Search - Regex"), "buffer: {rendered}");
         assert!(rendered.contains("Error:"), "buffer: {rendered}");
-        assert!(
-            rendered.contains("Invalid regex"),
-            "buffer: {rendered}"
-        );
+        assert!(rendered.contains("Invalid regex"), "buffer: {rendered}");
     }
 
     #[test]
@@ -2606,7 +2606,10 @@ mod tests {
 
         app.handle_virtual_panel_input(VirtualPanelInput::Down);
         let rendered = text(&draw(&app, Theme::new(true)));
-        assert!(rendered.contains("Enter open location"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("Enter open location"),
+            "buffer: {rendered}"
+        );
 
         app.apply_search_outcome(crate::SearchOutcome {
             title: "Regex".to_owned(),
@@ -2643,7 +2646,10 @@ mod tests {
             rendered.contains("Quick preview: note.txt"),
             "buffer: {rendered}"
         );
-        assert!(rendered.contains("hello preview body"), "buffer: {rendered}");
+        assert!(
+            rendered.contains("hello preview body"),
+            "buffer: {rendered}"
+        );
         assert!(rendered.contains("Kind: text"), "buffer: {rendered}");
         assert!(rendered.contains("Encoding: ASCII"), "buffer: {rendered}");
         let (preview_x, _) = position_of(&buffer, "Quick preview: note.txt");
@@ -2653,10 +2659,7 @@ mod tests {
         assert!(!app.quick_preview_open());
         assert!(!app.is_quitting());
         let rendered = text(&draw(&app, Theme::new(true)));
-        assert!(
-            !rendered.contains("Quick preview"),
-            "buffer: {rendered}"
-        );
+        assert!(!rendered.contains("Quick preview"), "buffer: {rendered}");
     }
 
     #[test]
@@ -2679,14 +2682,8 @@ mod tests {
             rendered.contains("Kind: binary/metadata"),
             "buffer: {rendered}"
         );
-        assert!(
-            rendered.contains("Binary file"),
-            "buffer: {rendered}"
-        );
-        assert!(
-            rendered.contains("metadata only"),
-            "buffer: {rendered}"
-        );
+        assert!(rendered.contains("Binary file"), "buffer: {rendered}");
+        assert!(rendered.contains("metadata only"), "buffer: {rendered}");
         assert!(
             !rendered.contains("binary payload"),
             "binary bytes must stay as metadata only: {rendered}"
@@ -2696,7 +2693,8 @@ mod tests {
         let missing = temp.path().join("missing.pdf");
         let mut missing_entry = PanelEntry::new("missing.pdf", EntryKind::Regular);
         missing_entry.path = missing.clone();
-        app.panel_mut(PanelId::Left).set_entries(vec![missing_entry]);
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![missing_entry]);
         app.handle_action(Action::QuickPreview);
         let rendered = text(&draw(&app, Theme::new(true)));
         assert!(rendered.contains("Cannot preview"), "buffer: {rendered}");

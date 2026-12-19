@@ -226,7 +226,10 @@ mod tests {
     fn current_entry_keeps_exact_path() {
         let mut panel = panel(2);
         panel.move_cursor(Motion::Down);
-        assert_eq!(panel.current().expect("current").path, PathBuf::from("/tmp/file1"));
+        assert_eq!(
+            panel.current().expect("current").path,
+            PathBuf::from("/tmp/file1")
+        );
         assert_eq!(panel.summary(), "2 results");
         assert_eq!(panel.title(), "Name");
     }

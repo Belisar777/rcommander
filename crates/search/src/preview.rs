@@ -172,12 +172,8 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> Option<String> {
 pub fn decode_text(bytes: &[u8]) -> Option<DecodedText> {
     let encoding = detect_encoding(bytes);
     let text = match encoding {
-        TextEncoding::Ascii | TextEncoding::Utf8 => {
-            std::str::from_utf8(bytes).ok()?.to_owned()
-        }
-        TextEncoding::Utf8Bom => {
-            std::str::from_utf8(bytes.get(3..)?).ok()?.to_owned()
-        }
+        TextEncoding::Ascii | TextEncoding::Utf8 => std::str::from_utf8(bytes).ok()?.to_owned(),
+        TextEncoding::Utf8Bom => std::str::from_utf8(bytes.get(3..)?).ok()?.to_owned(),
         TextEncoding::Utf16Le => decode_utf16(bytes.get(2..)?, true)?,
         TextEncoding::Utf16Be => decode_utf16(bytes.get(2..)?, false)?,
         TextEncoding::Binary => return None,
@@ -191,7 +187,10 @@ fn metadata_summary(heading: &str, path: &Path, metadata: &fs::Metadata, extra: 
         .modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or_else(|| "unknown".to_owned(), |age| format!("{}s since epoch", age.as_secs()));
+        .map_or_else(
+            || "unknown".to_owned(),
+            |age| format!("{}s since epoch", age.as_secs()),
+        );
     format!(
         "{heading}: {}\nSize: {} bytes\nPermissions: {:04o}\nModified: {modified}\n{extra}",
         path.display(),
@@ -290,10 +289,9 @@ pub fn preview_path(path: &Path, options: &PreviewOptions) -> Result<Preview> {
             // prefix without ever accepting embedded NUL bytes.
             (1..=4).find_map(|drop| {
                 let end = bytes.len().checked_sub(drop)?;
-                decode_text(&bytes[..end])
-                    .filter(|decoded| {
-                        matches!(decoded.encoding, TextEncoding::Ascii | TextEncoding::Utf8)
-                    })
+                decode_text(&bytes[..end]).filter(|decoded| {
+                    matches!(decoded.encoding, TextEncoding::Ascii | TextEncoding::Utf8)
+                })
             })
         } else {
             None
@@ -557,11 +555,23 @@ mod tests {
         ));
 
         assert!(matches!(
-            preview_path(&target, &PreviewOptions { max_bytes: 0, max_lines: 1 }),
+            preview_path(
+                &target,
+                &PreviewOptions {
+                    max_bytes: 0,
+                    max_lines: 1
+                }
+            ),
             Err(SearchError::InvalidQuery { .. })
         ));
         assert!(matches!(
-            preview_path(&target, &PreviewOptions { max_bytes: 1, max_lines: 0 }),
+            preview_path(
+                &target,
+                &PreviewOptions {
+                    max_bytes: 1,
+                    max_lines: 0
+                }
+            ),
             Err(SearchError::InvalidQuery { .. })
         ));
     }

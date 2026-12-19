@@ -1145,3 +1145,33 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření:** Testy `rcommander-tui` pokrývají náhled textu, binárky a chyby
   ve vykreslení, zavření `Esc`, přepínání, zachování značek po výběru regexem,
   aplikaci velikostí a jejich přežití relistingu i chybovou hlášku s cestou.
+
+## ADR-036 — Lokální nástrojové kontroly a vyčištění Clippy
+
+- **Datum:** 2026-12-19
+- **Stav:** přijato
+- **Kontext:** V prostředí chyběly `cargo-fmt` a `cargo-clippy`, takže
+  povinné kontroly nebylo možné spustit. Po jejich doplnění odhalily
+  `clippy -D warnings` skutečné nálezy v etapě 4 (`let_and_return`,
+  `manual_range_contains`, `large_enum_variant`) a řadu varování v prototypu
+  `rcommander-archive`, který je zatím bez testů.
+- **Rozhodnutí:**
+  - chybějící nástroje (`rustfmt`/`cargo-fmt`, `clippy`/`cargo-clippy`, `rg`,
+    `fd`, `7z`/`7zz`, `unrar`/`unrar-free`) byly bez rootu rozbaleny z Ubuntu
+    balíčků do `~/.local` (`~/.local/bin` je v `PATH`);
+  - `SearchRequest::Search.options` je `Box<SearchOptions>`, aby varianta
+    nezvětšovala velikost enumu; volající používají `Box::new(...)`;
+  - v `rcommander-search` zjednodušen `let_and_return` a v `rcommander-tui`
+    použito `RangeInclusive::contains`;
+  - v prototypu `rcommander-archive` byly pouze mechanicky odstraněny
+    nepoužité importy/proměnné, doplněny `Default` derive a opraveny
+    clippy nálezy (formátování sjednotil `cargo fmt --all`). Žádná funkce
+    etapy 5 nebyla implementována ani opravena; `create_rar_archive()` a stub
+    `archive_walk` zůstávají k řešení v etapě 5.
+- **Důsledky:** všechny povinné kontroly (`fmt --check`, `check`, `clippy
+  -D warnings`, `test`, `build --release`) nyní procházejí. Lokální instalace
+  nástrojů platí pro uživatele `sec` v tomto prostředí a není součástí
+  repozitáře.
+- **Ověření:** `cargo fmt --all -- --check`, `cargo check --workspace
+  --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (703 testů) a `cargo build --release` prošly.

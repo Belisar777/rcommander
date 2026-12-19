@@ -285,7 +285,12 @@ mod tests {
         let shallow = find_duplicates(root, false, false).expect("duplicates");
         assert_eq!(shallow.groups.len(), 1);
         assert_eq!(shallow.groups[0].files.len(), 2);
-        assert!(shallow.groups[0].files.iter().all(|p| p.parent() == Some(root)));
+        assert!(
+            shallow.groups[0]
+                .files
+                .iter()
+                .all(|p| p.parent() == Some(root))
+        );
 
         let hidden = find_duplicates(root, false, true).expect("duplicates");
         assert_eq!(hidden.duplicate_file_count(), 4);
@@ -306,7 +311,12 @@ mod tests {
         write(root, "locked/nested.txt", b"other-data");
 
         let report = find_duplicates(root, true, false).expect("duplicates");
-        assert!(report.groups.iter().all(|group| !group.files.iter().any(|p| p.ends_with("link.txt"))));
+        assert!(
+            report
+                .groups
+                .iter()
+                .all(|group| !group.files.iter().any(|p| p.ends_with("link.txt")))
+        );
         assert!(
             report
                 .groups

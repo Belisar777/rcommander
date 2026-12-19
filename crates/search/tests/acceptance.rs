@@ -97,12 +97,7 @@ fn search_duplicates_empty_directories_and_largest_files_cover_the_stage() {
 fn comparison_space_and_previews_report_exact_paths_and_bound_work() {
     let left = workspace();
     let right = TempDir::new().expect("right");
-    for relative in [
-        "alpha.txt",
-        "sub/beta.txt",
-        "sub/gamma.rs",
-        "binary.dat",
-    ] {
+    for relative in ["alpha.txt", "sub/beta.txt", "sub/gamma.rs", "binary.dat"] {
         let source = left.path().join(relative);
         let target = right.path().join(relative);
         if let Some(parent) = target.parent() {
@@ -110,11 +105,14 @@ fn comparison_space_and_previews_report_exact_paths_and_bound_work() {
         }
         fs::copy(source, target).expect("copy");
     }
-    fs::write(right.path().join("alpha.txt"), b"HELLO ALPHA\nneedle line\n")
-        .expect("change");
+    fs::write(
+        right.path().join("alpha.txt"),
+        b"HELLO ALPHA\nneedle line\n",
+    )
+    .expect("change");
 
-    let comparison = compare_directories(left.path(), right.path(), true, false)
-        .expect("directory comparison");
+    let comparison =
+        compare_directories(left.path(), right.path(), true, false).expect("directory comparison");
     assert!(comparison.errors.is_empty(), "{:?}", comparison.errors);
     let alpha = comparison
         .differences
@@ -131,8 +129,7 @@ fn comparison_space_and_previews_report_exact_paths_and_bound_work() {
     .expect("file comparison");
     assert!(!file_comparison.equal);
     let missing = left.path().join("missing.txt");
-    let error = compare_files(&missing, &right.path().join("alpha.txt"))
-        .expect_err("missing file");
+    let error = compare_files(&missing, &right.path().join("alpha.txt")).expect_err("missing file");
     assert!(error.to_string().contains(&missing.display().to_string()));
 
     let usage = directory_usage(left.path()).expect("usage");
@@ -183,11 +180,8 @@ fn comparison_space_and_previews_report_exact_paths_and_bound_work() {
     assert!(text.content.contains("hello"));
     assert!(!text.content.contains("needle"));
 
-    let binary = preview_path(
-        &left.path().join("binary.dat"),
-        &PreviewOptions::default(),
-    )
-    .expect("binary metadata");
+    let binary = preview_path(&left.path().join("binary.dat"), &PreviewOptions::default())
+        .expect("binary metadata");
     assert_eq!(binary.kind, rcommander_search::PreviewKind::Binary);
     assert!(binary.content.contains("Binary file"));
     assert!(!binary.content.contains("binary payload"));
@@ -196,8 +190,8 @@ fn comparison_space_and_previews_report_exact_paths_and_bound_work() {
     assert_eq!(directory.kind, rcommander_search::PreviewKind::Directory);
     assert!(directory.content.contains("Entries:"));
 
-    let missing_preview = preview_path(&missing, &PreviewOptions::default())
-        .expect_err("missing preview");
+    let missing_preview =
+        preview_path(&missing, &PreviewOptions::default()).expect_err("missing preview");
     assert!(
         missing_preview
             .to_string()

@@ -9,11 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use regex::RegexBuilder;
 use rcommander_config::{Config, SavedFilter, SavedFilterMode};
 use rcommander_search::{
     ExternalTools, RegexTarget, SearchOptions, SearchQuery, SizeFilter, TimeFilter,
 };
+use regex::RegexBuilder;
 
 use crate::input::SearchInput;
 use crate::search_worker::SearchRequest;
@@ -149,18 +149,12 @@ impl SearchMode {
     }
 
     fn previous(self) -> Self {
-        let index = Self::ALL
-            .iter()
-            .position(|mode| *mode == self)
-            .unwrap_or(0);
+        let index = Self::ALL.iter().position(|mode| *mode == self).unwrap_or(0);
         Self::ALL[(index + Self::ALL.len() - 1) % Self::ALL.len()]
     }
 
     fn next(self) -> Self {
-        let index = Self::ALL
-            .iter()
-            .position(|mode| *mode == self)
-            .unwrap_or(0);
+        let index = Self::ALL.iter().position(|mode| *mode == self).unwrap_or(0);
         Self::ALL[(index + 1) % Self::ALL.len()]
     }
 }
@@ -476,7 +470,7 @@ impl SearchDialog {
                     .query(query);
                 Ok(SearchRequest::Search {
                     title: self.mode.label().to_owned(),
-                    options,
+                    options: Box::new(options),
                     tools: tools.clone(),
                 })
             }
@@ -747,7 +741,7 @@ fn parse_date(text: &str) -> Result<i64, String> {
     let day: i64 = parts[2]
         .parse()
         .map_err(|_| format!("Invalid day in '{text}'."))?;
-    if year < 1970 || year > 9999 {
+    if !(1970..=9999).contains(&year) {
         return Err(format!("Year in '{text}' is outside 1970..9999."));
     }
     if !(1..=12).contains(&month) {
@@ -867,7 +861,15 @@ mod tests {
     #[test]
     fn field_cycling_and_checkbox_toggling_work() {
         let mut dialog = SearchDialog::new();
-        assert_eq!(dialog.fields(), vec![SearchField::Query, SearchField::Recursive, SearchField::Hidden, SearchField::SaveName]);
+        assert_eq!(
+            dialog.fields(),
+            vec![
+                SearchField::Query,
+                SearchField::Recursive,
+                SearchField::Hidden,
+                SearchField::SaveName
+            ]
+        );
         dialog.handle_input(SearchInput::Char('a'));
         dialog.handle_input(SearchInput::Space);
         assert_eq!(dialog.input(), "a ");
@@ -888,7 +890,10 @@ mod tests {
         assert_eq!(dialog.field(), SearchField::Query);
 
         dialog.set_mode(SearchMode::CompareFiles);
-        assert_eq!(dialog.fields()[0..2], [SearchField::Query, SearchField::Second]);
+        assert_eq!(
+            dialog.fields()[0..2],
+            [SearchField::Query, SearchField::Second]
+        );
         dialog.handle_input(SearchInput::NextField);
         dialog.handle_input(SearchInput::Char('b'));
         assert_eq!(dialog.second_input(), "b");
@@ -959,18 +964,27 @@ mod tests {
         assert!(parse_date("2024-1-1").is_err());
 
         let range = parse_time_filter("2024-01-01..2024-01-02").expect("range");
-        assert_eq!(range.after, Some(UNIX_EPOCH + Duration::from_secs(19_723 * 86_400)));
+        assert_eq!(
+            range.after,
+            Some(UNIX_EPOCH + Duration::from_secs(19_723 * 86_400))
+        );
         assert_eq!(
             range.before,
             Some(UNIX_EPOCH + Duration::from_secs(19_724 * 86_400 + 86_399))
         );
         let from = parse_time_filter(">=2024-02-29").expect("from");
-        assert_eq!(from.after, Some(UNIX_EPOCH + Duration::from_secs(19_782 * 86_400)));
+        assert_eq!(
+            from.after,
+            Some(UNIX_EPOCH + Duration::from_secs(19_782 * 86_400))
+        );
         assert!(from.before.is_none());
         let day = parse_time_filter("2024-02-29").expect("single");
         assert!(day.after.is_some() && day.before.is_some());
         let strict = parse_time_filter(">2024-02-29").expect("strict");
-        assert_eq!(strict.after, Some(UNIX_EPOCH + Duration::from_secs(19_783 * 86_400)));
+        assert_eq!(
+            strict.after,
+            Some(UNIX_EPOCH + Duration::from_secs(19_783 * 86_400))
+        );
 
         for invalid in ["", "yesterday", "2024-01-02..2024-01-01", ">=2023-02-29"] {
             assert!(parse_time_filter(invalid).is_err(), "{invalid}");
@@ -1027,7 +1041,10 @@ mod tests {
         let current = Path::new("/tmp/root/file.txt");
         dialog.handle_input(SearchInput::NextField);
         type_text(&mut dialog, "other.txt");
-        match dialog.build_request(root, Some(current), &tools).expect("compare files") {
+        match dialog
+            .build_request(root, Some(current), &tools)
+            .expect("compare files")
+        {
             SearchRequest::CompareFiles { left, right } => {
                 assert_eq!(left, current);
                 assert_eq!(right, root.join("other.txt"));

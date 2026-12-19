@@ -172,7 +172,11 @@ fn compare_pair(
     match left_metadata.kind {
         FileKind::Directory => {
             if recursive {
-                directories.push((relative.to_path_buf(), left.to_path_buf(), right.to_path_buf()));
+                directories.push((
+                    relative.to_path_buf(),
+                    left.to_path_buf(),
+                    right.to_path_buf(),
+                ));
             }
         }
         FileKind::Regular => {
@@ -398,10 +402,7 @@ pub fn compare_files(left: &Path, right: &Path) -> Result<FileComparison> {
     let binary = left_binary || right_binary;
 
     if binary {
-        let equal = left_size == right_size && {
-            let result = content_compare_stream(left, right)?;
-            result
-        };
+        let equal = left_size == right_size && { content_compare_stream(left, right)? };
         let output = if equal {
             String::new()
         } else {
@@ -535,15 +536,30 @@ mod tests {
         assert_eq!(
             summary,
             vec![
-                ("only-left.txt".to_owned(), ComparisonKind::OnlyLeft, "only left".to_owned()),
-                ("only-right.txt".to_owned(), ComparisonKind::OnlyRight, "only right".to_owned()),
-                ("same-size.txt".to_owned(), ComparisonKind::Different, "content".to_owned()),
-                ("size.txt".to_owned(), ComparisonKind::Different, "size".to_owned()),
+                (
+                    "only-left.txt".to_owned(),
+                    ComparisonKind::OnlyLeft,
+                    "only left".to_owned()
+                ),
+                (
+                    "only-right.txt".to_owned(),
+                    ComparisonKind::OnlyRight,
+                    "only right".to_owned()
+                ),
+                (
+                    "same-size.txt".to_owned(),
+                    ComparisonKind::Different,
+                    "content".to_owned()
+                ),
+                (
+                    "size.txt".to_owned(),
+                    ComparisonKind::Different,
+                    "size".to_owned()
+                ),
             ]
         );
 
-        let deep =
-            compare_directories(left.path(), right.path(), true, false).expect("compare");
+        let deep = compare_directories(left.path(), right.path(), true, false).expect("compare");
         assert!(
             deep.differences.iter().any(|entry| {
                 entry.relative_path == Path::new("nested/a.txt")
@@ -598,7 +614,10 @@ mod tests {
         let hidden_included =
             compare_directories(left.path(), right.path(), true, true).expect("compare");
         assert_eq!(hidden_included.differences.len(), 1);
-        assert_eq!(hidden_included.differences[0].relative_path, Path::new(".hidden"));
+        assert_eq!(
+            hidden_included.differences[0].relative_path,
+            Path::new(".hidden")
+        );
 
         let missing = left.path().join("missing");
         assert!(matches!(
@@ -627,8 +646,16 @@ mod tests {
         assert!(!different.binary);
         assert!(different.output.contains("---"), "{}", different.output);
         assert!(different.output.contains("line 2:"), "{}", different.output);
-        assert!(different.output.contains("- old value"), "{}", different.output);
-        assert!(different.output.contains("+ new value"), "{}", different.output);
+        assert!(
+            different.output.contains("- old value"),
+            "{}",
+            different.output
+        );
+        assert!(
+            different.output.contains("+ new value"),
+            "{}",
+            different.output
+        );
 
         let trailing = write(temp.path(), "trailing.txt", b"same\nold value\nlast");
         let trailing_diff = compare_files(&left, &trailing).expect("trailing");
@@ -660,5 +687,4 @@ mod tests {
         assert!(different.output.starts_with("Binary files"));
         assert!(different.output.contains("4 bytes vs 5 bytes"));
     }
-
 }

@@ -128,16 +128,12 @@ pub fn find_largest_files(
     );
 
     files.sort_by(|left, right| {
-        right
-            .metadata
-            .size
-            .cmp(&left.metadata.size)
-            .then_with(|| {
-                left.path
-                    .as_os_str()
-                    .as_bytes()
-                    .cmp(right.path.as_os_str().as_bytes())
-            })
+        right.metadata.size.cmp(&left.metadata.size).then_with(|| {
+            left.path
+                .as_os_str()
+                .as_bytes()
+                .cmp(right.path.as_os_str().as_bytes())
+        })
     });
     report.truncated = files.len() > limit;
     files.truncate(limit);
@@ -247,7 +243,10 @@ mod tests {
         assert_eq!(report.files.len(), 2);
         assert_eq!(report.files[0].path, biggest);
         assert_eq!(report.files[0].metadata.size, 20);
-        assert_eq!(report.files[0].relative_path, PathBuf::from("sub/biggest.bin"));
+        assert_eq!(
+            report.files[0].relative_path,
+            PathBuf::from("sub/biggest.bin")
+        );
         assert_eq!(report.files[1].path, alpha);
 
         let all = find_largest_files(root, false, false, 10).expect("largest");
@@ -256,8 +255,16 @@ mod tests {
         assert_eq!(sizes, vec![8, 8, 1]);
         let names: Vec<&Path> = all.files.iter().map(|file| file.path.as_path()).collect();
         assert_eq!(names, vec![alpha.as_path(), beta.as_path(), tiny.as_path()]);
-        assert!(all.files.iter().all(|file| !file.path.ends_with("link.bin")));
-        assert!(all.files.iter().all(|file| file.path != root.join("empty-dir")));
+        assert!(
+            all.files
+                .iter()
+                .all(|file| !file.path.ends_with("link.bin"))
+        );
+        assert!(
+            all.files
+                .iter()
+                .all(|file| file.path != root.join("empty-dir"))
+        );
     }
 
     #[test]

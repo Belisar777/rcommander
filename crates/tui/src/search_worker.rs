@@ -13,7 +13,7 @@ use std::thread;
 
 use rcommander_search::{
     ExternalTools, SearchError, SearchOptions, analyze_space, compare_directories, compare_files,
-    disk_space, directory_usage, find_duplicates, find_empty_directories, find_largest_files,
+    directory_usage, disk_space, find_duplicates, find_empty_directories, find_largest_files,
     format_bytes, search_with_tools,
 };
 
@@ -27,7 +27,7 @@ pub enum SearchRequest {
         /// Dialog mode label used as the result title.
         title: String,
         /// Validated internal query options.
-        options: SearchOptions,
+        options: Box<SearchOptions>,
         /// Optional external tools selected by configuration.
         tools: ExternalTools,
     },
@@ -229,17 +229,19 @@ pub fn execute_search(request: &SearchRequest) -> SearchOutcome {
         SearchRequest::DiskUsage { path } => match directory_usage(path) {
             Ok(usage) => SearchOutcome {
                 title: "Disk usage".to_owned(),
-                entries: vec![ResultEntry::new(
-                    path.clone(),
-                    path.display().to_string(),
-                    format!(
-                        "{} · {} file(s) · {} director(ies)",
-                        format_bytes(usage.total_bytes),
-                        usage.file_count,
-                        usage.directory_count
-                    ),
-                )
-                .with_directory(true)],
+                entries: vec![
+                    ResultEntry::new(
+                        path.clone(),
+                        path.display().to_string(),
+                        format!(
+                            "{} · {} file(s) · {} director(ies)",
+                            format_bytes(usage.total_bytes),
+                            usage.file_count,
+                            usage.directory_count
+                        ),
+                    )
+                    .with_directory(true),
+                ],
                 summary: format!("Total {}", format_bytes(usage.total_bytes)),
                 errors: usage.errors.iter().map(ToString::to_string).collect(),
             },
@@ -402,8 +404,9 @@ fn run_search(title: &str, options: &SearchOptions, tools: &ExternalTools) -> Se
                             format_bytes(result.metadata.size)
                         ),
                     };
-                    ResultEntry::new(result.path.clone(), label, detail)
-                        .with_directory(result.metadata.kind == rcommander_core::FileKind::Directory)
+                    ResultEntry::new(result.path.clone(), label, detail).with_directory(
+                        result.metadata.kind == rcommander_core::FileKind::Directory,
+                    )
                 })
                 .collect();
             let mut summary = format!("{} result(s)", entries.len());
@@ -448,7 +451,7 @@ mod tests {
 
         let request = SearchRequest::Search {
             title: "Name".to_owned(),
-            options: options(temp.path(), SearchQuery::new().with_name("alpha")),
+            options: Box::new(options(temp.path(), SearchQuery::new().with_name("alpha"))),
             tools: ExternalTools::default(),
         };
         let receiver = spawn_search(request).expect("spawn search");
@@ -472,7 +475,10 @@ mod tests {
         fs::write(&file, b"first\nfind me\n").expect("write");
         let outcome = execute_search(&SearchRequest::Search {
             title: "Content".to_owned(),
-            options: options(temp.path(), SearchQuery::new().with_content("FIND")),
+            options: Box::new(options(
+                temp.path(),
+                SearchQuery::new().with_content("FIND"),
+            )),
             tools: ExternalTools::default(),
         });
         assert_eq!(outcome.entries.len(), 1);
@@ -481,10 +487,10 @@ mod tests {
 
         let invalid = execute_search(&SearchRequest::Search {
             title: "Regex".to_owned(),
-            options: options(
+            options: Box::new(options(
                 temp.path(),
                 SearchQuery::new().with_regex("[", RegexTarget::Name),
-            ),
+            )),
             tools: ExternalTools::default(),
         });
         assert!(invalid.entries.is_empty());
@@ -576,7 +582,11 @@ mod tests {
             right: right.clone(),
         });
         assert_eq!(text.summary, "Files differ");
-        assert!(text.entries.iter().any(|entry| entry.label.contains("three")));
+        assert!(
+            text.entries
+                .iter()
+                .any(|entry| entry.label.contains("three"))
+        );
 
         let same = execute_search(&SearchRequest::CompareFiles {
             left: left.clone(),

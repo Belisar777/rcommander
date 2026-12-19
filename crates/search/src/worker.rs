@@ -105,15 +105,9 @@ mod tests {
             .expect("second update");
 
         assert_eq!(update_one.path, first);
-        assert_eq!(
-            update_one.result.expect("first usage").total_bytes,
-            10
-        );
+        assert_eq!(update_one.result.expect("first usage").total_bytes, 10);
         assert_eq!(update_two.path, second);
-        assert_eq!(
-            update_two.result.expect("second usage").total_bytes,
-            25
-        );
+        assert_eq!(update_two.result.expect("second usage").total_bytes, 25);
         assert!(matches!(
             receiver.recv_timeout(Duration::from_millis(100)),
             Err(RecvTimeoutError::Disconnected | RecvTimeoutError::Timeout)
@@ -124,8 +118,7 @@ mod tests {
     fn worker_keeps_path_errors_in_its_update_and_ends_after_close() {
         let temp = TempDir::new().expect("tempdir");
         let missing = temp.path().join("missing");
-        let receiver =
-            spawn_directory_sizes(vec![missing.clone()]).expect("spawn worker");
+        let receiver = spawn_directory_sizes(vec![missing.clone()]).expect("spawn worker");
         let update = receiver
             .recv_timeout(Duration::from_secs(5))
             .expect("update");

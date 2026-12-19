@@ -85,8 +85,8 @@ pub use permission_dialog::{
 };
 pub use rename_dialog::RenameDialog;
 pub use search_dialog::{
-    SearchDialog, SearchDialogAction, SearchField, SearchMode, external_tools,
-    parse_size_filter, parse_size_value, parse_time_filter,
+    SearchDialog, SearchDialogAction, SearchField, SearchMode, external_tools, parse_size_filter,
+    parse_size_value, parse_time_filter,
 };
 pub use search_worker::{SearchOutcome, SearchRequest, execute_search, spawn_search};
 pub use selection::{Matcher, SelectionDialog, SelectionMode};
@@ -419,10 +419,7 @@ fn poll_directory_sizes(
 }
 
 /// Directories listed in either panel that still lack a measured size.
-fn collect_directory_size_requests(
-    app: &App,
-    requested: &mut BTreeSet<PathBuf>,
-) -> Vec<PathBuf> {
+fn collect_directory_size_requests(app: &App, requested: &mut BTreeSet<PathBuf>) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for id in PanelId::ALL {
         for entry in app.panel(id).entries() {

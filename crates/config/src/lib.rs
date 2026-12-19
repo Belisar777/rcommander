@@ -21,6 +21,6 @@ pub use load::{
 };
 pub use model::{
     Column, Config, External, Favorite, Favorites, General, KeyProfile, Keybindings, Layout,
-    MAX_CONCURRENCY, PATH_PLACEHOLDER, Panels, SavedFilter, SavedFilterMode, SearchConfig,
-    SortKey, Transfers,
+    MAX_CONCURRENCY, PATH_PLACEHOLDER, Panels, SavedFilter, SavedFilterMode, SearchConfig, SortKey,
+    Transfers,
 };

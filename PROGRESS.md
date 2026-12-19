@@ -15,6 +15,12 @@
   se skutečným stavem kódu; falešné `DONE` a vymyšlené E4/E5/E6 sekce byly
   odstraněny. `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt
   bez zužování.
+- **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
+  (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
+  `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
+  10.3.0, `7z`/`7za`/`7zr`/`7zz` 26.00, `unrar` 7.2.4 a `unrar-free` 0.3.3.
+  `cargo fmt --all -- --check` a `cargo clippy --workspace --all-targets --
+  -D warnings` jsou nyní spustitelné a procházejí.
 
 ## 2. Dokončeno
 
@@ -125,32 +131,35 @@ bez `rustup`). Datum: 2026-12-19, po dokončení E4-T08.
 
 | Příkaz | Výsledek |
 |---|---|
-| `cargo fmt --all -- --check` | **Nelze spustit** — `error: no such command: fmt` (chybí `cargo-fmt`). |
-| `cargo check --workspace --all-targets` | **Prošlo** s varováním: `rcommander-archive` hlásí 23 varování (unused variables, dead code, private bounds, unnecessary mut). |
-| `cargo clippy --workspace --all-targets -- -D warnings` | **Nelze spustit** — `error: no such command: clippy` (chybí `cargo-clippy`). |
-| `cargo test --workspace` | **Prošlo: 703 testů, 0 selhalo** po E4-T08 (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 26, `fs-local` 27, `rename` 76, ostatní beze změny). |
-| `cargo build --release` | **Prošlo** s 23 varováními archive crate; binárka `target/release/rcommander` (5,8 MB) sestavena. |
+| `cargo fmt --all -- --check` | **Prošlo** po doplnění `rustfmt`/`cargo-fmt` (kód srovnán `cargo fmt --all`). |
+| `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
+| `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování** (opravy: `let_and_return` v `search/compare.rs`, `manual_range_contains` a `large_enum_variant` v `tui`, úklid varování prototypu `archive`). |
+| `cargo test --workspace` | **Prošlo: 703 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 26, `fs-local` 27, `rename` 76, ostatní beze změny). |
+| `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
-Poznámka: bez nainstalovaných komponent `rustfmt` a `clippy` není možné
-ověřit `fmt --check` ani `clippy -D warnings`; v tomto prostředí je nelze
-prohlásit za prošlé. Po doplnění toolchainu je nutné je spustit znovu.
+Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
+instalaci balíčků do `~/.local` (bez rootu) byly obě kontroly spuštěny a
+prošly. `SearchRequest::Search.options` je kvůli `large_enum_variant` boxované
+(`Box<SearchOptions>`), sémantika API zůstala stejná.
 
 ## 5. Známé chyby a blokery
 
-- **Prostředí:** chybí `cargo-fmt` a `cargo-clippy`. CI je má nainstalované,
-  lokální build ze zdrojového tarballu je nemá.
-- **Archive crate:** 23 varování a žádné testy; byl by nečistý i pro
-  budoucí `clippy -D warnings` (varování jsou v `walk.rs`, `create.rs`,
-  `zip.rs`). Prototyp navíc obsahuje `create_rar_archive()` v rozporu se
-  `SPEC.md` 096.
-- **Etapa 4:** hotové E4-T01 až E4-T08; jediné omezení prostředí je absence
-  `cargo-fmt` a `cargo-clippy` (nelze ověřit fmt/clippy, viz sekce 4 a 5).
+- **Prostředí:** `rustfmt`/`clippy`, `rg`, `fd`/`fdfind`, `7z`/`7zz` a
+  `unrar`/`unrar-free` jsou nainstalované lokálně v `~/.local` (bez rootu,
+  úpravy systému nebyly provedeny). `smbclient` stále chybí (pro etapu 6).
+- **Archive crate:** po úklidu varování kompiluje i prochází `clippy -D
+  warnings`, ale stále jde o prototyp bez testů (stub `archive_walk`, naivní
+  extrakce, `create_rar_archive()` v rozporu se `SPEC.md` 096) — funkčně
+  se musí přezkoumat/opravit v etapě 5.
+- **Etapa 4:** hotové E4-T01 až E4-T08; fmt, check, clippy, testy i release
+  build procházejí.
 - **Etapy 5–9:** neimplementováno; žádné falešné `DONE`. Etapa 5 (archivy)
   vyžaduje před dokončením opravu nebo nahrazení prototypu v `crates/archive`
   a odstranění `create_rar_archive()` v rozporu se `SPEC.md` 096.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
-  `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool`;
-  chybí `7z/7zz`, `unrar/rar`, `rg`, `fd/fdfind`, `smbclient`.
+  `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool` a nově
+  `rg`, `fd`/`fdfind`, `7z`/`7zz`, `unrar`/`unrar-free`; chybí `rar` (tvorba
+  RAR je podle `SPEC.md` 096 zakázaná) a `smbclient` (etapa 6).
 
 ## 6. Technická rozhodnutí
 

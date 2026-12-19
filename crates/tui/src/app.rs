@@ -18,10 +18,10 @@ use ratatui::layout::Rect;
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SavedFilter, SortKey};
 use rcommander_core::journal::{BatchRenameChange, BatchRenameRecord};
 use rcommander_core::{CoreError, Result};
-use rcommander_search::{Preview, PreviewOptions, PreviewKind};
 use rcommander_rename::{
     Candidate, ExecutionFailure, ExecutionOutcome, ItemState, RecoveryIssue, RenamePlan,
 };
+use rcommander_search::{Preview, PreviewKind, PreviewOptions};
 
 use crate::batch_rename_dialog::BatchRenameDialog;
 use crate::clipboard::copy_to_clipboard;
@@ -2837,7 +2837,9 @@ impl App {
         let action = self
             .search_dialog
             .as_mut()
-            .map_or(SearchDialogAction::Cancel, |dialog| dialog.handle_input(input));
+            .map_or(SearchDialogAction::Cancel, |dialog| {
+                dialog.handle_input(input)
+            });
 
         match action {
             SearchDialogAction::Continue => {}
@@ -6504,7 +6506,10 @@ mod tests {
         let mut app = app_in_directory("/dir");
         app.handle_action(Action::Search);
         assert!(app.search_dialog_open());
-        assert_eq!(app.search_dialog().map(SearchDialog::mode), Some(SearchMode::Name));
+        assert_eq!(
+            app.search_dialog().map(SearchDialog::mode),
+            Some(SearchMode::Name)
+        );
 
         app.handle_search_input(SearchInput::NextMode);
         assert_eq!(
@@ -6670,9 +6675,7 @@ mod tests {
         app.handle_search_input(SearchInput::Save);
         assert_eq!(app.config().search.saved_filters, before);
         assert!(
-            app.search_dialog()
-                .and_then(SearchDialog::error)
-                .is_some(),
+            app.search_dialog().and_then(SearchDialog::error).is_some(),
             "invalid saved filter must report an error"
         );
 
@@ -6698,7 +6701,8 @@ mod tests {
             title: "Name".to_owned(),
             entries: vec![
                 ResultEntry::new(PathBuf::from("/work/a.txt"), "a.txt", "10 B"),
-                ResultEntry::new(PathBuf::from("/work/sub"), "sub", "directory").with_directory(true),
+                ResultEntry::new(PathBuf::from("/work/sub"), "sub", "directory")
+                    .with_directory(true),
             ],
             summary: "2 result(s)".to_owned(),
             errors: Vec::new(),
@@ -6718,9 +6722,14 @@ mod tests {
 
         app.handle_virtual_panel_input(VirtualPanelInput::Open);
         assert!(!app.virtual_panel_open());
-        assert!(app.panel(PanelId::Left).is_current_directory(Path::new("/work")));
+        assert!(
+            app.panel(PanelId::Left)
+                .is_current_directory(Path::new("/work"))
+        );
         assert_eq!(
-            app.panel(PanelId::Left).current_entry(true).map(|entry| entry.path.clone()),
+            app.panel(PanelId::Left)
+                .current_entry(true)
+                .map(|entry| entry.path.clone()),
             Some(PathBuf::from("/work/a.txt"))
         );
 
@@ -6734,7 +6743,10 @@ mod tests {
             errors: Vec::new(),
         });
         app.handle_virtual_panel_input(VirtualPanelInput::Open);
-        assert!(app.panel(PanelId::Left).is_current_directory(Path::new("/work/sub")));
+        assert!(
+            app.panel(PanelId::Left)
+                .is_current_directory(Path::new("/work/sub"))
+        );
         assert_eq!(
             app.take_listing_requests(),
             vec![(PanelId::Left, PathBuf::from("/work/sub"))]
@@ -6823,7 +6835,8 @@ mod tests {
         let missing = temp.path().join("missing.txt");
         let mut missing_entry = PanelEntry::new("missing.txt", EntryKind::Regular);
         missing_entry.path = missing.clone();
-        app.panel_mut(PanelId::Left).set_entries(vec![missing_entry]);
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![missing_entry]);
         app.handle_action(Action::QuickPreview);
         let preview = app.quick_preview().expect("error preview");
         let error = preview.preview.as_ref().expect_err("missing file");
@@ -6884,19 +6897,13 @@ mod tests {
         app.panel_mut(PanelId::Left).set_entries(vec![entry]);
 
         assert!(app.apply_directory_size(Path::new("/work/sub"), 2048));
-        assert_eq!(
-            app.panel(PanelId::Left).entries()[0].size,
-            Some(2048)
-        );
+        assert_eq!(app.panel(PanelId::Left).entries()[0].size, Some(2048));
         assert!(app.has_directory_size(Path::new("/work/sub")));
 
         let mut fresh = PanelEntry::new("sub", EntryKind::Directory);
         fresh.path = PathBuf::from("/work/sub");
         fresh.size = Some(4096);
         app.apply_listing(PanelId::Left, Path::new("/work"), vec![fresh]);
-        assert_eq!(
-            app.panel(PanelId::Left).entries()[0].size,
-            Some(2048)
-        );
+        assert_eq!(app.panel(PanelId::Left).entries()[0].size, Some(2048));
     }
 }

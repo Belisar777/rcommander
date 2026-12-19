@@ -1445,7 +1445,10 @@ mod tests {
         let empty_name = parse_error(
             "[search]\nsaved_filters = [{ name = \"  \", mode = \"name\", query = \"a\" }]\n",
         );
-        assert!(empty_name.contains("search.saved_filters[0].name"), "{empty_name}");
+        assert!(
+            empty_name.contains("search.saved_filters[0].name"),
+            "{empty_name}"
+        );
 
         let duplicate = parse_error(
             "[search]\nsaved_filters = [{ name = \"A\", mode = \"name\", query = \"a\" }, { name = \"A\", mode = \"mask\", query = \"b\" }]\n",
@@ -1455,12 +1458,14 @@ mod tests {
         let empty_query = parse_error(
             "[search]\nsaved_filters = [{ name = \"A\", mode = \"name\", query = \" \" }]\n",
         );
-        assert!(empty_query.contains("search.saved_filters[0].query"), "{empty_query}");
+        assert!(
+            empty_query.contains("search.saved_filters[0].query"),
+            "{empty_query}"
+        );
 
         let bad_tool = parse_error("[search]\nripgrep = \" \"\n");
         assert!(bad_tool.contains("search.ripgrep"), "{bad_tool}");
         let control = parse_error("[search]\nfd = \"f\\u0001d\"\n");
         assert!(control.contains("search.fd"), "{control}");
     }
-
 }

@@ -806,9 +806,10 @@ a regresně ověřena v E4-T07/T08. Všechny úkoly E4-T01 až E4-T08 jsou
 - Stav: **DONE** — integrační testy `crates/search/tests/acceptance.rs`
   (3 testy) a `crates/tui/tests/acceptance.rs` (4 testy), dokumentace
   formátů/limitů/`rg`/`fd`/kódování/virtuálního panelu v `docs/` a `README.md`.
-  `cargo test --workspace` (703 testů), `cargo check --workspace --all-targets`
-  a `cargo build --release` prošly; `cargo fmt` a `cargo clippy` nelze spustit
-  (chybí komponenty `cargo-fmt` a `cargo-clippy`; zaznamenáno v `PROGRESS.md`).
+  `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
+  --workspace` (703 testů) a `cargo build --release` prošly (rustfmt/clippy
+  doplněny lokálně do `~/.local/bin`, viz `PROGRESS.md`).
 
 ## Etapa 5 — Archivy
 

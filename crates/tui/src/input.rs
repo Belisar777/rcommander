@@ -396,32 +396,21 @@ pub fn search_input(event: KeyEvent) -> Option<SearchInput> {
 
     let control = event.modifiers.contains(KeyModifiers::CONTROL);
     let blocked = event.modifiers.intersects(
-        KeyModifiers::ALT
-            | KeyModifiers::SUPER
-            | KeyModifiers::HYPER
-            | KeyModifiers::META,
+        KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META,
     );
 
     match event.code {
         KeyCode::Enter if !control && !blocked => Some(SearchInput::Run),
         KeyCode::Esc if !blocked => Some(SearchInput::Cancel),
         KeyCode::Backspace if !control && !blocked => Some(SearchInput::Backspace),
-        KeyCode::Tab | KeyCode::BackTab if !control && !blocked => {
-            Some(SearchInput::NextField)
-        }
+        KeyCode::Tab | KeyCode::BackTab if !control && !blocked => Some(SearchInput::NextField),
         KeyCode::Up | KeyCode::Left if !control && !blocked => Some(SearchInput::PreviousMode),
         KeyCode::Down | KeyCode::Right if !control && !blocked => Some(SearchInput::NextMode),
-        KeyCode::Char(character)
-            if control
-                && !blocked
-                && matches!(character, 's' | 'S') =>
-        {
+        KeyCode::Char(character) if control && !blocked && matches!(character, 's' | 'S') => {
             Some(SearchInput::Save)
         }
         KeyCode::Char(' ') if !control && !blocked => Some(SearchInput::Space),
-        KeyCode::Char(character)
-            if !character.is_control() && !control && !blocked =>
-        {
+        KeyCode::Char(character) if !character.is_control() && !control && !blocked => {
             Some(SearchInput::Char(character))
         }
         _ => None,

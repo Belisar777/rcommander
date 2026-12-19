@@ -118,10 +118,7 @@ pub fn directory_size(root: &Path) -> Result<u64> {
 /// Queries filesystem capacity using `statvfs(3)`.
 pub fn disk_space(path: &Path) -> Result<DiskSpace> {
     let stats = rustix::fs::statvfs(path).map_err(|error| {
-        SearchError::io(
-            path,
-            io::Error::from_raw_os_error(error.raw_os_error()),
-        )
+        SearchError::io(path, io::Error::from_raw_os_error(error.raw_os_error()))
     })?;
 
     let block_size = if stats.f_frsize > 0 {
@@ -185,8 +182,7 @@ pub fn analyze_space(
                     files.push(make_result(root, path, name, metadata, None));
                 }
                 FileKind::Directory => {
-                    analysis.directory_count =
-                        analysis.directory_count.saturating_add(1);
+                    analysis.directory_count = analysis.directory_count.saturating_add(1);
                 }
                 FileKind::Symlink | FileKind::Other => {}
             }
@@ -195,16 +191,12 @@ pub fn analyze_space(
     );
 
     files.sort_by(|left, right| {
-        right
-            .metadata
-            .size
-            .cmp(&left.metadata.size)
-            .then_with(|| {
-                left.path
-                    .as_os_str()
-                    .as_bytes()
-                    .cmp(right.path.as_os_str().as_bytes())
-            })
+        right.metadata.size.cmp(&left.metadata.size).then_with(|| {
+            left.path
+                .as_os_str()
+                .as_bytes()
+                .cmp(right.path.as_os_str().as_bytes())
+        })
     });
     files.truncate(largest_limit);
     analysis.largest_files = files;

@@ -42,7 +42,7 @@ impl ArchiveEntry {
 
 /// Control returned by the visitor to continue or stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WalkControl {
+pub enum WalkControl {
     /// Keep visiting entries.
     Continue,
     /// Stop the traversal immediately.
@@ -84,11 +84,7 @@ impl std::fmt::Display for ArchiveFormat {
 /// `root` is the path to the archive file. `format` identifies the archive
 /// type. Entries are yielded in sorted order (by raw path bytes) so traversal
 /// is deterministic. Errors per-entry are collected but do not abort the walk.
-pub fn archive_walk<F>(
-    root: &Path,
-    format: ArchiveFormat,
-    mut visit: F,
-) -> Result<()>
+pub fn archive_walk<F>(root: &Path, format: ArchiveFormat, _visit: F) -> Result<()>
 where
     F: FnMut(Result<&ArchiveEntry>) -> WalkControl,
 {
@@ -97,9 +93,11 @@ where
     match format {
         ArchiveFormat::Tar => {
             // Basic: yield the root archive as a single entry
-            let entry = ArchiveEntry {
+            let _entry = ArchiveEntry {
                 relative_path: root.to_path_buf(),
-                name: root.file_name().map_or_else(|| OsString::new(), |n| n.to_os_string().into()),
+                name: root
+                    .file_name()
+                    .map_or_else(OsString::new, |n| n.to_os_string()),
                 is_directory: true,
                 is_symlink: false,
                 symlink_target: None,
@@ -110,7 +108,7 @@ where
         _ => {
             // Other formats not yet supported.
             return Err(crate::error::ArchiveError::UnsupportedFormat {
-                format: format.to_string().into(),
+                format: format.to_string(),
             });
         }
     }

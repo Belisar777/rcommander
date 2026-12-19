@@ -6,9 +6,7 @@ use std::time::Duration;
 
 use ratatui::layout::Rect;
 use rcommander_config::{Action, Config, SavedFilterMode};
-use rcommander_search::{
-    ExternalTools, SearchOptions, SearchQuery, spawn_directory_sizes,
-};
+use rcommander_search::{ExternalTools, SearchOptions, SearchQuery, spawn_directory_sizes};
 use rcommander_tui::{
     App, PanelEntry, PanelId, SearchDialog, SearchInput, SearchMode, SearchOutcome, SearchRequest,
     ShellOptions, VirtualPanelInput, execute_search, spawn_search,
@@ -37,8 +35,10 @@ fn search_dialog_worker_outcome_virtual_panel_and_revelation_work_together() {
     fs::write(&alpha, b"alpha needle").expect("alpha");
     fs::write(&beta, b"beta needle").expect("beta");
     let mut app = setup_app(temp.path());
-    app.panel_mut(PanelId::Left)
-        .set_entries(vec![entry_for("alpha.txt", &alpha), entry_for("beta.txt", &beta)]);
+    app.panel_mut(PanelId::Left).set_entries(vec![
+        entry_for("alpha.txt", &alpha),
+        entry_for("beta.txt", &beta),
+    ]);
 
     let mut dialog = SearchDialog::new();
     for character in "alpha".chars() {
@@ -143,16 +143,15 @@ fn directory_sizes_and_search_metadata_requests_are_applied_without_blocking() {
         .expect("size update");
     assert_eq!(update.result.expect("usage").total_bytes, 123);
     assert!(app.apply_directory_size(&sub, 123));
-    assert_eq!(
-        app.panel(PanelId::Left).entries()[0].size,
-        Some(123)
-    );
+    assert_eq!(app.panel(PanelId::Left).entries()[0].size, Some(123));
 
     let request = SearchRequest::Search {
         title: "Content".to_owned(),
-        options: SearchOptions::new(temp.path())
-            .recursive(true)
-            .query(SearchQuery::new().with_content("needle")),
+        options: Box::new(
+            SearchOptions::new(temp.path())
+                .recursive(true)
+                .query(SearchQuery::new().with_content("needle")),
+        ),
         tools: ExternalTools::default(),
     };
     let outcome = execute_search(&request);
