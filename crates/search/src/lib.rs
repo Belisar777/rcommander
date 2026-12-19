@@ -14,8 +14,10 @@ pub mod error;
 mod analysis;
 mod duplicates;
 mod query;
+mod space;
 mod tools;
 mod walk;
+mod worker;
 
 pub use analysis::{
     EmptyDirectoriesReport, LargestFilesReport, find_empty_directories, find_largest_files,
@@ -27,4 +29,11 @@ pub use query::{
     ContentMatch, DEFAULT_MAX_RESULTS, RegexTarget, SearchOptions, SearchQuery, SearchReport,
     SearchResult, SizeFilter, TimeFilter, search, stat_entry,
 };
+pub use space::{
+    DirectoryUsage, DiskSpace, ExtensionUsage, SpaceAnalysis, analyze_space, directory_size,
+    directory_usage, disk_space, format_bytes,
+};
 pub use tools::{ExternalTools, FD_DEFAULT_PROGRAM, RIPGREP_DEFAULT_PROGRAM, search_with_tools};
+pub use worker::{
+    DirectorySizeUpdate, describe_update, measure_directories, spawn_directory_sizes,
+};

@@ -706,7 +706,7 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
   - výpočet velikostí adresářů probíhá v pracovním vlákně s výsledky přes
     kanál a UI zůstává responzivní (ověřeno testem kanálu a aplikace výsledků);
   - testy pokryjí symlinky, chyby, `statvfs`, worker a omezení velikosti.
-- Stav: **TODO**.
+- Stav: **IN_PROGRESS** — worker a `statvfs` hotové v `crates/search`, aplikace výsledků v TUI přijde s E4-T07.
 
 ### E4-T04 — Porovnání adresářů a souborů
 
