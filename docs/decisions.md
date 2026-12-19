@@ -1084,3 +1084,31 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   kombinace, rekurzi, skryté položky, symlinkový cyklus, binární data, limit,
   chyby s přesnou cestou, non-UTF-8 jména i argumenty a chybové stavy
   falešných `fd`/`rg`.
+
+## ADR-034 — Audit stavu, pravdivé vedení dokumentace a pořadí etap
+
+- **Datum:** 2026-12-19
+- **Stav:** přijato (rozhodnutí uživatele)
+- **Kontext:** Předchozí session zanechala v `TASKS.md`/`PROGRESS.md` falešná
+  `DONE`, zduplikované sekce a vymyšlené E4/E5/E6 členění; několik commitů
+  tvrdilo dokončení funkcí, které v kódu nebyly. Necommitnuté změny
+  `QuickPreview` byly syntakticky rozbité a `cargo check` selhávalo.
+- **Rozhodnutí:**
+  - `SPEC.md` je jediný zdroj pravdy pro rozsah i pořadí etap; rozsah zůstává
+    celý produkt bez zužování.
+  - `TASKS.md` a `PROGRESS.md` byly přepsány podle skutečného stavu kódu;
+    falešná `DONE` a vymyšlené sekce byly odstraněny. Za `DONE` se považuje
+    jen úkol s doloženými testy/ověřením.
+  - Pořadí etap je 4 (vyhledávání a metadata) → 5 (archivy) → 6 (vzdálené
+    systémy) → 7 (fronty a synchronizace) → 8 (Linux integrace) → 9
+    (stabilizace). Uživatel schvaluje vždy celou etapu, nikoli jednotlivé
+    úkoly uvnitř ní; po dokončení etapy se zastaví a vyžádá schválení další.
+  - Rozpracované změny `QuickPreview` byly zazálohovány mimo repozitář
+    (`/tmp/opencode/rcommander-wip-20261219/worktree.patch`) a vráceny
+    ze stromu; historie se nepřepisuje, pouze se přidávají opravné commity.
+  - Prototyp v `crates/archive` se nepovažuje za hotovou etapu 5 a bude
+    v etapě 5 přezkoumán, opraven nebo nahrazen podle `SPEC.md`.
+- **Důsledky:** Dokumentace už nesmí tvrdit neověřené výsledky. Pro lokální
+  ověření chybí `cargo-fmt` a `cargo-clippy`; přesné výsledky a omezení jsou
+  v `PROGRESS.md`. Nové závislosti a technická rozhodnutí etap 4–9 budou
+  zapisována jako další ADR.

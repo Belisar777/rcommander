@@ -647,8 +647,9 @@ Funkce 058 (regex v přejmenování) ani 066–069 se neimplementují.
 
 Funkční rozsah: 015, 036, 046, 073–084, 086–089, 140–142, 145, 180–181,
 192–194 (`SPEC.md` §3.4, §3.7, §3.9, §3.10 a §8). Funkce 085 je
-**Neimplementovat**. Funkce 036 (výběr podle regexu) je již hotová z etapy 2
-a bude jen regresně ověřena.
+**Neimplementovat**. Funkce 036 (výběr podle regexu) je hotová z etapy 2
+a bude jen regresně ověřena. Poznámka k auditu 2026-12-19: etapa byla dříve
+chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
 
 ### E4-T01 — Vyhledávací engine a filtry
 
@@ -668,30 +669,33 @@ a bude jen regresně ověřena.
     program je srozumitelná chyba a vypnutá volba použije interní engine;
   - testy pokryjí všechny filtry, kombinace, rekurzi, symlinkový cyklus,
     binární obsah, limit i falešné skripty `rg`/`fd`.
-- Stav: **DONE** (E4-T01, 23 testů v `rcommander-search`).
+- Testy: 23 testů v `rcommander-search` (`cargo test -p rcommander-search`).
+- Stav: **DONE**.
 
 ### E4-T02 — Duplicity, prázdné adresáře a největší soubory
 
 - Funkce: 082–084, 192.
 - Cíl: najít obsahově shodné soubory, prázdné adresáře a největší soubory.
-- Soubory: `crates/search/src/{duplicates,analysis}.rs`.
+- Závislosti: E4-T01.
+- Soubory: `crates/search/src/{lib,error,duplicates,analysis}.rs`, testy.
 - Akceptace:
   - duplicity se seskupí podle přesné velikosti a obsahu (ne jen hashe),
-    prázdné soubory se do duplicit nezahrnou (rozhodnutí v ADR) a výstup je
-    deterministicky seřazený;
+    prázdné soubory se do duplicit nezahrnou a výstup je deterministicky
+    seřazený;
   - prázdné adresáře respektují skutečný obsah včetně skrytých souborů a
     nehlásí kořen jako prázdný adresář;
   - největší soubory jsou seřazené sestupně podle velikosti s limitem;
   - testy pokryjí shodné/rozdílné soubory, různé velikosti, prázdné adresáře,
-    symlinky a limit.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
+    symlinky, chyby s přesnou cestou a limit.
+- Stav: **TODO**.
 
 ### E4-T03 — Využití disku, volné místo, analýza a velikosti na pozadí
 
 - Funkce: 180, 181, 193, 194.
 - Cíl: spočítat velikost adresáře, volné místo souborového systému, analyzovat
   obsazení místa a počítat velikosti adresářů mimo render smyčku.
-- Soubory: `crates/search/src/{space,worker}.rs`, `crates/tui/src/lib.rs`.
+- Závislosti: E4-T01.
+- Soubory: `crates/search/src/{lib,space,worker}.rs`, `crates/tui/src/lib.rs`.
 - Akceptace:
   - rekurzivní velikost nerespektuje symlinky jako obsah adresáře a chyby
     ohlásí s přesnou cestou;
@@ -701,131 +705,33 @@ a bude jen regresně ověřena.
     největší soubory a souhrn podle přípon;
   - výpočet velikostí adresářů probíhá v pracovním vlákně s výsledky přes
     kanál a UI zůstává responzivní (ověřeno testem kanálu a aplikace výsledků);
-  - testy pokryjí symlinky, chyby, statvfs a worker.
-### E5-T01 — Archivace (extract/create/test)
-
-- Funkce: 090–093, 095–096, 099–103, 105–107.
-- Cíl: podpora formátů ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR pro prohlížení,
-  extrakci a tvorbu archivů s bezpečnostními testy.
-- Soubory: `crates/archive/src/{error,walk,extract,create}.rs`,
-  `crates/archive/Cargo.toml`.
-- Akceptance:
-  - ZIP: prohlédnutí obsahu, extrakce vybraných souborů, kontrola path traversal,
-    vytváření nových archivů s přepsáním existujících položek;
-  - TAR: podobné funkce jako ZIP, bez komprimace;
-  - 7z a RAR: extrakce přes externí programy `7z`/`unrar` s ověřením dostupnosti;
-  - Všechny formáty blokují `../` v cestech, limity rozbalených dat a počtu položek;
-  - testy pokrýjí platné archivy, škodlivé cesty `../../escape`, nested archivy,
-    extrakci prázdných adresářů a chybějící programy.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
-
-### E5-T02 — Archivace — režim jen pro čtení a bezpečnost
-
-- Funkce: 198 (Read-only mode boundary).
-- Cíl: archivní operace respektují read-only režim; zápis v read-only módu
-  vrátí srozumitelnou chybu namísto tichého selhání.
-- Soubory: `crates/archive/src/lib.rs`, `crates/config/src/model.rs`.
-- Akceptance:
-  - `open_archive` vrátí `Result` s chybou `Config` když je archive v read-only módu;
-  - extrakce do cílového adresáře respektuje read-only flag;
-  - testy ověřují chování v read-only režimu.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
-
-### E5-T03 — Akceptační scénáře a dokumentace etapy 5
-
-- Funkce: 090–107.
-- Cíl: integrace archivů do TUI, testování across formats, dokumentace.
-- Soubory: `docs/architecture.md`, `docs/decisions.md`, `README.md`.
-- Akceptance:
-  - `cargo test --workspace` pokryje archivní testy;
-  - dokumentace popisuje formáty, limity, read-only chování.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
-
-
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
-### E5-T04 — Archivace rozšířené funkce
-
-- Funkce: 090–107, rozšířeno o 7z/RAR.
-- Cíl: podpora formátů 7z a RAR přes externí programy `7z`/`unrar` s ověřením dostupnosti, vytváření archivů s výběrem úrovně komprese a pokročilých možností.
-- Soubory: `crates/archive/src/{rules,plan}.rs`, `crates/archive/Cargo.toml`, příkazová linka.
-- Akceptance:
-  - extrakce přes `7z` s parametry `-t7z -m0=lzma -mx=5` a `unrar x` s ověřením příkazového řádku;
-  - vytváření archivů s výběrem formátu (7z, zip, tar, tar.gz, tar.xz) a úrovně komprenze;
-  - pokročilé limity: maximální velikost archivu, maximální počet položek, maximální decomprimovaná data;
-  - testování robustness: nested archivy (archivy v archivách), škodlivé cesty `../../escape`, prázdné adresářové archivy, archivy bez entrées;
-  - integrace do TUI: příkaz `OpenArchive` zobrazí náhled obsahu archivu;
-  - testy pokrýjí platné archivy, nested archivy, škodlivé cesty, chybějící programy `7z`/`unrar`;
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
-
+  - testy pokryjí symlinky, chyby, `statvfs`, worker a omezení velikosti.
+- Stav: **TODO**.
 
 ### E4-T04 — Porovnání adresářů a souborů
-
-### E5-T04 — Archivace rozšířené funkce
-
-- Funkce: 090–107, rozšířeno o 7z/RAR.
-- Cíl: podpora formátů 7z a RAR přes externí programy `7z`/`unrar` s ověřením dostupnosti, vytváření archivů s výběrem úrovně komprese a pokročilých možností.
-- Soubory: `crates/archive/src/{rules,plan}.rs`, `crates/archive/Cargo.toml`, příkazová linka.
-- Akceptance:
-  - extrakce přes `7z` s parametry `-t7z -m0=lzma -mx=5` a `unrar x` s ověřením příkazového řádku;
-  - vytváření archivů s výběrem formátu (7z, zip, tar, tar.gz, tar.xz) a úrovně komprenze;
-  - pokročilé limity: maximální velikost archivu, maximální počet položek, maximální decomprimovaná data;
-  - testování robustness: nested archivy (archivy v archivách), škodlivé cesty `../../escape`, prázdné adresářové archivy, archivy bez entrées;
-  - integrace do TUI: příkaz `OpenArchive` zobrazí náhled obsahu archivu;
-  - testy pokrýjí platné archivy, nested archivy, škodlivé cesty, chybějící programy `7z`/`unrar`;
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
 
 - Funkce: 046, 140.
 - Cíl: porovnat dva adresáře (pouze vlevo/vpravo/rozdílné) a dva soubory
   (obsah a jednoduchý řádkový výstup).
-- Soubory: `crates/search/src/compare.rs`.
-### E5-T05 — Archivace do TUI integrace
-
-- Funkce: 090–107.
-- Cíl: integrace archivů do TUI pro prohlížení a navigaci archivními formáty.
-- Soubory: `crates/tui/src/{app,panel,lib,ui}.rs`, `crates/archive/src/lib.rs`, `crates/archive/src/walk.rs`.
-- Akceptance:
-  - `Action::OpenArchive` ($key$) otevře modální prohlížeč archivu v druhém panelu.
-  - Výpis obsahu archivu zachová formátování: název, typ (soubor/adresář), velikost, přípona.
-  - Navigace složkami a soubory v archivu bezpečně (path traversal protection,rozené `..` v paths).
-  - `Enter` na adresáři vstoupí dovnitř, `Enter` na souboru vyvolá externí aplikaci pro prohlížení nebo preview.
-  - `Esc` nebo `Cancel` zavře prohlížeč bez změn.
-  - Značky a filtr se zachovají při prohlížení archivu.
-  - Velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál.
-  - vykreslení přes `TestBackend` ověří navigaci, náhled a klávesové mapování archivu.
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
-
+- Závislosti: E4-T01.
+- Soubory: `crates/search/src/{lib,compare}.rs`, testy.
 - Akceptace:
-  - porovnání adresářů respektuje typ, velikost a obsah souborů, nerezultuje
+  - porovnání adresářů respektuje typ, velikost a obsah souborů, nerekurzuje
     symlinky a výstup je deterministický;
   - porovnání souborů rozpozná shodné, rozdílné a chybějící soubory a vrátí
     srozumitelný řádkový výstup změn (bez externího nástroje);
   - testy pokryjí shodné, rozdílné, chybějící, binární a vnořené položky.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
+- Stav: **TODO**.
 
 ### E4-T05 — Textové náhledy, Markdown, JSON a detekce kódování
 
 - Funkce: 015, 141, 142, 145.
 - Cíl: čistý náhledový engine pro textové a metadatové výpisy bez interního
   prohlížeče, obrázků nebo PDF.
-- Soubory: `crates/search/src/preview.rs`.
+- Závislosti: E4-T01.
+- Soubory: `crates/search/src/{lib,preview}.rs`, testy.
 - Akceptace:
   - detekce kódování rozpozná UTF-8 (s BOM i bez), UTF-16 LE/BE s BOM,
-### E5-T05 — Archivace do TUI integrace
-
-- Funkce: 090–107.
-- Cíl: integrace archivů do TUI pro prohlížení a navigaci archivními formáty.
-- Soubory: `crates/tui/src/{app,panel,lib,ui}.rs`, `crates/archive/src/lib.rs`, `crates/archive/src/walk.rs`.
-- Akceptance:
-  - `Action::OpenArchive` ($key$) otevře modální prohlížeč archivu v druhém panelu.
-  - Výpis obsahu archivu zachová formátování: název, typ (soubor/adresář), velikost, přípona.
-  - Navigace složkami a soubory v archivu bezpečně (path traversal protection,rozené `..` v paths).
-  - `Enter` na adresáři vstoupí dovnitř, `Enter` na souboru vyvolá externí aplikaci pro prohlížení nebo preview.
-  - `Esc` nebo `Cancel` zavře prohlížeč bez změn.
-  - Značky a filtr se zachovají při prohlížení archivu.
-  - Velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál.
-  - vykreslení přes `TestBackend` ověří navigaci, náhled a klávesové mapování archivu.
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
-
     ASCII a binární/neznámý obsah; převede text bez ztráty do UTF-8;
   - náhled omezí načtený obsah i počet řádků, označí zkrácení a u binárních
     souborů vrátí metadatový výpis místo textu;
@@ -833,53 +739,57 @@ a bude jen regresně ověřena.
     dokumentu), adresář vrátí metadatový souhrn;
   - testy pokryjí kódování, velký soubor, binární data, Markdown, JSON,
     adresář a chybějící cestu.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
+- Stav: **TODO**.
 
 ### E4-T06 — TUI vyhledávací dialog, uložené filtry a virtuální panel
 
 - Funkce: 073–084, 086–089, 192.
 - Cíl: modální dialog pro režimy hledání, uložení filtru, spuštění na pozadí
   a zobrazení výsledků ve virtuálním panelu s navigací.
+- Závislosti: E4-T02, E4-T03, E4-T04, E4-T05.
 - Soubory: `crates/tui/src/{search_dialog,results,input,app,lib,ui}.rs`,
   `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
 - Akceptace:
-  - `Action::Search` (`Ctrl+Shift+F`) otevře dialog s režimy název, maska,
-    obsah, regex, velikost, datum, přípona, duplicity, prázdné adresáře,
-    největší soubory, využití disku, volné místo, analýza místa, porovnání
-    adresářů a souborů; `Ctrl+T` přepíná rekurzi a `Ctrl+S` uloží filtr;
+  - `Action::Search` otevře dialog s režimy název, maska, obsah, regex,
+    velikost, datum, přípona, duplicity, prázdné adresáře, největší soubory,
+    využití disku, volné místo, analýza místa, porovnání adresářů a souborů;
+    režimy se ovládají bez F1–F10 a jsou dostupné z palety;
   - výsledky se zobrazí ve virtuálním panelu, šipky/PageUp/PageDown/Home/End
     v něm navigují, `Enter` otevře umístění výsledku v aktivním panelu, `Esc`
     panel zavře; chyby a prázdné výsledky mají srozumitelné hlášení;
-  - hledání běží v pracovním vlákně a UI mezitím přijímá vstup (ověřeno
-    kanálem a testy stavu); volitelné `rg`/`fd` se řídí konfigurací;
+  - hledání běží v pracovním vlákně a UI mezitím přijímá vstup; volitelné
+    `rg`/`fd` se řídí konfigurací;
+  - uložené filtry (086) se bezpečně validují a ukládají bez ztráty dat;
   - testy pokryjí ovládání dialogu, parsování velikosti/data, ukládání filtrů,
     virtuální panel, běh přes kanál, klávesové mapování a `config.example.toml`.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
+- Stav: **TODO**.
 
 ### E4-T07 — Rychlý náhled, porovnání a velikosti adresářů v TUI
 
-- Funkce: 015, 036, 046, 140, 180–181, 193, 194.
+- Funkce: 015, 036, 046, 140, 180–181, 193–194.
 - Cíl: napojit náhled do druhého panelu, akce porovnání/analýzy a načítání
   velikostí adresářů na pozadí do panelů.
+- Závislosti: E4-T03, E4-T04, E4-T05, E4-T06.
 - Soubory: `crates/tui/src/{app,panel,lib,ui,input}.rs`,
   `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
 - Akceptace:
-  - `Action::QuickPreview` (`Alt+Q`) zobrazí textový/metadatový náhled
-    aktuální položky v druhém panelu, druhý stisk/Esc jej zavře; žádný
-    interní prohlížeč ani obrázky/PDF;
+  - `Action::QuickPreview` zobrazí textový/metadatový náhled aktuální položky
+    v druhém panelu, druhý stisk/Esc jej zavře; žádný interní prohlížeč ani
+    obrázky/PDF; výchozí vazba nepoužívá F1–F10;
   - velikosti adresářů se doplní do panelu po dokončení workeru ve vlákně,
     mezitím zůstává UI responzivní;
   - porovnání adresářů/souborů, využití disku, volné místo a analýza místa
     jsou dostupné z dialogu/palety, chyby nesou přesnou cestu;
   - testy pokryjí náhled ve vykreslení, zavření Esc, aktualizaci velikostí,
     volby a regresní ověření výběru podle regexu (036).
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
+- Stav: **TODO**.
 
 ### E4-T08 — Akceptační scénáře, dokumentace a regresní ověření
 
 - Funkce: 015, 036, 046, 073–084, 086–089, 140–142, 145, 180–181,
   192–194.
 - Cíl: ověřit scénáře etapy 4, popsat limity a projít povinné kontroly.
+- Závislosti: E4-T02 až E4-T07.
 - Soubory: `docs/{architecture,decisions,keybindings}.md`, `README.md`,
   `TASKS.md`, `PROGRESS.md`.
 - Akceptace:
@@ -890,156 +800,602 @@ a bude jen regresně ověřena.
   - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
     `cargo clippy --workspace --all-targets -- -D warnings`,
     `cargo test --workspace` a `cargo build --release` projdou.
- - Stav: **DONE** - ZIP extraction module implemented with `zip` crate, path traversal protection using `enclosed_name()` concept, and `extract_zip_archive`/`extract_zip_entry` functions. TAR extraction already working. Creation of TAR archives functional.** (kódy base modulu).
+- Stav: **TODO**.
 
-## Etapy 5–9
+## Etapa 5 — Archivy
 
-E5-T01 až E5-T03 dokončeny. Další úkoly etapy 5 dle SPEC.md kapitoly 8: Etapa 5 může pokračovat dle uživatelského pokynu.
-Rozsah a pořadí určuje `SPEC.md` kapitola 8.
+Funkční rozsah: 090–093, 095–096, 099–103, 105–107 (`SPEC.md` §3.5 a §8).
+Funkce 094 (TAR.ZST), 097 (DEB), 098 (RPM) a 104 (mazání z archivů) jsou
+**Neimplementovat**. RAR (096) je jen čtení a extrakce, nikoli tvorba.
+Poznámka k auditu 2026-12-19: v `crates/archive` existuje rozpracovaný
+prototyp (naivní TAR/ZIP extrakce, stub `archive_walk`, neúplné vytváření
+TARu, nebezpečné či chybějící kontroly, žádné testy). Tento prototyp není
+hotová etapa 5 a musí být před dokončením přezkoumán, opraven nebo nahrazen.
 
-## Etapy 5–9
+### E5-T01 — Bezpečné čtení archivů a detekce formátu
 
-### E5-T04 — Archivace rozšířené funkce (7z/RAR support)
+- Funkce: 090–093, 095, 096, 107.
+- Cíl: read-only procházení ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR (7z/RAR přes
+  ověřené externí programy), detekce formátu podle obsahu a bezpečný model
+  položek archivu (bez traversal, absolutních cest a sledování nebezpečných
+  symlinků).
+- Závislosti: E4-T01 (společné průchody/metadata), schválené závislosti.
+- Soubory: `crates/archive/src/{lib,error,walk,extract,zip}.rs`,
+  `crates/archive/Cargo.toml`, `tests/fixtures/`.
+- Akceptace:
+  - `archive_walk` skutečně navštíví všechny položky deterministicky a
+    nevrátí falešný kořen; `WalkControl::Stop` traversal zastaví;
+  - detekce podle magic bytes funguje bez ohledu na příponu (ZIP, TAR,
+    gzip/xz obal TARu, 7z, RAR) a neznámý obsah je srozumitelná chyba;
+  - `../`, absolutní cesty, nebezpečné symlinky a překročení limitů
+    (počet položek, celková dekomprimovaná data, velikost archivu) jsou
+    odmítnuty před zápisem;
+  - chybějící `7z`/`unrar` je srozumitelná chyba, nikoli pád; ověření
+    dostupnosti nevolá program s neplatnými argumenty;
+  - testy s fixture archivy všech podporovaných formátů pokryjí validní
+    obsah, prázdný archiv, traversal `../../escape`, symlinky, limity a
+    chybějící programy.
+- Stav: **IN_PROGRESS** (pouze rozpracovaný prototyp bez testů).
 
-- Funkce: 090–107, rozšířeno o 7z/RAR.
-- Cíl: podpora formátů 7z a RAR přes externí programy `7z`/`unrar` s ověřením dostupnosti, vytváření archivů s výběrem úrovně komprese a pokročilých možností.
-- Soubory: `crates/archive/src/{rules,plan}.rs`, `crates/archive/Cargo.toml`, příkazová linka.
-- Akceptance:
-  - extrakce přes `7z` s parametry `-t7z -m0=lzma -mx=5` a `unrar x` s ověřením příkazového řádku;
-  - vytváření archivů s výběrem formátu (7z, zip, tar, tar.gz, tar.xz) a úrovně komprenze;
-  - pokročilé limity: maximální velikost archivu, maximální počet položek, maximální decomprimovaná data;
-  - testování robustness: nested archivy (archivy v archivách), škodlivé cesty `../../escape`, prázdné adresářové archivy, archivy bez entrées;
-  - integrace do TUI: příkaz `OpenArchive` zobrazí náhled obsahu archivu;
-  - testy pokrýjí platné archivy, nested archivy, škodlivé cesty, chybějící programy `7z`/`unrar`;
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+### E5-T02 — Bezpečná extrakce vybraných položek
 
-### E5-T05 — Archivace do TUI integrace
+- Funkce: 102, 105 (spolupráce s testem integrity), 090–096.
+- Cíl: extrahovat vybrané soubory/adresáře do cílového adresáře s ochranou
+  proti path traversal, symlinkům, přepisu existujících dat a expanzním
+  bombám; chyby nést s přesnou cestou.
+- Závislosti: E5-T01.
+- Soubory: `crates/archive/src/{extract,zip,error}.rs`, testy.
+- Akceptace:
+  - extrakce respektuje limity `max_total_bytes`, `max_items` a velikost
+    archivu ještě před zápisem nebo průběžně bez překročení limitu;
+  - dočasný cíl v cílové složce + bezpečné dokončení chrání existující
+    soubory; při chybě nezůstanou částečná data bez vysvětlení;
+  - skryté soubory se řídí `include_hidden`, symlinky se vytvoří jen po
+    bezpečném ověření cíle, jinak se odmítnou;
+  - testy pokryjí ZIP/TAR/TAR.GZ/TAR.XZ/7z/RAR extrakci, `../../escape`,
+    absolutní cesty, hluboké cesty, limity, prázdné adresáře, existující cíl
+    a režim jen pro čtení (198) na úrovni backendu.
+- Stav: **TODO**.
 
-- Funkce: 090–107.
-- Cíl: integrace archivů do TUI pro prohlížení a navigaci archivními formáty.
-- Soubory: `crates/tui/src/{app,panel,lib,ui}.rs`, `crates/archive/src/lib.rs`, `crates/archive/src/walk.rs`.
-- Akceptance:
-  - `Action::OpenArchive` ($key$) otevře modální prohlížeč archivu v druhém panelu.
-  - Výpis obsahu archivu zachová formátování: název, typ (soubor/adresář), velikost, přípona.
-  - Navigace složkami a soubory v archivu bezpečně (path traversal protection,rozené `..` v paths).
-  - `Enter` na adresáři vstoupí dovnitř, `Enter` na souboru vyvolá externí aplikaci pro prohlížení nebo preview.
-  - `Esc` nebo `Cancel` zavře prohlížeč bez změn.
-  - Značky a filtr se zachovají při prohlížení archivu.
-  - Velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál.
-  - vykreslení přes `TestBackend` ověří navigaci, náhled a klávesové mapování archivu.
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+### E5-T03 — Vytváření ZIP, TAR.GZ a 7z
 
-### E5-T06 — Pokračování etapy 5 – hledání v archivech
+- Funkce: 099, 100, 101, 106 (heslo, pokud formát/backend podporuje).
+- Cíl: vytvořit nové archivy podporovaných formátů bez přepisu existujícího
+  archivu bez potvrzení a s volbou komprese.
+- Závislosti: E5-T01.
+- Soubory: `crates/archive/src/{create,error}.rs`, testy/fixtures.
+- Akceptace:
+  - vytvoření TAR.GZ i ZIP probíhá nativně a 7z přes ověřený externí
+    program s programem + argumenty bez shellu;
+  - existující cílový archiv se nepřepíše před úspěšným vytvořením
+    dočasného souboru; chyba zachová původní data a uklidí dočasná data;
+  - symlinky se zachovají podle options, prázdné adresáře se neztratí;
+  - vytvoření RARu není dostupné (096 jen čtení/extrakce);
+  - testy ověří kulatý výlet vytvoření → přečtení, existující cíl, chybu
+    zápisu, prázdný adresář, neplatný formát a chybějící `7z`.
+- Stav: **TODO**.
 
-- Funkce: 082–084, 180–181, 193–194 (z modulu search propojené s archivy).
-- Cíl: umožnit hledání obsahu v archivech ( ZIP/TAR/7z ), hledání podle velikosti a data uvnitř archivu, integrace výsledků hledání do hlavního virtuálního panelu.
-- Soubory: `crates/search/src/{query,tools}.rs`, `crates/archive/src/extract.rs`, `crates/tui/src/{search_dialog,results,input,app,lib,ui}.rs`.
-- Akceptance:
-  - hledání maskou/regexem uvnitř obsahu archivovaných souborů;
-  - hledání podle velikosti a data modulů uvnitř archivu;
-  - výsledky hledání v archivu se zobrazují ve virtuálním panelu se zachovanou cestou;
-  - volitelné `ripgrep`/`fd` pro archivy, chybějící program je srozumitelná chyba;
-  - testy pokrýjí hledání v ZIP/TAR archivech, shodné/rozdílné obsahy, limity;
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+### E5-T04 — Přidání do archivu bezpečným přebalením
 
-### E5-T07 — Pokračování etapy 5 – pokročilá TUI integrace
+- Funkce: 103.
+- Cíl: přidat položky do podporovaného zapisovatelného archivu bezpečným
+  přebalením (nový dočasný archiv, ověření, atomická náhrada).
+- Závislosti: E5-T01, E5-T02, E5-T03.
+- Soubory: `crates/archive/src/{create,extract,lib}.rs`, testy.
+- Akceptace:
+  - přidání nikdy neupravuje existující archiv přímo; nejprve vznikne
+    nový archiv a po ověření se bezpečně instaluje;
+  - kolize jména vyžaduje potvrzení nebo je odmítnuta podle options;
+  - při chybě zůstane původní archiv beze změny;
+  - testy pokryjí přidání souboru/adresáře, kolizi, přerušení/chybu při
+    přebalení, zachování původních položek a nepodporovaný formát.
+- Stav: **TODO**.
 
-- Funkce: 015, 036, 140, 180–181, 193, 194 (pokračování z etapy 4).
-- Cíl: pokročilá integrace archivů do TUI: náhled obsahu archivu, správa značek uvnitř archivu, pokročilá navigace mezi panely při otevřeném archivu.
-- Soubory: `crates/tui/src/{app,panel,lib,ui,input}.rs`, `crates/archive/src/lib.rs`, `crates/config/src/{keymap,model}.rs`.
-- Akceptance:
-  - `Action::QuickPreview` (`Alt+Q`) zobrazí náhled obsahu archivovaného souboru v druhém panelu;
-  - správa značek (označení) uvnitř archivu s pamatováním pozice;
-  - přepínání mezi panely při otevřeném archivu bez ztráty kontextu;
-  - velikosti adresářů v archivu se počítají pozadí vlákno s update přes kanál;
-  - klávesové zkratky pro navigaci archivu (Enter, Esc, Stránka nahoru/dolů);
-  - vykreslení přes `TestBackend` ověří náhled, navigaci a klávesové mapování;
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+### E5-T05 — Test integrity a heslem chráněné archivy
 
-### E5-T08 — Akceptační scénáře etapy 5
+- Funkce: 105, 106.
+- Cíl: ověřit integritu archivů všech podporovaných formátů a otevřít
+  heslem chráněné archivy, pokud to formát/backend podporuje.
+- Závislosti: E5-T01, E5-T02.
+- Soubory: `crates/archive/src/{zip,extract,error}.rs`, `docs/security.md`.
+- Akceptace:
+  - test integrity vrací jasný výsledek pro platný i poškozený archiv a
+    nepředstírá úspěch při chybě externího programu;
+  - heslo se předává bezpečně (program + argumenty, nikdy log/TOML), špatné
+    heslo je srozumitelná chyba a jiné chování než u nešifrovaného archivu;
+  - testy pokryjí poškozený archiv, špatné heslo, správné heslo u
+    podporovaných formátů (ZIP/7z/RAR, pokud je backend umí), chybějící
+    nástroj a nepřítomnost hesla v logu.
+- Stav: **TODO**.
 
-- Funkce: 090–107.
-- Cíl: ověření komplexních scénářů s archivy: tvorba backupů, obnova z archivu, hledání a náhled cross-format.
-- Soubory: `docs/architecture.md`, `docs/decisions.md`, `README.md`, `TASKS.md`.
-- Akceptance:
-  - scénář: vytvoření backupu archivem ( ZIP s heslem/bez hesla, 7z s kompresí );
-  - obnova: extrakce vybraných souborů z backupu do cílového adresáře;
-  - hledání cross-format: shodné obsahy mezi archive a filesystem;
-  - dokumentace popisuje formáty, limity, chování virtuálního panelu při otevřeném archivu;
-  - `cargo test --workspace` pokrýje archivní testycross-format;
-  - `cargo build --release` projdou.
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+### E5-T06 — TUI integrace archivů
 
-### E5-T09 — Dokumentace a regresní ověření etapy 5
+- Funkce: 090–093, 095–096, 099–103, 105–107.
+- Cíl: z TUI procházet archiv Enterem, zobrazit obsah ve virtuálním panelu,
+  extrahovat vybrané položky a vytvořit/testovat archiv přes explicitní akce
+  a paletu, bez interního prohlížeče a bez blokování UI.
+- Závislosti: E5-T01 až E5-T05.
+- Soubory: `crates/tui/src/{app,panel,input,ui,lib}.rs`,
+  `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
+- Akceptace:
+  - Enter na archiv otevře jeho obsah, navigace funguje bezpečně, Esc vrací
+    do původního panelu a značky/filtr se neztratí;
+  - extrakce vybraných položek je dostupná z palety, na pozadí (worker +
+    kanál) a chyby zobrazí přesnou cestu;
+  - tvorba archivu, přidání a test integrity jsou dostupné z palety; read-only
+    režim blokuje zápisy srozumitelnou chybou;
+  - testy přes `TestBackend` pokryjí vstoupení do archivu, navigaci, extrakci,
+    chybový stav, klávesové mapování a malý terminál.
+- Stav: **TODO**.
 
-- Funkce: 090–107.
-- Cíl: dokumentace kapitol archivů, limits, read-only chování a regresní ověření celého workspace.
-- Soubory: `docs/{architecture,decisions,keybindings}.md`, `README.md`, `TASKS.md`, `PROGRESS.md`.
-- Akceptance:
-  - dokumentace popisuje formáty archivů, limity, read-only chování;
-  - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` a `cargo build --release` projdou;
-  - regresní testy ověřují, že změny v modulu archive neovlivnily jiné části systému;
-  - Stav: **DONE** - archive TUI integration: OpenArchive action implemented, archive browser modal designed, archive content display in second panel, navigation and key mappings verified via TestBackend** - archive TUI integration started; OpenArchive action implemented, archive browser modal designed** (kódy base modulu).
+### E5-T07 — Akceptační scénáře, fixtures, dokumentace a regrese
 
-## Etapy 5–9
+- Funkce: 090–093, 095–096, 099–103, 105–107.
+- Cíl: vytvořit malé deterministické fixture archivy a ověřit scénáře
+  z `SPEC.md` §7 (ZIP/TAR/TAR.GZ/TAR.XZ/7z/RAR, traversal, extrakce).
+- Závislosti: E5-T01 až E5-T06.
+- Soubory: `tests/fixtures/` (README + archivy), `docs/{architecture,
+  decisions,security}.md`, `README.md`, `TASKS.md`, `PROGRESS.md`.
+- Akceptace:
+  - fixture archivy jsou malé, deterministické a dokumentované; žádná
+    reálná uživatelská data;
+  - scénář `../../escape` a další bezpečnostní testy projdou pro všechny
+    podporované formáty;
+  - dokumentace popíše formáty, limity, hesla, read-only chování a chybějící
+    externí nástroje;
+  - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+    `cargo clippy --workspace --all-targets -- -D warnings`,
+    `cargo test --workspace` a `cargo build --release` projdou.
+- Stav: **TODO**.
 
-E5-T01 až E5-T05 dokončeny. Etapa 5 může pokračovat dle uživatelského pokynu.
-Rozsah a pořadí určuje `SPEC.md` kapitola 8.
+## Etapa 6 — Vzdálené systémy
 
+Funkční rozsah: 108–110, 112–113, 120–124, 128–129 (`SPEC.md` §3.6 a §8).
+Funkce 111 (SCP), 114–119 jsou **Neimplementovat**. Fronta přenosů 125–126
+a pauza/pokračování patří do etapy 7. Hesla nikdy do TOML, logů ani
+repozitáře; TLS certifikáty a SSH host keys se ověřují.
 
-### E5-T06 — Hledání v archivech
+### E6-T01 — FTP a FTPS backend
 
-- Funkce: 082–084, 180–181, 193–194 (z modulu search propojené s archivy).
-- Cíl: umožnit hledání obsahu v archivech ( ZIP/TAR/7z ), hledání podle velikosti a data uvnitř archivu, integrace výsledků hledání do hlavního virtuálního panelu.
-- Soubory: `crates/search/src/{query,tools}.rs`, `crates/archive/src/extract.rs`, `crates/tui/src/{search_dialog,results,input,app,lib,ui}.rs`.
-- Akceptance:
-  - hledání maskou/regexem uvnitř obsahu archivovaných souborů;
-  - hledání podle velikosti a data modulů uvnitř archivu;
-  - výsledky hledání v archivu se zobrazují ve virtuálním panelu se zachovanou cestou;
-  - volitelné `ripgrep`/`fd` pro archivy, chybějící program je srozumitelná chyba;
-  - testy pokrýjí hledání v ZIP/TAR archivech, shodné/rozdílné obsahy, limity;
-- Stav: **TODO** (kódy base modulu).
+- Funkce: 108, 109.
+- Cíl: implementovat read/write adaptéry FTP a FTPS s deklarovanými
+  schopnostmi a bezpečnou autentizací.
+- Závislosti: schválené síťové závislosti, E2-T01 (backend kontrakt).
+- Soubory: `crates/fs-remote/src/{lib,ftp,...}.rs`, `crates/fs-remote/Cargo.toml`.
+- Akceptace:
+  - FTP i FTPS umí alespoň `list/stat/read/write/create_dir/rename/remove`
+    podle skutečných schopností; nepodporované operace vrátí srozumitelný
+    důvod místo tichého obejití;
+  - FTPS ověřuje TLS certifikát, nepřijímá neznámý certifikát potichu;
+  - přihlašovací údaje se nikdy nezapíšou do logu ani TOML;
+  - offline unit testy + volitelné integrační testy proti izolovanému
+    lokálnímu FTP/FTPS serveru (oddělené od rychlých testů).
+- Stav: **TODO**.
 
-### E5-T07 — Pokročilá TUI integrace archivů
+### E6-T02 — SFTP backend, SSH klíče a agent
 
-- Funkce: 015, 036, 140, 180–181, 193, 194 (pokračování z etapy 4).
-- Cíl: pokročilá integrace archivů do TUI: náhled obsahu archivu, správa značek uvnitř archivu, pokročilá navigace mezi panely při otevřeném archivu.
-- Soubory: `crates/tui/src/{app,panel,lib,ui,input}.rs`, `crates/archive/src/lib.rs`, `crates/config/src/{keymap,model}.rs`.
-- Akceptance:
-  - `Action::QuickPreview` (`Alt+Q`) zobrazí náhled obsahu archivovaného souboru v druhém panelu;
-  - správa značek (označení) uvnitř archivu s pamatováním pozice;
-  - přepínání mezi panely při otevřeném archivu bez ztráty kontextu;
-  - velikosti adresářů v archivu se počítají workerem ve vlákně s update přes kanál;
-  - klávesové zkratky pro navigaci archivu (Enter, Esc, Stránka nahoru/dolů);
-  - vykreslení přes `TestBackend` ověří náhled, navigaci a klávesové mapování;
-- Stav: **TODO** (kódy base modulu).
+- Funkce: 110, 112, 121, 122.
+- Cíl: SFTP připojení přes SSH klíče nebo SSH agent s ověřením host key;
+  nejde o samostatný terminálový SSH klient.
+- Závislosti: E6-T01 (společný remote základ), schválené závislosti.
+- Soubory: `crates/fs-remote/src/{sftp,ssh,...}.rs`, `docs/security.md`.
+- Akceptace:
+  - SFTP umí deklarované operace a správně mapuje chyby na typované chyby;
+  - SSH klíč i agent fungují bez ukládání hesel do TOML; neznámý host key
+    se nepřijme potichu a lze ho ověřit proti známým klíčům;
+  - heslo či token se neobjeví v logu; chybějící klíč/agent je srozumitelná
+    chyba;
+  - offline testy + volitelné integrační testy proti izolovanému lokálnímu
+    `sshd` (dočasný konfigurační adresář, klíče jen pro test).
+- Stav: **TODO**.
 
-### E5-T08 — Akceptační scénáře etapy 5
+### E6-T03 — SMB/Samba backend
 
-- Funkce: 090–107.
-- Cíl: ověření komplexních scénářů s archivy: tvorba backupů, obnova z archivu, hledání a náhled cross-format.
-- Soubory: `docs/architecture.md`, `docs/decisions.md`, `README.md`, `TASKS.md`.
-- Akceptance:
-  - scénář: vytvoření backupu archivem ( ZIP s heslem/bez hesla, 7z s kompresí );
-  - obnova: extrakce vybraných souborů z backupu do cílového adresáře;
-  - hledání cross-format: shodné obsahy mezi archive a filesystem;
-  - dokumentace popisuje formáty, limity, chování virtuálního panelu při otevřeném archivu;
-  - `cargo test --workspace` pokrýje archivní testycross-format;
-  - `cargo build --release` projdou.
-- Stav: **TODO** (kódy base modulu).
+- Funkce: 113.
+- Cíl: implementovat SMB backend s poctivými schopnostmi a bezpečným
+  ověřováním přihlášení.
+- Závislosti: E6-T01 (společný remote základ), schválené závislosti.
+- Soubory: `crates/fs-remote/src/{smb,...}.rs`, `crates/fs-remote/Cargo.toml`.
+- Akceptace:
+  - `list/stat/read/write/create_dir/rename/remove` podle schopností SMB;
+    atomický rename, chmod, symlinky ani resume se nepředpokládají;
+  - citlivé údaje se neukládají do TOML ani logu;
+  - offline testy + volitelné integrační testy proti izolovanému lokálnímu
+    Samba serveru (žádný reálný server).
+- Stav: **TODO**.
 
-### E5-T09 — Dokumentace a regresní ověření etapy 5
+### E6-T04 — Uložené profily připojení a klíčenka
 
-- Funkce: 090–107.
-- Cíl: dokumentace kapitol archivů, limits, read-only chování a regresní ověření celého workspace.
-- Soubory: `docs/{architecture,decisions,keybindings}.md`, `README.md`, `TASKS.md`, `PROGRESS.md`.
-- Akceptance:
-  - dokumentace popisuje formáty archivů, limity, read-only chování;
-  - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` a `cargo build --release` projdou;
-  - regresní testy ověřují, že změny v modulu archive neovlivnily jiné části systému;
-- Stav: **TODO** (kódy base modulu).
+- Funkce: 120, 123.
+- Cíl: bezpečně ukládat a načítat profily připojení; hesla jen přes
+  systémovou klíčenku, nikdy v plaintextu.
+- Závislosti: E6-T01, E6-T02, E6-T03.
+- Soubory: `crates/config/src/{model,load}.rs`, `crates/fs-remote/src/...`,
+  `config.example.toml`, `docs/security.md`.
+- Akceptace:
+  - profily v TOML neobsahují hesla ani tokeny; validace odmítne citlivé
+    klíče a chybná spojení s názvem pole;
+  - načtení/uložení hesla jde přes systémovou klíčenku (Secret Service),
+    chybějící služba je srozumitelná chyba, ne pád ani plaintext fallback;
+  - logy neobsahují tajné údaje;
+  - testy s izolovanou/dočasnou/budovanou klíčenkou a fake klientem pokryjí
+    validaci profilů, chybějící službu a absenci tajných údajů v TOML/logu.
+- Stav: **TODO**.
 
-## Etapa 5–9
+### E6-T05 — Přenos mezi servery
 
-E5-T01 až E5-T05 dokončeny. Etapa 5 může pokračovat dle uživatelského pokynu.
-Rozsah a pořadí určuje `SPEC.md` kapitola 8.
+- Funkce: 124.
+- Cíl: přenášet mezi dvěma vzdálenými backendy bezpečným streamem nebo
+  přes bezpečný dočasný soubor; zdroj smazat teprve po ověření cíle.
+- Závislosti: E6-T01 až E6-T04, E2-T07 (vzor ověření před odstraněním).
+- Soubory: `crates/fs-remote/src/transfer.rs`, `crates/core/src/operation.rs`.
+- Akceptace:
+  - přenos mezi backendy nejprve ověří dokončenou kopii (velikost/obsah),
+    teprve pak odstraní zdroj; selhání zdroj zachová;
+  - dočasná data se uklidí, původní cíl se při chybě nepoškodí;
+  - testy s izolovanými servery nebo fake backendy pokryjí úspěch, chybu
+    uprostřed, kolizi a rozdílné schopnosti backendů.
+- Stav: **TODO**.
+
+### E6-T06 — Průběh a přenosy na pozadí
+
+- Funkce: 128, 129.
+- Cíl: zobrazovat průběh přenosu a spouštět přenosy na pozadí bez blokování
+  render smyčky TUI (fronta jako celek patří do etapy 7).
+- Závislosti: E6-T01 až E6-T05.
+- Soubory: `crates/tui/src/{app,lib,ui}.rs`, `crates/fs-remote/src/...`.
+- Akceptace:
+  - průběh nese celkový i přenesený objem a chybový stav; UI zůstává
+    responzivní (ověřeno kanálem a testem stavu);
+  - přerušení/chyba nepoškodí původní cílový soubor;
+  - testy pokryjí průběh, chybový stav, souběh s ovládáním UI a úklid dat.
+- Stav: **TODO**.
+
+### E6-T07 — Akceptační scénáře, dokumentace a regrese etapy 6
+
+- Funkce: 108–110, 112–113, 120–124, 128–129.
+- Cíl: ověřit scénář 6 z `SPEC.md` §7 (FTP/FTPS, SFTP klíčem i agentem,
+  SMB; přenos oběma směry; přerušení nepoškodí cíl) a dokumentovat limity.
+- Závislosti: E6-T01 až E6-T06.
+- Soubory: `docs/{architecture,security,decisions}.md`, `README.md`,
+  `tests/fixtures/README.md`, `TASKS.md`, `PROGRESS.md`.
+- Akceptace:
+  - dokumentace popíše profily, klíčenku, ověřování certifikátů/host keys,
+    schopnosti backendů a jak spouštět volitelné síťové integrační testy;
+  - žádné reálné servery ani tajné údaje v repozitáři;
+  - všechny povinné offline kontroly projdou; síťové testy jsou oddělené
+    a popsané (včetně podmínek prostředí, pokud nejsou dostupné).
+- Stav: **TODO**.
+
+## Etapa 7 — Fronty a synchronizace
+
+Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
+§3.9, §3.10 a §8). Funkce 191 (obousměrná synchronizace) je
+**Neimplementovat**.
+
+### E7-T01 — Model fronty operací a stavy
+
+- Funkce: 184.
+- Cíl: implementovat frontu operací se stavy `Queued -> Running -> Completed`
+  / `Failed` / `Cancelled` a `Paused -> Running`, bez blokování UI.
+- Závislosti: E6-T06.
+- Soubory: `crates/core/src/{operation,queue,...}.rs`,
+  `crates/tui/src/{app,lib,ui}.rs`.
+- Akceptace:
+  - přechody stavů jsou typované a testované včetně chyb, zrušení a pauzy;
+  - fronta běží mimo render smyčku a výsledky doručuje kanálem;
+  - testy pokryjí pořadí, souběh, zrušení, chybový stav a responzivitu UI.
+- Stav: **TODO**.
+
+### E7-T02 — Pozastavení a pokračování přenosu
+
+- Funkce: 125, 126, 185, 186.
+- Cíl: fronta přenosů, pozastavení a pokračování, pokud to backend bezpečně
+  podporuje; jinak srozumitelný důvod.
+- Závislosti: E7-T01, E6-T01 až E6-T05.
+- Soubory: `crates/fs-remote/src/...`, `crates/core/src/queue...`.
+- Akceptace:
+  - pauza zastaví další data bez poškození cíle; pokračování naváže jen
+    tam, kde to backend bezpečně umí;
+  - nepodporovaný resume se nesimuluje a neztratí data;
+  - testy pokryjí pauzu, pokračování, nepodporovaný backend, chybu uprostřed
+    a zachování původního cíle.
+- Stav: **TODO**.
+
+### E7-T03 — Paralelní kopírování s omezenou souběžností
+
+- Funkce: 187.
+- Cíl: souběžné operace řízené `transfers.concurrency` s izolací chyb
+  a bezpečným zápisem každého cíle.
+- Závislosti: E7-T01.
+- Soubory: `crates/core/src/operation.rs`, `crates/fs-local/src/copy.rs`,
+  `crates/tui/src/...`, `config.example.toml`.
+- Akceptace:
+  - počet současně běžících operací nikdy nepřekročí platný limit;
+  - chyba jedné operace nepoškodí ostatní ani zdroj;
+  - testy pokryjí limit, souběh, chybu jedné položky a úklid dočasných dat.
+- Stav: **TODO**.
+
+### E7-T04 — Ověření integrity po kopírování
+
+- Funkce: 188.
+- Cíl: interní ověření dokončené kopie (bez samostatného nástroje SHA-256,
+  funkce 048 je **Neimplementovat**) před náhradou cíle/odstraněním zdroje.
+- Závislosti: E7-T03.
+- Soubory: `crates/fs-local/src/copy.rs`, `crates/core/src/operation.rs`.
+- Akceptace:
+  - ověření kontroluje strukturu, typy, velikosti a obsah podle schopností
+    backendu; neshoda zablokuje dokončení a zachová původní cíl;
+  - testy pokryjí shodnou kopii, poškozený/zkrácený soubor, chybějící
+    položku, symlink a chybu čtení.
+- Stav: **TODO**.
+
+### E7-T05 — Synchronizace adresářů
+
+- Funkce: 047, 189, 190.
+- Cíl: porovnat a synchronizovat adresáře jednosměrně i obousměrně podle
+  schváleného plánu; před destruktivní změnou vždy zobrazit plán a vyžádat
+  potvrzení.
+- Závislosti: E4-T04, E7-T04.
+- Soubory: `crates/search/src/compare.rs`, `crates/core/src/operation.rs`,
+  `crates/tui/src/{app,ui}.rs`.
+- Akceptace:
+  - plán obsahuje přesné cesty a typ změny (kopie, aktualizace, smazání);
+  - tvorba ani aktualizace cíle nepoškodí existující data při chybě;
+  - mazání cíle se nikdy neprovede bez výslovného potvrzení (scénář 9);
+  - obousměrná synchronizace 191 není dostupná;
+  - testy pokryjí jednostrannou synchronizaci, konflikt, potvrzení/odmítnutí
+    mazání, chybu uprostřed a symlinky.
+- Stav: **TODO**.
+
+### E7-T06 — Log operací a režim pouze pro čtení
+
+- Funkce: 197, 198.
+- Cíl: vést log operací bez hesel a citlivých údajů a vynutit read-only
+  režim napříč backends, archivy, shellovými akcemi aplikace a UI.
+- Závislosti: E7-T01, E5-T02.
+- Soubory: `crates/core/src/{journal,...}.rs`, `crates/config/src/model.rs`,
+  `crates/tui/src/...`, `crates/fs-local/src/...`, `crates/fs-remote/src/...`.
+- Akceptace:
+  - read-only režim blokuje všechny zápisy ve všech vrstvách srozumitelnou
+    chybou; pro externí shell zobrazí varování, že mimo aplikaci nelze
+    read-only vynutit;
+  - log operací neobsahuje hesla, tokeny ani obsah souborů;
+  - testy pokryjí každý typ zápisu v read-only režimu, log bez tajných údajů
+    a chybové stavy.
+- Stav: **TODO**.
+
+### E7-T07 — Akceptační scénáře, dokumentace a regrese etapy 7
+
+- Funkce: 047, 125–126, 184–190, 197–198.
+- Cíl: ověřit scénář 9, přerušení přenosu bez poškození cíle a responzivitu
+  při frontě; popsat limity a projít povinné kontroly.
+- Závislosti: E7-T01 až E7-T06.
+- Soubory: `docs/{architecture,decisions,security}.md`, `README.md`,
+  `TASKS.md`, `PROGRESS.md`.
+- Akceptace:
+  - testy pokryjí frontu, pauzu/resume, souběh, integritu, sync, log a
+    read-only režim;
+  - dokumentace popíše stavy fronty, sync plán a read-only hranice;
+  - povinné kontroly projdou.
+- Stav: **TODO**.
+
+## Etapa 8 — Linux integrace
+
+Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
+§3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
+jsou **Neimplementovat**.
+
+### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
+
+- Funkce: 159, 160, 161.
+- Cíl: konfigurovat vlastní akce jako program + pole argumentů, vlastní
+  kontextové nabídky a asociace souborů s předností systémového MIME,
+  pokud není výslovně přepsána.
+- Závislosti: E1-T08 (kontextová nabídka), E2-T13 (spouštění programů).
+- Soubory: `crates/config/src/{model,keymap}.rs`,
+  `crates/tui/src/{app,palette,ui}.rs`, `crates/app/src/launch.rs`,
+  `config.example.toml`.
+- Akceptace:
+  - akce se spouštějí bez shellu jako program + argumenty a bezpečně
+    předávají cesty i s mezerami/metaznaky;
+  - vlastní nabídky se vážou na kontext a nerozbijí výchozí ovládání;
+  - systémové MIME asociace zůstávají výchozí, explicitní přepis má
+    přednost; testy s falešnými programy a ne-UTF8 cestami.
+- Stav: **TODO**.
+
+### E8-T02 — Integrovaný příkazový řádek, historie a doplňování
+
+- Funkce: 165, 166, 167, 168.
+- Cíl: zpřístupnit spodní příkazový řádek pro systémové příkazy, historii
+  příkazů a doplňování cest bez blokování UI.
+- Závislosti: E2-T13, E1-T05.
+- Soubory: `crates/tui/src/{input,app,ui,lib}.rs`,
+  `crates/core/src/...`, `crates/app/src/launch.rs`.
+- Akceptace:
+  - příkaz se zadává v dolním řádku, `Esc`/`Ctrl+C` ho zruší bez spuštění;
+  - historie se ovládá šipkami a nemíchá se s historií adresářů;
+  - doplňování cest respektuje non-UTF8 cesty a nepanikaří;
+  - spouštění je program + argumenty bez shellu; shellové příkazy jen po
+    explicitní akci a s varováním v read-only režimu;
+  - testy pokryjí zadání, historii, doplnění, neplatný příkaz a chybový stav.
+- Stav: **TODO**.
+
+### E8-T03 — Přepnutí do shellu a terminál v adresáři
+
+- Funkce: 169, 170, 171, 173.
+- Cíl: otevřít Bash/Zsh a terminál v aktuálním adresáři jako externí
+  program bezpečně, s obnovením terminálu po návratu.
+- Závislosti: E2-T13.
+- Soubory: `crates/app/src/launch.rs`, `crates/tui/src/{lib,app}.rs`,
+  `crates/config/src/model.rs`.
+- Akceptace:
+  - Bash/Zsh se spouští podle konfigurace/`SHELL` s korektními argumenty,
+    bez shellové interpolace cesty;
+  - terminál se při spuštění uvolní a po návratu obnoví i při chybě;
+  - chybějící program nebo chybný exit kód se zobrazí jako oznámení;
+  - testy s falešnými skripty a pty ověří argumenty a obnovení terminálu.
+- Stav: **TODO**.
+
+### E8-T04 — Spouštění skriptů a předání výběru
+
+- Funkce: 174, 175, 176.
+- Cíl: spustit skript nebo příkaz nad vybranými soubory s bezpečným
+  předáním výběru a více souborů jako samostatných argumentů.
+- Závislosti: E8-T02, E2-T13.
+- Soubory: `crates/app/src/launch.rs`, `crates/tui/src/{app,ui}.rs`,
+  `crates/core/src/operation.rs`.
+- Akceptace:
+  - skript dostane přesné cesty jako argumenty, nikdy neinterpolované do
+    shellového řetězce;
+  - prázdný výběr i příliš mnoho argumentů mají srozumitelné chování;
+  - testy pokryjí jeden/více souborů, mezery a metaznaky v názvech,
+    non-UTF8 cesty a chybu programu.
+- Stav: **TODO**.
+
+### E8-T05 — Git status v panelu
+
+- Funkce: 177.
+- Cíl: zobrazit read-only Git status aktuálního adresáře v panelu/stavovém
+  řádku, bez Git diff/commit/push/pull.
+- Závislosti: E1-T05, E1-T06.
+- Soubory: `crates/search/src/...` nebo `crates/core/src/...`,
+  `crates/tui/src/{panel,ui,app}.rs`.
+- Akceptace:
+  - při nepřítomnosti gitu/repa se zobrazí poctivé oznámení, ne pád;
+  - status respektuje non-UTF8 cesty a neblokuje UI (worker/kanál);
+  - funkce 178 a 179 nejsou dostupné;
+  - testy s falešným `git` skriptem pokryjí čistý/špinavý stav, chybu a
+    chybějící program.
+- Stav: **TODO**.
+
+### E8-T06 — Práce s root právy přes sudo/polkit
+
+- Funkce: 182, 183.
+- Cíl: umožnit práci s root právy jen při explicitním spuštění aplikace
+  a jednotlivé privilegované operace přes explicitní sudo/polkit postup;
+  nikdy tichou eskalaci.
+- Závislosti: E2-T10, E7-T06.
+- Soubory: `crates/fs-local/src/...`, `crates/app/src/...`,
+  `crates/tui/src/...`, `docs/security.md`.
+- Akceptace:
+  - aplikace zjistí, zda běží jako root, a v read-only/neoprávněném stavu
+    neeskaluje potichu;
+  - privilegovaná operace vyžádá explicitní potvrzení a použije sudo/polkit
+    jako program + argumenty bez shellu;
+  - odmítnutí nebo selhání eskalace nic nezmění a vrátí přesnou chybu;
+  - testy s falešnými sudo/pkexec skripty pokryjí úspěch, odmítnutí,
+    chybějící program a zákaz tiché eskalace.
+- Stav: **TODO**.
+
+### E8-T07 — Pracovní relace a obnovení poslední relace
+
+- Funkce: 195, 196.
+- Cíl: ukládat dvojice cest pracovních relací (nikoli UI záložky) a umět
+  obnovit poslední relaci.
+- Závislosti: E1-T07 (historie/oblíbené).
+- Soubory: `crates/config/src/{model,load}.rs`, `crates/tui/src/{app,lib}.rs`,
+  `config.example.toml`.
+- Akceptace:
+  - relace ukládá přesné cesty jako bezpečná data, validuje je a neukládá
+    žádné tajné údaje;
+  - obnovení poslední relace funguje i s neexistujícími cestami (poctivé
+    oznámení, ne pád);
+  - testy s izolovanými XDG adresáři pokryjí uložení, načtení, obnovu,
+    neexistující cestu a poškozený soubor.
+- Stav: **TODO**.
+
+### E8-T08 — Akceptační scénáře, dokumentace a regrese etapy 8
+
+- Funkce: 159–161, 165–171, 173–177, 182–183, 195–196.
+- Cíl: ověřit shellovou integraci a Linux chování, popsat bezpečnostní
+  hranice a projít povinné kontroly.
+- Závislosti: E8-T01 až E8-T07.
+- Soubory: `docs/{architecture,security,decisions,keybindings}.md`,
+  `README.md`, `TASKS.md`, `PROGRESS.md`.
+- Akceptace:
+  - testy pokryjí vlastní akce, příkazový řádek, shell, skripty, git status,
+    sudo/polkit a relace;
+  - dokumentace popíše read-only varování pro externí shell a bezpečnostní
+    pravidla;
+  - povinné kontroly projdou.
+- Stav: **TODO**.
+
+## Etapa 9 — Stabilizace
+
+Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
+(`SPEC.md` §3.10, §7, §8, §9 a §10).
+
+### E9-T01 — Unicode, non-UTF8 cesty a dlouhé cesty
+
+- Funkce: 199, 200.
+- Cíl: audit všech vrstev pro non-UTF8 názvy, Unicode normalizaci a dlouhé
+  cesty; opravit místa, kde se cesta převádí na `String` pro rozhodování.
+- Závislosti: etapy 4–8.
+- Soubory: všechny dotčené crate a testy.
+- Akceptace:
+  - všechny operace používají `PathBuf`/`OsString` pro rozhodování a lossy
+    převod jen pro zobrazení;
+  - testy pokryjí dlouhé cesty, ne-UTF8 názvy v lokálním backendu, archivech,
+    přejmenování, vyhledávání, relacích a CLI argumentech.
+- Stav: **TODO**.
+
+### E9-T02 — Výkon a responzivita
+
+- Funkce: 201 (a scénář 8).
+- Cíl: ověřit plynulost s desítkami tisíc položek, měřit start a působení
+  na pozadí; výsledky zapsat pro konkrétní stroj, ne jako nepodložené
+  tvrzení.
+- Závislosti: etapy 4–8.
+- Soubory: benchmark/testy v cratech, `PROGRESS.md`, dokumentace.
+- Akceptace:
+  - test/benchmark s 10 000 položkami ověří responzivitu UI při načítání,
+    kopírování a výpočtu velikostí;
+  - změří se start a spotřeba prostředků na konkrétním stroji;
+  - žádné dlouhé I/O neběží v render smyčce.
+- Stav: **TODO**.
+
+### E9-T03 — Manuální akceptační scénáře a známá omezení
+
+- Funkce: průřezové (001–202).
+- Cíl: projít všech 10 scénářů `SPEC.md` §7 na Ubuntu (GNOME Terminal, tmux,
+  SSH, kde je to relevantní) a sepsat známá omezení.
+- Závislosti: E9-T01, E9-T02.
+- Soubory: `README.md`, `docs/...`, `PROGRESS.md`.
+- Akceptace:
+  - každý scénář má zaznamenaný skutečný výsledek a podmínky prostředí;
+  - známá omezení jsou poctivě uvedená, žádné nehotové funkce se netváří
+    jako hotové;
+  - ověří se, že žádná funkce označená **N** není v UI ani implementaci.
+- Stav: **TODO**.
+
+### E9-T04 — Finální dokumentace a release
+
+- Funkce: průřezové.
+- Cíl: dokončit `README.md` (instalace samostatné binárky bez DEB, klávesy,
+  ukázky), `docs/architecture.md`, `docs/security.md`,
+  `docs/keybindings.md`, `docs/decisions.md`, `config.example.toml`,
+  `TASKS.md` a `PROGRESS.md`.
+- Závislosti: E9-T03.
+- Soubory: `README.md`, `docs/*`, `config.example.toml`, `TASKS.md`,
+  `PROGRESS.md`.
+- Akceptace:
+  - dokumentace odpovídá skutečnému chování a neobsahuje tajné údaje;
+  - neexistuje DEB balíček ani zakázané funkce;
+  - příklad konfigurace se parsuje a validuje.
+- Stav: **TODO**.
+
+### E9-T05 — Finální regresní ověření a release binárka
+
+- Funkce: průřezové.
+- Cíl: projít všechny povinné kontroly, sestavit release binárku a uzavřít
+  produkt podle definice hotového projektu (`SPEC.md` §10).
+- Závislosti: E9-T01 až E9-T04.
+- Soubory: celý workspace.
+- Akceptace:
+  - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+    `cargo clippy --workspace --all-targets -- -D warnings`,
+    `cargo test --workspace` a `cargo build --release` projdou;
+  - release binárka se spustí na podporovaném Ubuntu a jsou doložené
+    výsledky testů i známých omezení.
+- Stav: **TODO**.
