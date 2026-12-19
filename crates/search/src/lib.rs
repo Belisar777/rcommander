@@ -12,6 +12,7 @@
 
 pub mod error;
 mod analysis;
+mod compare;
 mod duplicates;
 mod query;
 mod space;
@@ -22,6 +23,10 @@ mod worker;
 pub use analysis::{
     EmptyDirectoriesReport, LargestFilesReport, find_empty_directories, find_largest_files,
     largest_files,
+};
+pub use compare::{
+    ComparisonKind, DirectoryComparison, DirectoryDifference, FileComparison, compare_directories,
+    compare_files,
 };
 pub use duplicates::{DuplicateGroup, DuplicateReport, find_duplicates};
 pub use error::{Result, SearchError};

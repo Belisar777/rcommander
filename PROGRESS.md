@@ -3,7 +3,8 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 4 — Vyhledávání a metadata (dle `SPEC.md` kapitoly 8).
-- **Poslední ověřený hotový úkol:** E4-T02 — Duplicity, prázdné adresáře a největší soubory.
+- **Poslední ověřené hotové úkoly:** E4-T02 (duplicity/prázdné adresáře/největší soubory)
+  a E4-T04 (porovnání adresářů a souborů, 6 testů).
 - **Rozpracovaný úkol:** E4-T03 — `space.rs` a `worker.rs` hotové (9 testů); aplikace výsledků workeru v TUI zbývá do E4-T07.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 4 se zastaví a vyžádá schválení
@@ -55,8 +56,11 @@
 - **E4-T03** — Využití disku, volné místo, analýza a velikosti na pozadí
   (180, 181, 193, 194): engine v `crates/search/src/{space,worker}.rs`
   hotový včetně kanálu a `statvfs`; aplikace výsledků v TUI zbývá.
-- **E4-T04 až E4-T08**: TODO. Chybí porovnání, textové náhledy, TUI
-  vyhledávací dialog, virtuální panel, uložené filtry a rychlý náhled.
+- **E4-T04** — Porovnání adresářů a souborů (046, 140): hotovo v
+  `crates/search/src/compare.rs`; 6 testů (typy, velikost, obsah, symlinky,
+  skryté položky, binární soubory a řádkový výstup).
+- **E4-T05 až E4-T08**: TODO. Chybí textové náhledy, TUI vyhledávací dialog,
+  virtuální panel, uložené filtry a rychlý náhled.
 
 ### Etapa 5 — Archivy (prototyp, NEHOTOVO)
 

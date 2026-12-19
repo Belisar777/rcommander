@@ -721,7 +721,7 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
   - porovnání souborů rozpozná shodné, rozdílné a chybějící soubory a vrátí
     srozumitelný řádkový výstup změn (bez externího nástroje);
   - testy pokryjí shodné, rozdílné, chybějící, binární a vnořené položky.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E4-T05 — Textové náhledy, Markdown, JSON a detekce kódování
 
