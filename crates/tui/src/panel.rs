@@ -380,6 +380,21 @@ impl Panel {
         visible
     }
 
+    /// Updates the computed size of listed directory entries with this path.
+    ///
+    /// Returns true when at least one directory entry matched. Cursor,
+    /// scroll and marks are untouched.
+    pub fn set_directory_size(&mut self, path: &Path, size: u64) -> bool {
+        let mut updated = false;
+        for entry in &mut self.entries {
+            if entry.is_dir && entry.path == path {
+                entry.size = Some(size);
+                updated = true;
+            }
+        }
+        updated
+    }
+
     /// Number of entries visible under the current hidden-file setting and
     /// filter.
     #[must_use]

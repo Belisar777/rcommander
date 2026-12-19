@@ -17,7 +17,9 @@
 //! caller can print an honest notice instead. See ADR-016, ADR-017 and
 //! ADR-024.
 
+use std::collections::BTreeSet;
 use std::io::IsTerminal;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
@@ -30,6 +32,7 @@ use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use rcommander_config::Keymap;
 use rcommander_core::{CoreError, FileBackend};
+use rcommander_search::DirectorySizeUpdate;
 use thiserror::Error;
 
 pub mod app;
@@ -175,6 +178,8 @@ fn event_loop(
 ) -> Result<(), TuiError> {
     let mut app = App::with_options(options);
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
+    let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
+    let mut requested_directory_sizes: BTreeSet<PathBuf> = BTreeSet::new();
 
     match std::env::current_dir() {
         Ok(directory) => app.start_both(&directory),
@@ -195,6 +200,11 @@ fn event_loop(
         run_pending_permission(&mut app, backend);
         run_pending_open(&mut app, terminal, launcher)?;
         load_pending_listings(&mut app, backend);
+        poll_directory_sizes(
+            &mut app,
+            &mut directory_size_results,
+            &mut requested_directory_sizes,
+        );
         app.set_viewport(viewport(terminal)?);
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
 
@@ -363,6 +373,83 @@ fn poll_search_results(app: &mut App, receiver: &mut Option<Receiver<SearchOutco
             app.finish_search_failure("Search worker stopped without returning a result.");
         }
         None => {}
+    }
+}
+
+/// Starts and drains directory-size workers without blocking the event loop.
+///
+/// Only directories that do not have a measured size yet are queued, at most
+/// one background batch at a time. Updates fill matching entries in both
+/// panels; failures keep the exact path in the notice.
+fn poll_directory_sizes(
+    app: &mut App,
+    receiver: &mut Option<Receiver<DirectorySizeUpdate>>,
+    requested: &mut BTreeSet<PathBuf>,
+) {
+    let mut disconnected = false;
+    if let Some(channel) = receiver.as_ref() {
+        loop {
+            match channel.try_recv() {
+                Ok(update) => apply_directory_size_update(app, update),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+    }
+    if disconnected {
+        *receiver = None;
+    }
+
+    if receiver.is_some() {
+        return;
+    }
+    let paths = collect_directory_size_requests(app, requested);
+    if paths.is_empty() {
+        return;
+    }
+    match rcommander_search::spawn_directory_sizes(paths) {
+        Ok(channel) => *receiver = Some(channel),
+        Err(error) => {
+            app.set_notice(format!("Cannot start directory size worker: {error}"));
+        }
+    }
+}
+
+/// Directories listed in either panel that still lack a measured size.
+fn collect_directory_size_requests(
+    app: &App,
+    requested: &mut BTreeSet<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for id in PanelId::ALL {
+        for entry in app.panel(id).entries() {
+            if entry.is_directory()
+                && entry.name != "."
+                && entry.name != ".."
+                && !app.has_directory_size(&entry.path)
+                && requested.insert(entry.path.clone())
+            {
+                paths.push(entry.path.clone());
+            }
+        }
+    }
+    paths
+}
+
+/// Applies one background directory-size result to the panels.
+fn apply_directory_size_update(app: &mut App, update: DirectorySizeUpdate) {
+    match &update.result {
+        Ok(usage) => {
+            let total_bytes = usage.total_bytes;
+            app.apply_directory_size(&update.path, total_bytes);
+        }
+        Err(_) => {
+            let message = rcommander_search::describe_update(&update);
+            app.set_notice(message);
+        }
     }
 }
 
@@ -1696,5 +1783,62 @@ mod tests {
             app.notice()
         );
         assert!(app.take_undo_request().is_none());
+    }
+
+    #[test]
+    fn directory_size_updates_fill_listed_directories_and_keep_exact_errors() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let sub = temp.path().join("sub");
+        std::fs::create_dir(&sub).expect("sub");
+        std::fs::write(sub.join("data.bin"), vec![1_u8; 10]).expect("file");
+        let mut app = app_listing(temp.path());
+        let mut requested = BTreeSet::new();
+
+        let first = collect_directory_size_requests(&app, &mut requested);
+        assert_eq!(first, vec![sub.clone()]);
+        assert!(collect_directory_size_requests(&app, &mut requested).is_empty());
+
+        let update = rcommander_search::measure_directories(&first)
+            .into_iter()
+            .next()
+            .expect("update");
+        apply_directory_size_update(&mut app, update);
+        let size = app
+            .panel(PanelId::Left)
+            .entries()
+            .iter()
+            .find(|entry| entry.path == sub)
+            .and_then(|entry| entry.size);
+        assert_eq!(size, Some(10));
+        assert!(app.has_directory_size(&sub));
+        assert!(collect_directory_size_requests(&app, &mut requested).is_empty());
+
+        // Relisting keeps the measured directory size instead of reverting to
+        // raw directory metadata from the backend.
+        app.panel_mut(PanelId::Left).visit_directory(temp.path());
+        load_pending_listings(&mut app, &rcommander_fs_local::LocalBackend::new());
+        let size = app
+            .panel(PanelId::Left)
+            .entries()
+            .iter()
+            .find(|entry| entry.path == sub)
+            .and_then(|entry| entry.size);
+        assert_eq!(size, Some(10));
+
+        let missing = temp.path().join("missing");
+        let failed = DirectorySizeUpdate {
+            path: missing.clone(),
+            result: Err(rcommander_search::SearchError::io(
+                &missing,
+                std::io::Error::from(std::io::ErrorKind::NotFound),
+            )),
+        };
+        apply_directory_size_update(&mut app, failed);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains(&missing.display().to_string())),
+            "notice: {:?}",
+            app.notice()
+        );
     }
 }

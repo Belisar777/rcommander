@@ -9,6 +9,7 @@
 //! requested from `FileBackend` by the event loop and applied here only when
 //! the result still belongs to the panel's current directory.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use ratatui::layout::Rect;
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SavedFilter, SortKey};
 use rcommander_core::journal::{BatchRenameChange, BatchRenameRecord};
 use rcommander_core::{CoreError, Result};
+use rcommander_search::{Preview, PreviewOptions, PreviewKind};
 use rcommander_rename::{
     Candidate, ExecutionFailure, ExecutionOutcome, ItemState, RecoveryIssue, RenamePlan,
 };
@@ -54,6 +56,36 @@ pub struct FavoriteDirectory {
     pub name: String,
     /// Absolute directory path.
     pub path: PathBuf,
+}
+
+/// Plain-text or metadata preview shown in the other panel (feature 015).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuickPreview {
+    /// Panel whose current entry is previewed.
+    pub source_panel: PanelId,
+    /// Panel that displays the preview instead of its listing.
+    pub target_panel: PanelId,
+    /// Exact path that was previewed.
+    pub path: PathBuf,
+    /// Bounded preview content, or an error carrying the exact path.
+    pub preview: std::result::Result<Preview, String>,
+}
+
+impl QuickPreview {
+    /// Human-readable preview kind for the panel header.
+    #[must_use]
+    pub fn kind_label(&self) -> &'static str {
+        match &self.preview {
+            Ok(preview) => match preview.kind {
+                PreviewKind::Text => "text",
+                PreviewKind::Markdown => "Markdown source",
+                PreviewKind::Json => "JSON source",
+                PreviewKind::Directory => "directory",
+                PreviewKind::Binary => "binary/metadata",
+            },
+            Err(_) => "error",
+        }
+    }
 }
 
 /// How an explicit open request is fulfilled by the event loop.
@@ -385,6 +417,8 @@ pub struct App {
     search_dialog: Option<SearchDialog>,
     virtual_panel: Option<VirtualPanel>,
     pending_search: Option<SearchRequest>,
+    quick_preview: Option<QuickPreview>,
+    directory_sizes: BTreeMap<PathBuf, u64>,
     pending_rename: Option<RenameRequest>,
     pending_batch_rename: Option<BatchRenameRequest>,
     pending_undo: Option<BatchUndoRequest>,
@@ -461,6 +495,8 @@ impl App {
             search_dialog: None,
             virtual_panel: None,
             pending_search: None,
+            quick_preview: None,
+            directory_sizes: BTreeMap::new(),
             pending_rename: None,
             pending_batch_rename: None,
             pending_undo: None,
@@ -567,6 +603,18 @@ impl App {
     #[must_use]
     pub fn virtual_panel_open(&self) -> bool {
         self.virtual_panel.is_some()
+    }
+
+    /// Active quick preview, if any (feature 015).
+    #[must_use]
+    pub fn quick_preview(&self) -> Option<&QuickPreview> {
+        self.quick_preview.as_ref()
+    }
+
+    /// True while the quick preview is shown in the other panel.
+    #[must_use]
+    pub fn quick_preview_open(&self) -> bool {
+        self.quick_preview.is_some()
     }
 
     /// Takes the pending background search request for the event loop.
@@ -886,6 +934,14 @@ impl App {
     /// Applies a listing that still belongs to the panel's current directory.
     pub fn apply_listing(&mut self, id: PanelId, directory: &Path, entries: Vec<PanelEntry>) {
         let show_hidden = self.show_hidden;
+        let mut entries = entries;
+        for entry in &mut entries {
+            if entry.is_directory() {
+                if let Some(size) = self.directory_sizes.get(&entry.path) {
+                    entry.size = Some(*size);
+                }
+            }
+        }
         let panel = &mut self.panels[id.index()];
         if panel.apply_listing(directory, entries) {
             // A pending focus marks a listing caused by a successful
@@ -971,6 +1027,16 @@ impl App {
                 self.notice = None;
             }
             return;
+        }
+
+        if self.quick_preview.is_some() {
+            match action {
+                Action::QuickPreview | Action::Cancel => {
+                    self.close_quick_preview();
+                    return;
+                }
+                _ => self.quick_preview = None,
+            }
         }
 
         if self.context_menu.is_some() {
@@ -1113,9 +1179,7 @@ impl App {
             Action::ShowFavorites => self.open_favorites(),
             Action::FileInfo => self.show_file_info(),
             Action::Search => self.open_search_dialog(),
-            Action::QuickPreview => {
-                self.set_notice("Quick preview is not implemented yet.");
-            }
+            Action::QuickPreview => self.open_quick_preview(),
             Action::SelectByMask => self.open_selection_dialog(SelectionMode::Mask),
             Action::SelectByRegex => self.open_selection_dialog(SelectionMode::Regex),
             Action::InvertSelection => self.invert_selection(),
@@ -2702,6 +2766,57 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Opens the plain-text or metadata preview in the other panel.
+    ///
+    /// The preview reads at most the bounded `PreviewOptions` limits and never
+    /// starts an image, PDF or binary viewer.
+    fn open_quick_preview(&mut self) {
+        let Some(entry) = self.panels[self.active_panel.index()]
+            .current_entry(self.show_hidden)
+            .cloned()
+        else {
+            self.set_notice("There is no entry to preview.");
+            return;
+        };
+
+        let path = entry.path;
+        let preview = rcommander_search::preview_path(&path, &PreviewOptions::default())
+            .map_err(|error| format!("Cannot preview {}: {error}", path.display()));
+        self.quick_preview = Some(QuickPreview {
+            source_panel: self.active_panel,
+            target_panel: self.active_panel.other(),
+            path,
+            preview,
+        });
+        self.notice = None;
+    }
+
+    /// Closes the quick preview without quitting the application.
+    fn close_quick_preview(&mut self) {
+        self.quick_preview = None;
+        self.notice = None;
+    }
+
+    /// Updates every listed directory entry with a computed total size.
+    ///
+    /// The result is remembered so a later relisting of the same directory
+    /// keeps the measured value instead of reverting to raw directory
+    /// metadata. Returns true when an entry was updated immediately.
+    pub fn apply_directory_size(&mut self, path: &Path, size: u64) -> bool {
+        self.directory_sizes.insert(path.to_path_buf(), size);
+        let mut updated = false;
+        for panel in &mut self.panels {
+            updated |= panel.set_directory_size(path, size);
+        }
+        updated
+    }
+
+    /// True when a background worker already reported the directory size.
+    #[must_use]
+    pub fn has_directory_size(&self, path: &Path) -> bool {
+        self.directory_sizes.contains_key(path)
     }
 
     fn open_search_dialog(&mut self) {
@@ -6670,5 +6785,118 @@ mod tests {
         );
         app.handle_virtual_panel_input(VirtualPanelInput::Close);
         assert!(!app.virtual_panel_open());
+    }
+
+    #[test]
+    fn quick_preview_toggles_in_the_other_panel_and_escape_closes_it() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file = temp.path().join("note.txt");
+        std::fs::write(&file, b"hello preview\nsecond line\n").expect("write");
+
+        let mut app = App::new();
+        app.start_both(temp.path());
+        let _ = app.take_listing_requests();
+        let mut entry = PanelEntry::new("note.txt", EntryKind::Regular);
+        entry.path = file.clone();
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+
+        app.handle_action(Action::QuickPreview);
+        let preview = app.quick_preview().expect("preview open");
+        assert_eq!(preview.source_panel, PanelId::Left);
+        assert_eq!(preview.target_panel, PanelId::Right);
+        assert_eq!(preview.path, file);
+        let data = preview.preview.as_ref().expect("text preview");
+        assert_eq!(data.kind, rcommander_search::PreviewKind::Text);
+        assert!(data.content.contains("hello preview"));
+        assert_eq!(preview.kind_label(), "text");
+        assert!(app.notice().is_none());
+
+        app.handle_action(Action::QuickPreview);
+        assert!(!app.quick_preview_open());
+
+        app.handle_action(Action::QuickPreview);
+        assert!(app.quick_preview_open());
+        app.handle_action(Action::Cancel);
+        assert!(!app.quick_preview_open());
+        assert!(!app.is_quitting());
+
+        let missing = temp.path().join("missing.txt");
+        let mut missing_entry = PanelEntry::new("missing.txt", EntryKind::Regular);
+        missing_entry.path = missing.clone();
+        app.panel_mut(PanelId::Left).set_entries(vec![missing_entry]);
+        app.handle_action(Action::QuickPreview);
+        let preview = app.quick_preview().expect("error preview");
+        let error = preview.preview.as_ref().expect_err("missing file");
+        assert!(
+            error.contains(&missing.display().to_string()),
+            "error: {error}"
+        );
+        assert_eq!(preview.kind_label(), "error");
+        app.handle_action(Action::Cancel);
+        assert!(!app.quick_preview_open());
+    }
+
+    #[test]
+    fn quick_preview_preserves_regex_selection_marks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let alpha = temp.path().join("alpha.txt");
+        let log = temp.path().join("beta.log");
+        std::fs::write(&alpha, b"alpha body").expect("write alpha");
+        std::fs::write(&log, b"beta body").expect("write beta");
+
+        let mut app = App::new();
+        app.start_both(temp.path());
+        let _ = app.take_listing_requests();
+        let mut entries = Vec::new();
+        for (name, path) in [("alpha.txt", &alpha), ("beta.log", &log)] {
+            let mut entry = PanelEntry::new(name, EntryKind::Regular);
+            entry.path = path.clone();
+            entries.push(entry);
+        }
+        app.panel_mut(PanelId::Left).set_entries(entries);
+
+        app.handle_action(Action::SelectByRegex);
+        for character in ".*\\.txt$".chars() {
+            app.handle_selection_input(FilterInput::Char(character));
+        }
+        app.handle_selection_input(FilterInput::Confirm);
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 1);
+        assert!(app.panel(PanelId::Left).is_marked(&alpha));
+
+        app.handle_action(Action::QuickPreview);
+        assert!(app.quick_preview_open());
+        app.handle_action(Action::Cancel);
+        assert!(!app.quick_preview_open());
+        assert_eq!(app.panel(PanelId::Left).marked_count(), 1);
+        assert!(app.panel(PanelId::Left).is_marked(&alpha));
+        assert!(!app.panel(PanelId::Left).is_marked(&log));
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn measured_directory_sizes_update_listed_entries_and_survive_relisting() {
+        let mut app = App::new();
+        app.start_both(Path::new("/work"));
+        let _ = app.take_listing_requests();
+        let mut entry = PanelEntry::new("sub", EntryKind::Directory);
+        entry.path = PathBuf::from("/work/sub");
+        entry.size = Some(4096);
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+
+        assert!(app.apply_directory_size(Path::new("/work/sub"), 2048));
+        assert_eq!(
+            app.panel(PanelId::Left).entries()[0].size,
+            Some(2048)
+        );
+        assert!(app.has_directory_size(Path::new("/work/sub")));
+
+        let mut fresh = PanelEntry::new("sub", EntryKind::Directory);
+        fresh.path = PathBuf::from("/work/sub");
+        fresh.size = Some(4096);
+        app.apply_listing(PanelId::Left, Path::new("/work"), vec![fresh]);
+        assert_eq!(
+            app.panel(PanelId::Left).entries()[0].size,
+            Some(2048)
+        );
     }
 }

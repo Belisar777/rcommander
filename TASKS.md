@@ -706,7 +706,8 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
   - výpočet velikostí adresářů probíhá v pracovním vlákně s výsledky přes
     kanál a UI zůstává responzivní (ověřeno testem kanálu a aplikace výsledků);
   - testy pokryjí symlinky, chyby, `statvfs`, worker a omezení velikosti.
-- Stav: **IN_PROGRESS** — worker a `statvfs` hotové v `crates/search`, aplikace výsledků v TUI přijde s E4-T07.
+- Stav: **DONE** — engine i kanál ve `crates/search`, výsledky se v TUI
+  doplňují do panelů na pozadí (E4-T07).
 
 ### E4-T04 — Porovnání adresářů a souborů
 
@@ -783,7 +784,8 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
     jsou dostupné z dialogu/palety, chyby nesou přesnou cestu;
   - testy pokryjí náhled ve vykreslení, zavření Esc, aktualizaci velikostí,
     volby a regresní ověření výběru podle regexu (036).
-- Stav: **TODO**.
+- Stav: **DONE** — `QuickPreview` v druhém panelu, worker velikostí adresářů
+  v event loopu, testy vykreslení/náhledu/Esc/velikostí a regrese regexu.
 
 ### E4-T08 — Akceptační scénáře, dokumentace a regresní ověření
 

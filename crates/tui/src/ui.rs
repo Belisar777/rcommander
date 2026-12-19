@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use rcommander_config::Column;
 
-use crate::app::App;
+use crate::app::{App, QuickPreview};
 use crate::batch_rename_dialog::{BatchRenameDialog, RuleKind};
 use crate::columns::{self, ColumnSlot};
 use crate::config_dialog::ConfigDialog;
@@ -1083,6 +1083,14 @@ fn display_path(path: &Path) -> String {
 }
 
 fn render_panel(frame: &mut Frame<'_>, area: Rect, id: PanelId, app: &App, theme: Theme) {
+    if let Some(preview) = app
+        .quick_preview()
+        .filter(|preview| preview.target_panel == id)
+    {
+        render_quick_preview_panel(frame, area, preview, theme);
+        return;
+    }
+
     let panel = app.panel(id);
     let active = id == app.active_panel();
     let show_hidden = app.show_hidden();
@@ -1134,6 +1142,77 @@ fn render_panel(frame: &mut Frame<'_>, area: Rect, id: PanelId, app: &App, theme
 
     let list = List::new(items).highlight_style(theme.cursor_style());
     frame.render_stateful_widget(list, inner, &mut state);
+}
+
+fn render_quick_preview_panel(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    preview: &QuickPreview,
+    theme: Theme,
+) {
+    let name = preview
+        .path
+        .file_name()
+        .map_or_else(|| preview.path.display().to_string(), |name| name.to_string_lossy().into_owned());
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" Quick preview: {name} "))
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    match &preview.preview {
+        Ok(data) => {
+            lines.push(Line::from(columns::fit(
+                &format!("Path: {}", data.path.display()),
+                inner.width,
+            )));
+            let encoding = data
+                .encoding
+                .map_or("-", rcommander_search::TextEncoding::label);
+            lines.push(Line::from(columns::fit(
+                &format!(
+                    "Kind: {}  Encoding: {encoding}  Truncated: {}",
+                    preview.kind_label(),
+                    if data.truncated { "yes" } else { "no" }
+                ),
+                inner.width,
+            )));
+            lines.push(Line::from(
+                "Esc or the preview shortcut closes this panel.",
+            ));
+            lines.push(Line::from(""));
+            for line in data.content.lines() {
+                let mut sanitized = String::with_capacity(line.len());
+                for character in line.chars() {
+                    if character == '\t' {
+                        sanitized.push_str("    ");
+                    } else if !character.is_control() {
+                        sanitized.push(character);
+                    }
+                }
+                lines.push(Line::from(columns::fit(&sanitized, inner.width)));
+            }
+        }
+        Err(error) => {
+            lines.push(Line::styled(error.as_str(), theme.danger_style()));
+            lines.push(Line::from(
+                "Esc or the preview shortcut closes this panel.",
+            ));
+        }
+    }
+
+    lines.truncate(usize::from(inner.height));
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        inner,
+    );
 }
 
 fn entry_line(
@@ -2541,5 +2620,106 @@ mod tests {
             rendered.contains("invalid pattern '[' at /work"),
             "buffer: {rendered}"
         );
+    }
+
+    #[test]
+    fn quick_preview_renders_in_the_other_panel_and_closes_on_escape() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file = temp.path().join("note.txt");
+        std::fs::write(&file, b"hello preview body\nsecond line\n").expect("write");
+
+        let mut app = App::new();
+        app.start_both(temp.path());
+        let _ = app.take_listing_requests();
+        let mut entry = PanelEntry::new("note.txt", EntryKind::Regular);
+        entry.path = file;
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+
+        app.handle_action(Action::QuickPreview);
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+        assert!(
+            rendered.contains("Quick preview: note.txt"),
+            "buffer: {rendered}"
+        );
+        assert!(rendered.contains("hello preview body"), "buffer: {rendered}");
+        assert!(rendered.contains("Kind: text"), "buffer: {rendered}");
+        assert!(rendered.contains("Encoding: ASCII"), "buffer: {rendered}");
+        let (preview_x, _) = position_of(&buffer, "Quick preview: note.txt");
+        assert!(preview_x >= WIDTH / 2, "preview must be in the right panel");
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.quick_preview_open());
+        assert!(!app.is_quitting());
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(
+            !rendered.contains("Quick preview"),
+            "buffer: {rendered}"
+        );
+    }
+
+    #[test]
+    fn quick_preview_shows_binary_metadata_and_exact_errors_without_a_viewer() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file = temp.path().join("scan.pdf");
+        std::fs::write(&file, b"%PDF-1.4\0binary payload").expect("write");
+
+        let mut app = App::new();
+        app.start_both(temp.path());
+        let _ = app.take_listing_requests();
+        let mut entry = PanelEntry::new("scan.pdf", EntryKind::Regular);
+        entry.path = file;
+        app.panel_mut(PanelId::Left).set_entries(vec![entry]);
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+
+        app.handle_action(Action::QuickPreview);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(
+            rendered.contains("Kind: binary/metadata"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("Binary file"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("metadata only"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            !rendered.contains("binary payload"),
+            "binary bytes must stay as metadata only: {rendered}"
+        );
+
+        app.handle_action(Action::Cancel);
+        let missing = temp.path().join("missing.pdf");
+        let mut missing_entry = PanelEntry::new("missing.pdf", EntryKind::Regular);
+        missing_entry.path = missing.clone();
+        app.panel_mut(PanelId::Left).set_entries(vec![missing_entry]);
+        app.handle_action(Action::QuickPreview);
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Cannot preview"), "buffer: {rendered}");
+        assert!(rendered.contains("missing.pdf"), "buffer: {rendered}");
+        assert!(rendered.contains("I/O error"), "buffer: {rendered}");
+    }
+
+    #[test]
+    fn background_directory_size_update_is_rendered_in_the_size_column() {
+        let mut app = App::with_options(ShellOptions {
+            columns: vec![Column::Name, Column::Size],
+            ..ShellOptions::default()
+        });
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![PanelEntry::new("projects", EntryKind::Directory)]);
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+
+        let before = text(&draw(&app, Theme::new(true)));
+        assert!(!before.contains("1.5 KiB"), "buffer: {before}");
+
+        assert!(app.apply_directory_size(std::path::Path::new("projects"), 1536));
+        let after = text(&draw(&app, Theme::new(true)));
+        assert!(after.contains("projects"), "buffer: {after}");
+        assert!(after.contains("1.5 KiB"), "buffer: {after}");
     }
 }

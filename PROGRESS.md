@@ -3,10 +3,11 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 4 — Vyhledávání a metadata (dle `SPEC.md` kapitoly 8).
-- **Poslední ověřené hotové úkoly:** E4-T02, E4-T04 (porovnání), E4-T05
-  (textové náhledy, Markdown/JSON jako zdroj, metadata, kódování) a E4-T06
-  (TUI dialog hledání, virtuální panel, uložené filtry, kanál workeru).
-- **Rozpracovaný úkol:** E4-T03 — `space.rs` a `worker.rs` hotové (9 testů); aplikace výsledků workeru v TUI zbývá do E4-T07.
+- **Poslední ověřené hotové úkoly:** E4-T03, E4-T06 a E4-T07 (TUI dialog
+  hledání, virtuální panel, uložené filtry, rychlý náhled v druhém panelu,
+  velikosti adresářů na pozadí, akce analýzy/porovnání z dialogu/palety).
+- **Rozpracovaný úkol:** E4-T08 — akceptační scénáře, dokumentace a regresní
+  ověření celé etapy 4.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 4 se zastaví a vyžádá schválení
   etapy 5.
@@ -55,8 +56,9 @@
   (obsahové duplicity bez hash-only důvěry, prázdné adresáře včetně skrytých
   položek, největší soubory s limitem). Celkem 32 testů `rcommander-search`.
 - **E4-T03** — Využití disku, volné místo, analýza a velikosti na pozadí
-  (180, 181, 193, 194): engine v `crates/search/src/{space,worker}.rs`
-  hotový včetně kanálu a `statvfs`; aplikace výsledků v TUI zbývá.
+  (180, 181, 193, 194): hotovo v `crates/search/src/{space,worker}.rs`;
+  TUI worker odebírá aktualizace neblokujícím `try_recv` v event loopu,
+  doplňuje velikosti do obou panelů a zachovává je při relistingu.
 - **E4-T04** — Porovnání adresářů a souborů (046, 140): hotovo v
   `crates/search/src/compare.rs`; 6 testů (typy, velikost, obsah, symlinky,
   skryté položky, binární soubory a řádkový výstup).
@@ -71,8 +73,16 @@
   `Search` (`Ctrl+S`) a `QuickPreview` (`Alt+Q`), konfigurace `[search]`
   a `config.example.toml`. Testy: dialog/parsery/worker/virtuální panel,
   klávesy, konfigurace a vykreslení; 381 testů `rcommander-tui` prošlo.
-- **E4-T07 až E4-T08**: TODO. Chybí rychlý náhled, aplikace velikostí
-  adresářů na pozadí, akce analýzy/porovnání v TUI a závěrečné ověření.
+- **E4-T07** — Rychlý náhled, porovnání a velikosti adresářů v TUI
+  (015, 036, 046, 140, 180–181, 193–194): hotovo. `Action::QuickPreview`
+  (výchozí `Alt+Q`) zobrazí textový/metadatový náhled v druhém panelu;
+  `Esc` nebo druhý stisk jej zavře. Žádný interní prohlížeč, obrázky ani PDF;
+  binární obsah je jen metadata. Velikosti adresářů počítá worker na pozadí
+  a výsledky se promítnou do sloupců panelů. Chyby nesou přesnou cestu.
+  Testy: náhled textu/binárky/chyby ve vykreslení, Esc, přepínání, velikosti
+  po pozadí i po relistingu, regrese výběru podle regexu (036).
+- **E4-T08**: TODO. Chybí akceptační/regresní ověření, dokumentace
+  formátů/limitů/`rg`/`fd`/kódování/virtuálního panelu a release build.
 
 ### Etapa 5 — Archivy (prototyp, NEHOTOVO)
 
@@ -109,7 +119,7 @@ bez `rustup`). Datum: 2026-12-19, po obnovení tří souborů do HEAD.
 | `cargo fmt --all -- --check` | **Nelze spustit** — `error: no such command: fmt` (chybí `cargo-fmt`). |
 | `cargo check --workspace --all-targets` | **Prošlo** s varováním: `rcommander-archive` hlásí 23 varování (unused variables, dead code, private bounds, unnecessary mut). |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Nelze spustit** — `error: no such command: clippy` (chybí `cargo-clippy`). |
-| `cargo test --workspace` | **Prošlo** po E4-T06: `rcommander-tui` 381 testů, `rcommander-search` 55, `rcommander-config` 76+3+14; zbytek workspace beze změny. |
+| `cargo test --workspace` | **Prošlo: 696 testů, 0 selhalo** po E4-T07 (`rcommander-tui` 388, `search` 55, `config` 77+3+14, `app` 26, `fs-local` 27, `rename` 76, zbytek beze změny). |
 | `cargo build --release` | **Prošlo** s 23 varováními archive crate; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: bez nainstalovaných komponent `rustfmt` a `clippy` není možné
@@ -124,9 +134,8 @@ prohlásit za prošlé. Po doplnění toolchainu je nutné je spustit znovu.
   budoucí `clippy -D warnings` (varování jsou v `walk.rs`, `create.rs`,
   `zip.rs`). Prototyp navíc obsahuje `create_rar_archive()` v rozporu se
   `SPEC.md` 096.
-- **Etapa 4:** hotové E4-T01 až E4-T06; chybí E4-T07 (QuickPreview, velikosti
-  adresářů v panelech, akce analýzy/porovnání v TUI) a E4-T08 (akceptační
-  a regresní ověření, dokumentace).
+- **Etapa 4:** hotové E4-T01 až E4-T07; chybí E4-T08 (akceptační a regresní
+  ověření, dokumentace, finální release build).
 - **Etapy 5–9:** neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool`;
@@ -145,11 +154,11 @@ prohlásit za prošlé. Po doplnění toolchainu je nutné je spustit znovu.
 
 ## 7. Další konkrétní krok
 
-- Implementovat **E4-T07**: `Action::QuickPreview` do druhého panelu
-  (Esc/druhý stisk zavře), aktualizace velikostí adresářů workerem na pozadí,
-  akce porovnání/analýzy/volného místa z dialogu a palety s přesnou cestou
-  v chybách, testy náhledu, Esc, velikostí a regrese výběru regexem (036).
-- Poté **E4-T08**: akceptační testy, dokumentace, finální ověření a release
-  build; po celé etapě 4 zastavit a vyžádat schválení etapy 5.
+- Dokončit **E4-T08**: akceptační/regresní testy v `crates/search` a
+  `crates/tui` (hledání, duplicity, velikosti na pozadí, porovnání, náhledy,
+  limity), dokumentovat formáty/limity, `rg`/`fd`, kódování a virtuální panel
+  v `docs/` a `README.md`, spustit povinné kontroly (fmt/clippy přesně uvést
+  jako nedostupné, pokud zůstanou), `cargo build --release`.
+- Po dokončení celé etapy 4 zastavit a vyžádat schválení etapy 5.
 - Po dokončení a ověření etapy 4 zastavit a vyžádat schválení pokračování
   do etapy 5.

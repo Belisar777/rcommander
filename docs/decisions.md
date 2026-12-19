@@ -1112,3 +1112,36 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   ověření chybí `cargo-fmt` a `cargo-clippy`; přesné výsledky a omezení jsou
   v `PROGRESS.md`. Nové závislosti a technická rozhodnutí etap 4–9 budou
   zapisována jako další ADR.
+
+## ADR-035 — Rychlý náhled a velikosti adresářů v TUI na pozadí
+
+- **Datum:** 2026-12-19
+- **Stav:** přijato
+- **Kontext:** `Action::QuickPreview` (015) musí zobrazit textový nebo
+  metadatový náhled v druhém panelu bez interního prohlížeče, obrázků či PDF.
+  Velikosti adresářů (193) nesmí blokovat vykreslování ani vstup a musí se
+  propsat do panelů i po opětovném načtení adresáře.
+- **Rozhodnutí:**
+  - `App` drží `QuickPreview { source_panel, target_panel, path, preview }`;
+    cílový panel je vždy `active.other()`. Náhled staví synchronně
+    `preview_path` s bezpečnými limity (`PreviewOptions::default()`), takže
+    binární/PDF obsah skončí jako metadata bez zobrazení bajtů. Chyby nesou
+    přesnou cestu.
+  - Druhý stisk `QuickPreview` nebo `Cancel`/`Esc` náhled zavře; jiná akce
+    náhled nejprve zavře a pak se provede, aby panel nikdy neukazoval starou
+    položku. Zavření náhledu nikdy neukončí aplikaci.
+  - Worker velikostí (`spawn_directory_sizes`) je řízen event loopem: nejvýše
+    jedna dávka běží, `try_recv` se volá neblokujícím způsobem před každým
+    vykreslením a `event::poll` s 50 ms timeoutem udržuje UI responzivní.
+    Již změřené cesty se nezařazují znovu; naměřené hodnoty se ukládají v
+    `App::directory_sizes` a při dalším `apply_listing` se znovu použijí.
+  - Selhání workeru se hlásí v notice s přesnou cestou (`describe_update`),
+    ne tichým fallbackem na surovou metadata adresáře.
+- **Důsledky:** Náhled je jen pro čtení a nevykresluje Markdown/JSON ani
+  obrázky; dlouhé řádky se zkracují a chybová zpráva se zalamuje. Velikosti
+  adresářů se aktualizují asynchronně; pokud se obsah adresáře změní, nový
+  výpočet proběhne po dalším načtení, kde cesta ještě nemá uloženou hodnotu
+  (u již změřené cesty zůstává starší výsledek do restartu/obnovy).
+- **Ověření:** Testy `rcommander-tui` pokrývají náhled textu, binárky a chyby
+  ve vykreslení, zavření `Esc`, přepínání, zachování značek po výběru regexem,
+  aplikaci velikostí a jejich přežití relistingu i chybovou hlášku s cestou.
