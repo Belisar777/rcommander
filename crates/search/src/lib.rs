@@ -14,6 +14,7 @@ pub mod error;
 mod analysis;
 mod compare;
 mod duplicates;
+mod preview;
 mod query;
 mod space;
 mod tools;
@@ -30,6 +31,10 @@ pub use compare::{
 };
 pub use duplicates::{DuplicateGroup, DuplicateReport, find_duplicates};
 pub use error::{Result, SearchError};
+pub use preview::{
+    DEFAULT_PREVIEW_BYTES, DEFAULT_PREVIEW_LINES, DecodedText, Preview, PreviewKind,
+    PreviewOptions, TextEncoding, decode_text, detect_encoding, preview_path,
+};
 pub use query::{
     ContentMatch, DEFAULT_MAX_RESULTS, RegexTarget, SearchOptions, SearchQuery, SearchReport,
     SearchResult, SizeFilter, TimeFilter, search, stat_entry,

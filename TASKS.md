@@ -739,7 +739,7 @@ chybně označena za hotovou; ve skutečnosti je hotový jen engine E4-T01.
     dokumentu), adresář vrátí metadatový souhrn;
   - testy pokryjí kódování, velký soubor, binární data, Markdown, JSON,
     adresář a chybějící cestu.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E4-T06 — TUI vyhledávací dialog, uložené filtry a virtuální panel
 
