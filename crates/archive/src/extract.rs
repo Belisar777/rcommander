@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -25,15 +26,18 @@ use std::thread;
 use flate2::read::GzDecoder;
 use lzma_rust2::XzReader;
 
-use crate::error::{ArchiveError, Result};
+use crate::error::{
+    ArchiveError, Result, looks_like_password_failure, password_failure, redact_password,
+};
 use crate::temp::{create_temp_file, create_temp_symlink};
 use crate::walk::{
-    ArchiveEntry, ArchiveFormat, ArchiveLimits, archive_entries, detect_format, is_tar_metadata,
-    normalize_entry_path, validate_symlink_target,
+    ArchiveEntry, ArchiveFormat, ArchiveLimits, archive_entries_with_password, detect_format,
+    external_password_arg, is_tar_metadata, normalize_entry_path, open_zip_entry,
+    validate_symlink_target,
 };
 
 /// Options for archive extraction.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ExtractionOptions {
     /// Maximum total decompressed bytes (0 = no limit).
     pub max_total_bytes: u64,
@@ -49,6 +53,23 @@ pub struct ExtractionOptions {
     pub overwrite: bool,
     /// When true, all extraction writes are refused (read-only mode 198).
     pub read_only: bool,
+    /// Optional password for encrypted archives (ZIP, 7z, RAR).
+    pub password: Option<String>,
+}
+
+impl fmt::Debug for ExtractionOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExtractionOptions")
+            .field("max_total_bytes", &self.max_total_bytes)
+            .field("max_items", &self.max_items)
+            .field("max_archive_size", &self.max_archive_size)
+            .field("preserve_symlinks", &self.preserve_symlinks)
+            .field("include_hidden", &self.include_hidden)
+            .field("overwrite", &self.overwrite)
+            .field("read_only", &self.read_only)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// Result of attempting to extract one archive entry.
@@ -174,7 +195,12 @@ pub(crate) fn extract_with_format(
         max_total_bytes: 0,
         max_archive_size: options.max_archive_size,
     };
-    let entries = archive_entries(archive_path, format, &list_limits)?;
+    let entries = archive_entries_with_password(
+        archive_path,
+        format,
+        &list_limits,
+        options.password.as_deref(),
+    )?;
 
     let selection = match selected {
         Some(paths) => {
@@ -776,12 +802,12 @@ fn extract_zip_archive_impl(
     let mut remaining = plan_queues(plan);
 
     for index in 0..archive.len() {
-        let mut zip_entry = archive.by_index(index).map_err(|error| {
-            ArchiveError::read(
-                archive_path,
-                format!("cannot read ZIP entry {index}: {error}"),
-            )
-        })?;
+        let mut zip_entry = open_zip_entry(
+            &mut archive,
+            index,
+            archive_path,
+            options.password.as_deref(),
+        )?;
         let raw_path = zip_entry.name_raw().to_vec();
         let Some(relative_path) = normalize_entry_path(&raw_path)? else {
             continue;
@@ -863,13 +889,19 @@ impl<'a> ExternalTool<'a> {
         Self { kind, program }
     }
 
-    fn extraction_args(self, archive_path: &Path, entry: &ArchiveEntry) -> Vec<OsString> {
+    fn extraction_args(
+        self,
+        archive_path: &Path,
+        entry: &ArchiveEntry,
+        password: Option<&str>,
+    ) -> Vec<OsString> {
         match self.kind {
             ExternalToolKind::SevenZ => vec![
                 OsString::from("x"),
                 OsString::from("-so"),
                 OsString::from("-y"),
                 OsString::from("-spd"),
+                external_password_arg(password),
                 OsString::from("--"),
                 archive_path.as_os_str().to_os_string(),
                 entry.source_path.as_os_str().to_os_string(),
@@ -877,7 +909,7 @@ impl<'a> ExternalTool<'a> {
             ExternalToolKind::Unrar => vec![
                 OsString::from("p"),
                 OsString::from("-inul"),
-                OsString::from("-p-"),
+                external_password_arg(password),
                 OsString::from("--"),
                 archive_path.as_os_str().to_os_string(),
                 entry.source_path.as_os_str().to_os_string(),
@@ -925,7 +957,7 @@ fn extract_external_file(
 ) -> Result<EntryOutcome> {
     let mut target = TempFileTarget::create(target_dir, entry, options)?;
     let program_name = tool.program.to_string_lossy().into_owned();
-    let args = tool.extraction_args(archive_path, entry);
+    let args = tool.extraction_args(archive_path, entry, options.password.as_deref());
     let mut child = Command::new(tool.program)
         .args(&args)
         .stdin(Stdio::null())
@@ -968,13 +1000,13 @@ fn extract_external_file(
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
     if !status.success() {
+        let detail = format_external_failure(&stderr, &status, options.password.as_deref());
+        if looks_like_password_failure(&detail) {
+            return Err(password_failure(archive_path, options.password.is_some()));
+        }
         return Err(ArchiveError::ExtractionFailed {
             program: program_name,
-            message: format!(
-                "{}: {}",
-                entry.relative_path.display(),
-                format_external_failure(&stderr, &status)
-            ),
+            message: format!("{}: {detail}", entry.relative_path.display()),
         });
     }
     target.finish(entry, options)?;
@@ -994,12 +1026,13 @@ fn spawn_error(program: &str, error: io::Error) -> ArchiveError {
     }
 }
 
-fn format_external_failure(stderr: &[u8], status: &ExitStatus) -> String {
+fn format_external_failure(stderr: &[u8], status: &ExitStatus, password: Option<&str>) -> String {
     let text = String::from_utf8_lossy(stderr);
     let mut detail = text.trim().lines().take(4).collect::<Vec<_>>().join(" | ");
     if detail.chars().count() > 300 {
         detail = detail.chars().take(300).collect();
     }
+    let detail = redact_password(&detail, password);
     let status = status.code().map_or_else(
         || "terminated by signal".to_owned(),
         |code| format!("exit code {code}"),
@@ -1098,6 +1131,75 @@ mod tests {
             .map(|entry| entry.expect("entry").file_name())
             .collect();
         assert!(leftovers.is_empty(), "leftover files: {leftovers:?}");
+    }
+
+    #[test]
+    fn external_password_failures_are_typed_and_redacted() {
+        let temp = TempDir::new().expect("tempdir");
+        let script = write_script(
+            temp.path(),
+            "fake-extractor",
+            "echo \"wrong password: $*\" >&2; exit 3",
+        );
+        let target = temp.path().join("target");
+        fs::create_dir(&target).expect("target dir");
+        let secret = "super-secret-extract";
+        let options = ExtractionOptions {
+            password: Some(secret.to_owned()),
+            ..ExtractionOptions::default()
+        };
+        let mut written = 0;
+        let error = extract_external_file(
+            ExternalTool::with_program(ExternalToolKind::SevenZ, script.as_os_str()),
+            Path::new("archive.7z"),
+            &target,
+            &entry("file.txt", 4),
+            &options,
+            &mut written,
+        )
+        .expect_err("wrong password");
+        assert!(
+            matches!(error, ArchiveError::InvalidPassword { ref path } if path == Path::new("archive.7z")),
+            "unexpected error: {error}"
+        );
+        let message = error.to_string();
+        assert!(!message.contains(secret), "password leaked: {message}");
+        let leftovers: Vec<_> = fs::read_dir(&target)
+            .expect("read target")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert!(leftovers.is_empty(), "leftover files: {leftovers:?}");
+
+        let mut written = 0;
+        let error = extract_external_file(
+            ExternalTool::with_program(ExternalToolKind::SevenZ, script.as_os_str()),
+            Path::new("archive.7z"),
+            &target,
+            &entry("file.txt", 4),
+            &ExtractionOptions::default(),
+            &mut written,
+        )
+        .expect_err("missing password");
+        assert!(
+            matches!(error, ArchiveError::PasswordRequired { ref path } if path == Path::new("archive.7z")),
+            "unexpected error: {error}"
+        );
+
+        let args = ExternalTool::with_program(ExternalToolKind::Unrar, script.as_os_str())
+            .extraction_args(
+                Path::new("archive.rar"),
+                &entry("file.txt", 4),
+                Some(secret),
+            );
+        assert!(
+            args.iter()
+                .any(|arg| arg == &OsString::from(format!("-p{secret}"))),
+            "password argument missing: {args:?}"
+        );
+        assert!(
+            !args.iter().any(|arg| arg == "sh" || arg == "-c"),
+            "no shell may be used: {args:?}"
+        );
     }
 
     #[test]

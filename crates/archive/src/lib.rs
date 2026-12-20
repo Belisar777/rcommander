@@ -10,6 +10,7 @@
 pub mod create;
 pub mod error;
 pub mod extract;
+pub mod integrity;
 mod temp;
 pub mod walk;
 pub mod zip;
@@ -23,9 +24,11 @@ pub use error::ArchiveError;
 pub use extract::{
     ExtractOutcome, ExtractionOptions, ExtractionReport, extract_archive, extract_selected_entries,
 };
+pub use integrity::{IntegrityOptions, IntegrityReport, test_archive_integrity};
 pub use walk::{
-    ArchiveEntry, ArchiveFormat, ArchiveLimits, WalkControl, archive_entries, archive_walk,
-    detect_format, seven_z_available, unrar_available,
+    ArchiveEntry, ArchiveFormat, ArchiveLimits, WalkControl, archive_entries,
+    archive_entries_with_password, archive_walk, archive_walk_with_password, detect_format,
+    seven_z_available, unrar_available,
 };
 pub use zip::{
     extract_zip_archive, extract_zip_entry, zip_entry_count, zip_entry_info, zip_entry_name,

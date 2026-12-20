@@ -20,11 +20,14 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use flate2::write::GzEncoder;
 
-use crate::error::{ArchiveError, Result};
+use crate::error::{
+    ArchiveError, Result, looks_like_password_failure, password_failure, redact_password,
+};
 use crate::extract::{ExtractionOptions, extract_archive};
 use crate::temp::{create_temp_dir, create_temp_file, remove_temp_path};
 use crate::walk::{
-    ArchiveFormat, ArchiveLimits, archive_entries, detect_format, validate_symlink_target,
+    ArchiveFormat, ArchiveLimits, archive_entries_with_password, detect_format,
+    validate_symlink_target,
 };
 
 const S_IFREG: u32 = 0o100000;
@@ -116,7 +119,7 @@ impl CreationReport {
 }
 
 /// Options for adding entries to an existing archive by safe repacking.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AddOptions {
     /// Compression level (0 = no compression, 9 = maximum).
     pub compression_level: u32,
@@ -128,6 +131,8 @@ pub struct AddOptions {
     pub read_only: bool,
     /// Limits applied while validating and extracting the existing archive.
     pub limits: ArchiveLimits,
+    /// Optional password for reading and recreating encrypted archives.
+    pub password: Option<String>,
 }
 
 impl Default for AddOptions {
@@ -138,7 +143,21 @@ impl Default for AddOptions {
             replace_existing: false,
             read_only: false,
             limits: ArchiveLimits::default(),
+            password: None,
         }
+    }
+}
+
+impl fmt::Debug for AddOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddOptions")
+            .field("compression_level", &self.compression_level)
+            .field("preserve_symlinks", &self.preserve_symlinks)
+            .field("replace_existing", &self.replace_existing)
+            .field("read_only", &self.read_only)
+            .field("limits", &self.limits)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .finish()
     }
 }
 
@@ -369,6 +388,11 @@ pub fn add_to_archive(
             ),
         });
     }
+    if options.password.as_deref() == Some("") {
+        return Err(ArchiveError::CreationError {
+            message: "password must not be empty".to_owned(),
+        });
+    }
     if sources.is_empty() {
         return Ok(AddReport::default());
     }
@@ -395,6 +419,13 @@ pub fn add_to_archive(
             });
         }
     };
+    if options.password.is_some()
+        && matches!(create_format, CreateFormat::Tar | CreateFormat::TarGz)
+    {
+        return Err(ArchiveError::CreationError {
+            message: format!("{create_format} archives do not support password protection"),
+        });
+    }
 
     let mut new_entries = Vec::new();
     let mut skipped = 0usize;
@@ -444,6 +475,7 @@ pub fn add_to_archive(
         include_hidden: true,
         overwrite: false,
         read_only: false,
+        password: options.password.clone(),
     };
     let extraction = extract_archive(archive_path, &staging, &extract_options)?;
     if let Some(error) = extraction.errors.into_iter().next() {
@@ -475,7 +507,7 @@ pub fn add_to_archive(
         preserve_symlinks: true,
         overwrite: false,
         read_only: false,
-        password: None,
+        password: options.password.clone(),
     };
     create_archive(create_format, &staging, &new_archive, &creation_options)?;
 
@@ -492,7 +524,12 @@ pub fn add_to_archive(
         max_total_bytes: options.limits.max_total_bytes,
         max_archive_size: options.limits.max_archive_size,
     };
-    archive_entries(&new_archive, verified_format, &verify_limits)?;
+    archive_entries_with_password(
+        &new_archive,
+        verified_format,
+        &verify_limits,
+        options.password.as_deref(),
+    )?;
 
     fs::set_permissions(&new_archive, archive_metadata.permissions())
         .map_err(|error| ArchiveError::io(&new_archive, error))?;
@@ -999,9 +1036,14 @@ fn create_7z_with_program(
             }
         })?;
     if !output.status.success() {
+        let detail =
+            format_external_failure(&output.stderr, &output.status, options.password.as_deref());
+        if looks_like_password_failure(&detail) {
+            return Err(password_failure(archive_path, options.password.is_some()));
+        }
         return Err(ArchiveError::CreationFailed {
             program: program_name,
-            message: format_external_failure(&output.stderr, &output.status),
+            message: detail,
         });
     }
     if !temp_archive.is_file() {
@@ -1031,12 +1073,13 @@ fn install_archive(temp_path: &Path, archive_path: &Path, overwrite: bool) -> Re
     }
 }
 
-fn format_external_failure(stderr: &[u8], status: &ExitStatus) -> String {
+fn format_external_failure(stderr: &[u8], status: &ExitStatus, password: Option<&str>) -> String {
     let text = String::from_utf8_lossy(stderr);
     let mut detail = text.trim().lines().take(4).collect::<Vec<_>>().join(" | ");
     if detail.chars().count() > 300 {
         detail = detail.chars().take(300).collect();
     }
+    let detail = redact_password(&detail, password);
     let status = status.code().map_or_else(
         || "terminated by signal".to_owned(),
         |code| format!("exit code {code}"),

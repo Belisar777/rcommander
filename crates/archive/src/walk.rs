@@ -11,7 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
@@ -19,7 +19,9 @@ use std::process::{Command, Output};
 use flate2::read::GzDecoder;
 use lzma_rust2::XzReader;
 
-use crate::error::{ArchiveError, Result};
+use crate::error::{
+    ArchiveError, Result, looks_like_password_failure, password_failure, redact_password,
+};
 
 /// Maximum accepted symbolic link target length in bytes.
 const MAX_SYMLINK_TARGET_BYTES: u64 = 4096;
@@ -166,6 +168,20 @@ pub fn archive_entries(
     format: ArchiveFormat,
     limits: &ArchiveLimits,
 ) -> Result<Vec<ArchiveEntry>> {
+    archive_entries_with_password(root, format, limits, None)
+}
+
+/// List and validate all entries of an archive, optionally using a password
+/// for encrypted archives.
+///
+/// Passwords are only passed to the archive backend; they are never included
+/// in returned errors.
+pub fn archive_entries_with_password(
+    root: &Path,
+    format: ArchiveFormat,
+    limits: &ArchiveLimits,
+    password: Option<&str>,
+) -> Result<Vec<ArchiveEntry>> {
     check_archive_size(root, limits)?;
     let mut collector = Collector::new(limits);
 
@@ -182,12 +198,12 @@ pub fn archive_entries(
             let file = File::open(root).map_err(|error| ArchiveError::io(root, error))?;
             collect_tar(root, XzReader::new(file, false), &mut collector)?;
         }
-        ArchiveFormat::Zip => collect_zip(root, &mut collector)?,
+        ArchiveFormat::Zip => collect_zip(root, password, &mut collector)?,
         ArchiveFormat::SevenZ => {
-            collect_7z(OsStr::new("7z"), root, &mut collector)?;
+            collect_7z(OsStr::new("7z"), root, password, &mut collector)?;
         }
         ArchiveFormat::Rar => {
-            collect_rar(OsStr::new("unrar"), root, &mut collector)?;
+            collect_rar(OsStr::new("unrar"), root, password, &mut collector)?;
         }
     }
 
@@ -209,12 +225,27 @@ pub fn archive_walk<F>(
     root: &Path,
     format: ArchiveFormat,
     limits: &ArchiveLimits,
+    visit: F,
+) -> Result<()>
+where
+    F: FnMut(&ArchiveEntry) -> WalkControl,
+{
+    archive_walk_with_password(root, format, limits, None, visit)
+}
+
+/// Walk all entries in an archive, optionally using a password for encrypted
+/// archives.
+pub fn archive_walk_with_password<F>(
+    root: &Path,
+    format: ArchiveFormat,
+    limits: &ArchiveLimits,
+    password: Option<&str>,
     mut visit: F,
 ) -> Result<()>
 where
     F: FnMut(&ArchiveEntry) -> WalkControl,
 {
-    let entries = archive_entries(root, format, limits)?;
+    let entries = archive_entries_with_password(root, format, limits, password)?;
     for entry in &entries {
         if visit(entry) == WalkControl::Stop {
             break;
@@ -355,15 +386,38 @@ fn collect_tar<R: Read>(root: &Path, reader: R, collector: &mut Collector<'_>) -
     Ok(())
 }
 
-fn collect_zip(root: &Path, collector: &mut Collector<'_>) -> Result<()> {
+/// Open one ZIP entry with optional password, mapping password failures to
+/// clear typed errors and never exposing the password in messages.
+pub(crate) fn open_zip_entry<'a, R: Read + Seek>(
+    archive: &'a mut zip::ZipArchive<R>,
+    index: usize,
+    root: &Path,
+    password: Option<&str>,
+) -> Result<zip::read::ZipFile<'a, R>> {
+    let result = match password {
+        Some(password) => archive.by_index_decrypt(index, password.as_bytes()),
+        None => archive.by_index(index),
+    };
+    result.map_err(|error| match error {
+        zip::result::ZipError::UnsupportedArchive(message)
+            if message == zip::result::ZipError::PASSWORD_REQUIRED =>
+        {
+            ArchiveError::PasswordRequired {
+                path: root.to_path_buf(),
+            }
+        }
+        zip::result::ZipError::InvalidPassword => password_failure(root, password.is_some()),
+        other => ArchiveError::read(root, format!("cannot read ZIP entry {index}: {other}")),
+    })
+}
+
+fn collect_zip(root: &Path, password: Option<&str>, collector: &mut Collector<'_>) -> Result<()> {
     let file = File::open(root).map_err(|error| ArchiveError::io(root, error))?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|error| ArchiveError::read(root, format!("cannot open ZIP archive: {error}")))?;
 
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|error| {
-            ArchiveError::read(root, format!("cannot read ZIP entry {index}: {error}"))
-        })?;
+        let mut entry = open_zip_entry(&mut archive, index, root, password)?;
         let raw_path = entry.name_raw().to_vec();
         let is_dir = entry.is_dir();
         let is_symlink = entry.is_symlink();
@@ -413,21 +467,28 @@ fn collect_zip(root: &Path, collector: &mut Collector<'_>) -> Result<()> {
     Ok(())
 }
 
-fn collect_7z(program: &OsStr, root: &Path, collector: &mut Collector<'_>) -> Result<()> {
-    let args: [&OsStr; 5] = [
-        OsStr::new("l"),
-        OsStr::new("-slt"),
-        OsStr::new("-ba"),
-        OsStr::new("--"),
-        root.as_os_str(),
+fn collect_7z(
+    program: &OsStr,
+    root: &Path,
+    password: Option<&str>,
+    collector: &mut Collector<'_>,
+) -> Result<()> {
+    let mut args = vec![
+        OsString::from("l"),
+        OsString::from("-slt"),
+        OsString::from("-ba"),
     ];
-    let output = command_output(program, &args, root)?;
-    parse_7z_listing(program, root, &output.stdout, collector)
+    args.push(external_password_arg(password));
+    args.push(OsString::from("--"));
+    args.push(root.as_os_str().to_os_string());
+    let output = command_output(program, &args, root, password)?;
+    parse_7z_listing(program, root, password, &output.stdout, collector)
 }
 
 fn parse_7z_listing(
     program: &OsStr,
     root: &Path,
+    password: Option<&str>,
     listing: &[u8],
     collector: &mut Collector<'_>,
 ) -> Result<()> {
@@ -436,13 +497,13 @@ fn parse_7z_listing(
         let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
         if line.is_empty() {
             if let Some(record) = current.take() {
-                finish_7z_record(program, root, record, collector)?;
+                finish_7z_record(program, root, password, record, collector)?;
             }
             continue;
         }
         if let Some(value) = line.strip_prefix(b"Path = ".as_slice()) {
             if let Some(record) = current.take() {
-                finish_7z_record(program, root, record, collector)?;
+                finish_7z_record(program, root, password, record, collector)?;
             }
             current = Some(SevenZRecord {
                 path: value.to_vec(),
@@ -459,7 +520,7 @@ fn parse_7z_listing(
         }
     }
     if let Some(record) = current.take() {
-        finish_7z_record(program, root, record, collector)?;
+        finish_7z_record(program, root, password, record, collector)?;
     }
     Ok(())
 }
@@ -474,6 +535,7 @@ struct SevenZRecord {
 fn finish_7z_record(
     program: &OsStr,
     root: &Path,
+    password: Option<&str>,
     record: SevenZRecord,
     collector: &mut Collector<'_>,
 ) -> Result<()> {
@@ -487,16 +549,17 @@ fn finish_7z_record(
             });
         }
         let entry_path = OsStr::from_bytes(&record.path);
-        let args: [&OsStr; 7] = [
-            OsStr::new("x"),
-            OsStr::new("-so"),
-            OsStr::new("-y"),
-            OsStr::new("-spd"),
-            OsStr::new("--"),
-            root.as_os_str(),
-            entry_path,
+        let args = vec![
+            OsString::from("x"),
+            OsString::from("-so"),
+            OsString::from("-y"),
+            OsString::from("-spd"),
+            external_password_arg(password),
+            OsString::from("--"),
+            root.as_os_str().to_os_string(),
+            entry_path.to_os_string(),
         ];
-        let output = command_output(program, &args, root)?;
+        let output = command_output(program, &args, root, password)?;
         if output.stdout.len() as u64 > MAX_SYMLINK_TARGET_BYTES {
             return Err(ArchiveError::InvalidEntryName {
                 path: lossy_path(&record.path),
@@ -540,14 +603,19 @@ fn parse_7z_attributes(attributes: &[u8]) -> (bool, bool) {
     (is_dir, is_symlink)
 }
 
-fn collect_rar(program: &OsStr, root: &Path, collector: &mut Collector<'_>) -> Result<()> {
-    let args: [&OsStr; 4] = [
-        OsStr::new("lt"),
-        OsStr::new("-p-"),
-        OsStr::new("--"),
-        root.as_os_str(),
+fn collect_rar(
+    program: &OsStr,
+    root: &Path,
+    password: Option<&str>,
+    collector: &mut Collector<'_>,
+) -> Result<()> {
+    let args = vec![
+        OsString::from("lt"),
+        external_password_arg(password),
+        OsString::from("--"),
+        root.as_os_str().to_os_string(),
     ];
-    let output = command_output(program, &args, root)?;
+    let output = command_output(program, &args, root, password)?;
     parse_rar_listing(root, &output.stdout, collector)
 }
 
@@ -885,9 +953,28 @@ fn is_rar(bytes: &[u8]) -> bool {
     bytes.starts_with(b"Rar!\x1a\x07\x00") || bytes.starts_with(b"Rar!\x1a\x07\x01\x00")
 }
 
-fn command_output(program: &OsStr, args: &[&OsStr], path: &Path) -> Result<Output> {
+/// Password switch for external archive tools: `-p-` disables prompting and
+/// `-p<secret>` supplies a password as a single program argument (never via a
+/// shell). The value is never included in errors.
+pub(crate) fn external_password_arg(password: Option<&str>) -> OsString {
+    match password {
+        Some(password) => {
+            let mut arg = OsString::from("-p");
+            arg.push(password);
+            arg
+        }
+        None => OsString::from("-p-"),
+    }
+}
+
+pub(crate) fn command_output(
+    program: &OsStr,
+    args: &[OsString],
+    path: &Path,
+    password: Option<&str>,
+) -> Result<Output> {
     let output = Command::new(program)
-        .args(args.iter().copied())
+        .args(args)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|error| {
@@ -905,11 +992,15 @@ fn command_output(program: &OsStr, args: &[&OsStr], path: &Path) -> Result<Outpu
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let detail = if stderr.trim().is_empty() {
+        let raw_detail = if stderr.trim().is_empty() {
             stdout.trim()
         } else {
             stderr.trim()
         };
+        let detail = redact_password(raw_detail, password);
+        if looks_like_password_failure(&detail) {
+            return Err(password_failure(path, password.is_some()));
+        }
         let status = output.status.code().map_or_else(
             || "terminated by signal".to_owned(),
             |code| format!("exit code {code}"),
@@ -994,8 +1085,8 @@ mod tests {
         let limits = ArchiveLimits::default();
 
         let mut collector = Collector::new(&limits);
-        let error =
-            collect_7z(missing.as_os_str(), temp.path(), &mut collector).expect_err("missing 7z");
+        let error = collect_7z(missing.as_os_str(), temp.path(), None, &mut collector)
+            .expect_err("missing 7z");
         assert!(
             matches!(
                 error,
@@ -1006,7 +1097,7 @@ mod tests {
         );
 
         let mut collector = Collector::new(&limits);
-        let error = collect_rar(missing.as_os_str(), temp.path(), &mut collector)
+        let error = collect_rar(missing.as_os_str(), temp.path(), None, &mut collector)
             .expect_err("missing unrar");
         assert!(
             matches!(
@@ -1015,6 +1106,64 @@ mod tests {
                     if program == &missing.to_string_lossy().into_owned()
             ),
             "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn external_password_failures_are_typed_and_redacted() {
+        let temp = TempDir::new().expect("tempdir");
+        let fake_7z = write_script(
+            temp.path(),
+            "fake-7z",
+            "echo \"wrong password: $*\" >&2; exit 2",
+        );
+        let limits = ArchiveLimits::default();
+
+        let mut collector = Collector::new(&limits);
+        let error = collect_7z(fake_7z.as_os_str(), temp.path(), None, &mut collector)
+            .expect_err("missing password");
+        assert!(
+            matches!(error, ArchiveError::PasswordRequired { ref path } if path == temp.path()),
+            "unexpected error: {error}"
+        );
+
+        let mut collector = Collector::new(&limits);
+        let secret = "super-secret-value";
+        let error = collect_7z(
+            fake_7z.as_os_str(),
+            temp.path(),
+            Some(secret),
+            &mut collector,
+        )
+        .expect_err("wrong password");
+        assert!(
+            matches!(error, ArchiveError::InvalidPassword { ref path } if path == temp.path()),
+            "unexpected error: {error}"
+        );
+        assert!(!error.to_string().contains(secret));
+
+        let failing = write_script(
+            temp.path(),
+            "failing-7z",
+            "printf '%s\\n' \"$*\" >&2; exit 5",
+        );
+        let mut collector = Collector::new(&limits);
+        let error = collect_7z(
+            failing.as_os_str(),
+            temp.path(),
+            Some(secret),
+            &mut collector,
+        )
+        .expect_err("tool failure");
+        assert!(
+            matches!(error, ArchiveError::ExternalProgramFailed { .. }),
+            "unexpected error: {error}"
+        );
+        let message = error.to_string();
+        assert!(!message.contains(secret), "password leaked: {message}");
+        assert!(
+            message.contains("<redacted>"),
+            "password not redacted: {message}"
         );
     }
 
@@ -1077,6 +1226,7 @@ mod tests {
         let error = parse_7z_listing(
             OsStr::new("missing-7z"),
             Path::new("archive.7z"),
+            None,
             listing,
             &mut collector,
         )

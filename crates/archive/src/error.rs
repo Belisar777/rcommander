@@ -1,7 +1,7 @@
 //! Typed errors for archive operations.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -93,6 +93,29 @@ pub enum ArchiveError {
     #[error("operation refused: read-only mode")]
     ReadOnly,
 
+    /// The archive is encrypted and no password was supplied.
+    #[error("password required for archive: {path}")]
+    PasswordRequired {
+        /// Archive path that needs a password.
+        path: PathBuf,
+    },
+
+    /// The supplied password could not decrypt the archive.
+    #[error("invalid password for archive: {path}")]
+    InvalidPassword {
+        /// Archive path whose password was rejected.
+        path: PathBuf,
+    },
+
+    /// The archive integrity check failed.
+    #[error("archive integrity check failed for {path}: {message}")]
+    IntegrityFailed {
+        /// Archive path that failed verification.
+        path: PathBuf,
+        /// Description of the detected corruption or failure.
+        message: String,
+    },
+
     /// A symbolic link in the archive points outside the archive root or is malformed.
     #[error("unsafe symbolic link in archive {path} -> {target}")]
     UnsafeSymlink {
@@ -183,6 +206,35 @@ impl ArchiveError {
 impl From<io::Error> for ArchiveError {
     fn from(error: io::Error) -> Self {
         ArchiveError::io("<unknown>", error)
+    }
+}
+
+/// Replace a supplied password in external tool output before it can reach
+/// an error message or log.
+pub(crate) fn redact_password(text: &str, password: Option<&str>) -> String {
+    match password {
+        Some(secret) if !secret.is_empty() => text.replace(secret, "<redacted>"),
+        _ => text.to_owned(),
+    }
+}
+
+/// Heuristic detection of password/encryption failures reported by external
+/// archive programs.
+pub(crate) fn looks_like_password_failure(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("password") || lower.contains("encrypted")
+}
+
+/// Map an external tool password failure to a clear typed error.
+pub(crate) fn password_failure(path: &Path, password_provided: bool) -> ArchiveError {
+    if password_provided {
+        ArchiveError::InvalidPassword {
+            path: path.to_path_buf(),
+        }
+    } else {
+        ArchiveError::PasswordRequired {
+            path: path.to_path_buf(),
+        }
     }
 }
 
