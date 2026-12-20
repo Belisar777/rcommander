@@ -71,6 +71,15 @@ pub enum ArchiveError {
         path: PathBuf,
     },
 
+    /// A new archive entry collides with an existing entry.
+    #[error("archive entry already exists in {archive}: {entry}")]
+    EntryCollision {
+        /// Archive being modified.
+        archive: PathBuf,
+        /// Colliding relative entry path.
+        entry: PathBuf,
+    },
+
     /// An extraction target path contains an unsafe existing component.
     #[error("unsafe extraction target {path}: {reason}")]
     UnsafeTargetPath {

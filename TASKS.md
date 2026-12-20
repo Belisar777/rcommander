@@ -915,7 +915,18 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   - při chybě zůstane původní archiv beze změny;
   - testy pokryjí přidání souboru/adresáře, kolizi, přerušení/chybu při
     přebalení, zachování původních položek a nepodporovaný formát.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-20). `add_to_archive` v `create.rs` rozpozná
+  zapisovatelný formát (TAR, TAR.GZ, ZIP, 7z; TAR.XZ a RAR odmítne jako
+  read-only), extrahuje původní archiv do dočasné staging složky v cílovém
+  adresáři se zapnutými limity, sloučí nové soubory/adresáře/symlinky
+  (kolize bez `replace_existing` je `EntryCollision`, s ním bezpečná
+  náhrada; sloučení existujících adresářů je povoleno), vytvoří nový archiv,
+  ověří jeho formát a položky, obnoví oprávnění původního archivu a teprve
+  potom ho atomicky nahradí `rename`. `AddOptions`/`AddReport` a
+  `ArchiveError::EntryCollision` jsou exportované. Přidáno 5 integračních
+  testů v `tests/add_archives.rs` (všechny zapisovatelné formáty, symlinky,
+  kolize/sloučení adresářů, chyba při přebalení, read-only, neplatné volby,
+  TAR.XZ/RAR/neznámý obsah). ADR-040.
 
 ### E5-T05 — Test integrity a heslem chráněné archivy
 

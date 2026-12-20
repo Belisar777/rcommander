@@ -15,8 +15,9 @@ pub mod walk;
 pub mod zip;
 
 pub use create::{
-    CreateFormat, CreationOptions, CreationReport, create_archive, create_seven_z_archive,
-    create_tar_archive, create_tar_gz_archive, create_zip_archive,
+    AddOptions, AddReport, CreateFormat, CreationOptions, CreationReport, add_to_archive,
+    create_archive, create_seven_z_archive, create_tar_archive, create_tar_gz_archive,
+    create_zip_archive,
 };
 pub use error::ArchiveError;
 pub use extract::{

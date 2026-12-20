@@ -3,17 +3,17 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 5 — Archivy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E5-T03 — Vytváření ZIP, TAR.GZ a 7z
-  (099, 100, 101, 106); etapa 4 je **DONE** (E4-T01 až E4-T08).
-- **Rozpracovaný úkol:** žádný; E5-T04 je další `TODO` úkol.
-- **Další úkoly etapy:** E5-T04 až E5-T07 jsou `TODO`.
+- **Poslední ověřený hotový úkol:** E5-T04 — Přidání do archivu bezpečným
+  přebalením (103); etapa 4 je **DONE** (E4-T01 až E4-T08).
+- **Rozpracovaný úkol:** žádný; E5-T05 je další `TODO` úkol.
+- **Další úkoly etapy:** E5-T05 až E5-T07 jsou `TODO`.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 5 se zastaví a vyžádá schválení
   etapy 6.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
   se skutečným stavem kódu (falešné `DONE` a vymyšlené E4/E5/E6 sekce byly
-  odstraněny), 2026-12-20 znovu sjednoceny a po E5-T01/E5-T02/E5-T03
-  aktualizovány: aktuální etapa je 5, E5-T01 až E5-T03 jsou `DONE`, E5-T04
+  odstraněny), 2026-12-20 znovu sjednoceny a po E5-T01 až E5-T04
+  aktualizovány: aktuální etapa je 5, E5-T01 až E5-T04 jsou `DONE`, E5-T05
   až E5-T07 jsou `TODO`; etapa 6 ani další etapy nejsou implementované.
   `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt bez
   zužování.
@@ -147,8 +147,20 @@
   integračních testů v `crates/archive/tests/create_archives.rs` a 3 unit
   testy (chybějící/selhávající 7z bez zbytků, redakce hesla v `Debug`).
   ADR-039.
-- **E5-T04 až E5-T07**: `TODO` — bez implementace a testů (přidání
-  přebalením, integrita a hesla, TUI integrace, fixtures/dokumentace).
+- **E5-T04** — Přidání do archivu bezpečným přebalením (103):
+  **DONE** (2026-12-20). `create.rs` přidává `add_to_archive`,
+  `AddOptions`, `AddReport` a `ArchiveError::EntryCollision`: podporované
+  zapisovatelné formáty (TAR, TAR.GZ, ZIP, 7z) se přebalí přes dočasnou
+  staging složku v cílovém adresáři, původní položky (včetně skrytých,
+  prázdných adresářů a bezpečných symlinků) se zachovají, nové položky se
+  sloučí (kolize je bez `replace_existing` odmítnuta, s ním bezpečně
+  nahrazena), nový archiv se ověří (`detect_format` + `archive_entries`),
+  obnoví se oprávnění původního archivu a teprve pak se atomicky nahradí
+  `rename`. TAR.XZ a RAR jsou pro přidání odmítnuty jako read-only, chyba
+  ponechá původní archiv beze změny a uklidí dočasná data. Přidáno 5
+  integračních testů v `crates/archive/tests/add_archives.rs`. ADR-040.
+- **E5-T05 až E5-T07**: `TODO` — bez implementace a testů (integrita
+  a hesla, TUI integrace, fixtures/dokumentace).
 
 ### Etapy 6–9 (TODO)
 
@@ -159,7 +171,7 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E5-T04 je další `TODO` úkol.
+- Žádný úkol není rozpracovaný; E5-T05 je další `TODO` úkol.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -169,15 +181,15 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-20, po dokončení E5-T03 (archivy: bezpečné
-čtení, detekce formátu, bezpečná extrakce a tvorba archivů).
+bez `rustup`). Datum: 2026-12-20, po dokončení E5-T04 (archivy: bezpečné
+čtení, detekce formátu, bezpečná extrakce, tvorba a přebalení archivů).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 745 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 12 unit + 8 create + 14 extract + 8 read integračních, `fs-remote` 0). |
+| `cargo test --workspace` | **Prošlo: 750 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 12 unit + 5 add + 8 create + 14 extract + 8 read integračních, `fs-remote` 0). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -192,12 +204,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 - **Prostředí:** `rustfmt`/`clippy`, `rg`, `fd`/`fdfind`, `7z`/`7zz` a
   `unrar`/`unrar-free` jsou nainstalované lokálně v `~/.local` (bez rootu,
   úpravy systému nebyly provedeny). `smbclient` stále chybí (pro etapu 6).
-- **Archive crate:** E5-T01 až E5-T03 hotové a otestované (12 unit + 8
-  integračních čtení + 14 integračních extrakce + 8 integračních tvorby);
-  prototyp tvorby byl nahrazen a další krok je E5-T04 (přidání přebalením).
+- **Archive crate:** E5-T01 až E5-T04 hotové a otestované (12 unit + 8
+  integračních čtení + 14 integračních extrakce + 8 integračních tvorby + 5
+  integračních přebalení); další krok je E5-T05 (integrita a hesla).
 - **Etapa 4:** hotové E4-T01 až E4-T08; fmt, check, clippy, testy i release
   build procházejí.
-- **Etapa 5:** `IN_PROGRESS` — E5-T01 až E5-T03 `DONE`, E5-T04 až E5-T07
+- **Etapa 5:** `IN_PROGRESS` — E5-T01 až E5-T04 `DONE`, E5-T05 až E5-T07
   `TODO`.
   Zakázaný `create_rar_archive()` a `CreateFormat::Rar` byly odstraněny
   (096 jen čtení/extrakce).
@@ -224,6 +236,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   ADR-039 — tvorba archivů: nativní TAR/TAR.GZ/ZIP (AES-256), 7z přes
   `7z a` s `-snl -spd`, `-x!` a `-mhe=on`, dočasný archiv a atomická
   instalace bez přepisu, žádná tvorba RARu.
+  ADR-040 — přidání do archivu bezpečným přebalením: staging v cílové
+  složce, sloučení nových položek, `EntryCollision`/`replace_existing`,
+  ověření nového archivu a atomická náhrada `rename`.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -233,12 +248,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E5-T04 — Přidání do archivu bezpečným přebalením**: nový
-  dočasný archiv přes existující extract/create pipeline, ověření a atomická
-  náhrada; kolize jména vyžaduje potvrzení nebo odmítnutí podle options;
-  chyba ponechá původní archiv beze změny; testy pokryjí přidání
-  souboru/adresáře, kolizi, chybu při přebalení, zachování původních položek
-  a nepodporovaný formát.
-- Poté postupně E5-T05 až E5-T07; po dokončení celé etapy 5 spustit všechny
+- Pokračovat **E5-T05 — Test integrity a heslem chráněné archivy**: ověření
+  integrity všech šesti formátů s jasným výsledkem pro platný i poškozený
+  archiv (bez předstíraného úspěchu při chybě externího programu), bezpečné
+  předávání hesla (program + argumenty, nikdy log/TOML), správné/špatné
+  heslo pro ZIP/7z/RAR podle možností backendu, chybějící nástroj a testy
+  včetně nepřítomnosti hesla v logu; doplnit `docs/security.md`.
+- Poté postupně E5-T06 a E5-T07; po dokončení celé etapy 5 spustit všechny
   povinné kontroly (`fmt`, `check`, `clippy -D warnings`, `test`, `release`)
   a zastavit se s žádostí o schválení etapy 6.

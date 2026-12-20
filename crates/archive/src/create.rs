@@ -11,18 +11,21 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use flate2::write::GzEncoder;
 
 use crate::error::{ArchiveError, Result};
+use crate::extract::{ExtractionOptions, extract_archive};
 use crate::temp::{create_temp_dir, create_temp_file, remove_temp_path};
-use crate::walk::validate_symlink_target;
+use crate::walk::{
+    ArchiveFormat, ArchiveLimits, archive_entries, detect_format, validate_symlink_target,
+};
 
 const S_IFREG: u32 = 0o100000;
 const S_IFDIR: u32 = 0o040000;
@@ -110,6 +113,44 @@ impl CreationReport {
     pub fn is_empty(&self) -> bool {
         self.added == 0
     }
+}
+
+/// Options for adding entries to an existing archive by safe repacking.
+#[derive(Debug, Clone)]
+pub struct AddOptions {
+    /// Compression level (0 = no compression, 9 = maximum).
+    pub compression_level: u32,
+    /// When true, symbolic links from the added sources are stored as links.
+    pub preserve_symlinks: bool,
+    /// When true, an added entry may replace an existing entry with the same path.
+    pub replace_existing: bool,
+    /// When true, all archive writes are refused (read-only mode 198).
+    pub read_only: bool,
+    /// Limits applied while validating and extracting the existing archive.
+    pub limits: ArchiveLimits,
+}
+
+impl Default for AddOptions {
+    fn default() -> Self {
+        Self {
+            compression_level: 6,
+            preserve_symlinks: false,
+            replace_existing: false,
+            read_only: false,
+            limits: ArchiveLimits::default(),
+        }
+    }
+}
+
+/// Report of one safe archive repack (add) operation.
+#[derive(Debug, Default)]
+pub struct AddReport {
+    /// New entries included from the added sources.
+    pub added: usize,
+    /// New symbolic links skipped because `preserve_symlinks` is false.
+    pub skipped: usize,
+    /// Existing entries replaced because `replace_existing` is true.
+    pub replaced: usize,
 }
 
 #[derive(Debug)]
@@ -302,6 +343,365 @@ pub fn create_seven_z_archive(
     options: &CreationOptions,
 ) -> Result<CreationReport> {
     create_archive(CreateFormat::SevenZ, source_dir, archive_path, options)
+}
+
+/// Add files, directories or symlinks to an existing writable archive.
+///
+/// The existing archive is never modified in place. It is extracted into a
+/// temporary directory, the new sources are merged there, a new archive is
+/// created, verified and only then atomically installed in place of the
+/// original. On any error the original archive stays untouched and temporary
+/// data is removed. Supported writable formats are TAR, TAR.GZ, ZIP and 7z;
+/// TAR.XZ and RAR are read-only for this operation.
+pub fn add_to_archive(
+    archive_path: &Path,
+    sources: &[PathBuf],
+    options: &AddOptions,
+) -> Result<AddReport> {
+    if options.read_only {
+        return Err(ArchiveError::ReadOnly);
+    }
+    if options.compression_level > 9 {
+        return Err(ArchiveError::CreationError {
+            message: format!(
+                "compression level {} is outside 0..=9",
+                options.compression_level
+            ),
+        });
+    }
+    if sources.is_empty() {
+        return Ok(AddReport::default());
+    }
+
+    let archive_metadata =
+        fs::metadata(archive_path).map_err(|error| ArchiveError::io(archive_path, error))?;
+    if !archive_metadata.is_file() {
+        return Err(ArchiveError::CreationError {
+            message: format!("archive is not a regular file: {}", archive_path.display()),
+        });
+    }
+    let archive_format = detect_format(archive_path)?;
+    let create_format = match archive_format {
+        ArchiveFormat::Tar => CreateFormat::Tar,
+        ArchiveFormat::TarGz => CreateFormat::TarGz,
+        ArchiveFormat::Zip => CreateFormat::Zip,
+        ArchiveFormat::SevenZ => CreateFormat::SevenZ,
+        ArchiveFormat::TarXz | ArchiveFormat::Rar => {
+            return Err(ArchiveError::UnsupportedFormat {
+                format: format!(
+                    "cannot add entries to {archive_format} archive {} (read-only format)",
+                    archive_path.display()
+                ),
+            });
+        }
+    };
+
+    let mut new_entries = Vec::new();
+    let mut skipped = 0usize;
+    for source in sources {
+        let (mut entries, skipped_here) = collect_add_source(source, options.preserve_symlinks)?;
+        skipped += skipped_here;
+        new_entries.append(&mut entries);
+    }
+    new_entries.sort_by(|left, right| {
+        left.relative
+            .as_os_str()
+            .as_bytes()
+            .cmp(right.relative.as_os_str().as_bytes())
+    });
+    for pair in new_entries.windows(2) {
+        if pair[0].relative == pair[1].relative {
+            return Err(ArchiveError::EntryCollision {
+                archive: archive_path.to_path_buf(),
+                entry: pair[1].relative.clone(),
+            });
+        }
+    }
+
+    let parent = destination_parent(archive_path);
+    match fs::metadata(parent) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => {
+            return Err(ArchiveError::CreationError {
+                message: format!("destination is not a directory: {}", parent.display()),
+            });
+        }
+        Err(error) => return Err(ArchiveError::io(parent, error)),
+    }
+
+    let temp_dir =
+        create_temp_dir(parent).map_err(|error| ArchiveError::io(archive_path, error))?;
+    let _cleanup = TempCleanup {
+        path: temp_dir.clone(),
+        is_dir: true,
+    };
+    let staging = temp_dir.join("staging");
+    let extract_options = ExtractionOptions {
+        max_total_bytes: options.limits.max_total_bytes,
+        max_items: options.limits.max_items,
+        max_archive_size: options.limits.max_archive_size,
+        preserve_symlinks: true,
+        include_hidden: true,
+        overwrite: false,
+        read_only: false,
+    };
+    let extraction = extract_archive(archive_path, &staging, &extract_options)?;
+    if let Some(error) = extraction.errors.into_iter().next() {
+        return Err(error);
+    }
+
+    let mut created_dirs = Vec::new();
+    let mut replaced = 0usize;
+    for entry in &new_entries {
+        match install_new_entry(
+            &staging,
+            archive_path,
+            entry,
+            options.replace_existing,
+            &mut created_dirs,
+        )? {
+            InstallOutcome::Added | InstallOutcome::Merged => {}
+            InstallOutcome::Replaced => replaced += 1,
+        }
+    }
+    for (directory, mode) in created_dirs.into_iter().rev() {
+        fs::set_permissions(&directory, fs::Permissions::from_mode(mode))
+            .map_err(|error| ArchiveError::io(&directory, error))?;
+    }
+
+    let new_archive = temp_dir.join("repacked.archive");
+    let creation_options = CreationOptions {
+        compression_level: options.compression_level,
+        preserve_symlinks: true,
+        overwrite: false,
+        read_only: false,
+        password: None,
+    };
+    create_archive(create_format, &staging, &new_archive, &creation_options)?;
+
+    let verified_format = detect_format(&new_archive)?;
+    if verified_format != archive_format {
+        return Err(ArchiveError::CreationError {
+            message: format!(
+                "repacked archive has format {verified_format}, expected {archive_format}"
+            ),
+        });
+    }
+    let verify_limits = ArchiveLimits {
+        max_items: options.limits.max_items,
+        max_total_bytes: options.limits.max_total_bytes,
+        max_archive_size: options.limits.max_archive_size,
+    };
+    archive_entries(&new_archive, verified_format, &verify_limits)?;
+
+    fs::set_permissions(&new_archive, archive_metadata.permissions())
+        .map_err(|error| ArchiveError::io(&new_archive, error))?;
+    File::open(&new_archive)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| ArchiveError::io(&new_archive, error))?;
+    fs::rename(&new_archive, archive_path)
+        .map_err(|error| ArchiveError::io(archive_path, error))?;
+
+    Ok(AddReport {
+        added: new_entries.len(),
+        skipped,
+        replaced,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstallOutcome {
+    Added,
+    Replaced,
+    Merged,
+}
+
+fn collect_add_source(source: &Path, preserve_symlinks: bool) -> Result<(Vec<SourceEntry>, usize)> {
+    let name = source
+        .file_name()
+        .ok_or_else(|| ArchiveError::CreationError {
+            message: format!("source has no file name: {}", source.display()),
+        })?;
+    let mut raw = Vec::new();
+    collect_add_path(source, PathBuf::from(name), &mut raw)?;
+    let mut entries = Vec::with_capacity(raw.len());
+    let mut skipped = 0usize;
+    for entry in raw {
+        if let SourceKind::Symlink(target) = &entry.kind {
+            if !preserve_symlinks {
+                skipped += 1;
+                continue;
+            }
+            validate_symlink_target(&entry.relative, target.as_os_str().as_bytes())?;
+        }
+        entries.push(entry);
+    }
+    Ok((entries, skipped))
+}
+
+fn collect_add_path(
+    absolute: &Path,
+    relative: PathBuf,
+    entries: &mut Vec<SourceEntry>,
+) -> Result<()> {
+    let metadata =
+        fs::symlink_metadata(absolute).map_err(|error| ArchiveError::io(absolute, error))?;
+    let mode = metadata.permissions().mode() & 0o7777;
+    let file_type = metadata.file_type();
+    if file_type.is_symlink() {
+        let target = fs::read_link(absolute).map_err(|error| ArchiveError::io(absolute, error))?;
+        entries.push(SourceEntry {
+            relative,
+            absolute: absolute.to_path_buf(),
+            kind: SourceKind::Symlink(target),
+            mode,
+        });
+    } else if file_type.is_dir() {
+        entries.push(SourceEntry {
+            relative: relative.clone(),
+            absolute: absolute.to_path_buf(),
+            kind: SourceKind::Directory,
+            mode,
+        });
+        let read_dir = fs::read_dir(absolute).map_err(|error| ArchiveError::io(absolute, error))?;
+        let mut children = Vec::new();
+        for child in read_dir {
+            children.push(child.map_err(|error| ArchiveError::io(absolute, error))?);
+        }
+        children.sort_by(|left, right| {
+            left.file_name()
+                .as_os_str()
+                .as_bytes()
+                .cmp(right.file_name().as_os_str().as_bytes())
+        });
+        for child in children {
+            let child_name = child.file_name();
+            collect_add_path(
+                &absolute.join(&child_name),
+                relative.join(&child_name),
+                entries,
+            )?;
+        }
+    } else if file_type.is_file() {
+        entries.push(SourceEntry {
+            relative,
+            absolute: absolute.to_path_buf(),
+            kind: SourceKind::File,
+            mode,
+        });
+    } else {
+        return Err(ArchiveError::UnsupportedEntry {
+            path: relative,
+            kind: "special file".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn ensure_staging_parent(staging: &Path, relative: &Path) -> Result<()> {
+    let Some(parent) = relative.parent() else {
+        return Ok(());
+    };
+    let mut current = staging.to_path_buf();
+    for component in parent.components() {
+        match component {
+            Component::Normal(part) => {
+                current.push(part);
+                match fs::symlink_metadata(&current) {
+                    Ok(metadata) if metadata.file_type().is_dir() => {}
+                    Ok(_) => {
+                        return Err(ArchiveError::CreationError {
+                            message: format!(
+                                "cannot add {}: parent {} is not a directory",
+                                relative.display(),
+                                current.display()
+                            ),
+                        });
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        fs::create_dir(&current)
+                            .map_err(|error| ArchiveError::io(&current, error))?;
+                    }
+                    Err(error) => return Err(ArchiveError::io(&current, error)),
+                }
+            }
+            _ => {
+                return Err(ArchiveError::CreationError {
+                    message: format!("invalid parent path for {}", relative.display()),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_new_entry(
+    staging: &Path,
+    archive_path: &Path,
+    entry: &SourceEntry,
+    replace_existing: bool,
+    created_dirs: &mut Vec<(PathBuf, u32)>,
+) -> Result<InstallOutcome> {
+    ensure_staging_parent(staging, &entry.relative)?;
+    let destination = staging.join(&entry.relative);
+    let existing = match fs::symlink_metadata(&destination) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(ArchiveError::io(&destination, error)),
+    };
+    let is_directory = matches!(&entry.kind, SourceKind::Directory);
+    let outcome = match existing {
+        None => InstallOutcome::Added,
+        Some(metadata) if is_directory && metadata.file_type().is_dir() => {
+            return Ok(InstallOutcome::Merged);
+        }
+        Some(metadata) => {
+            if !replace_existing {
+                return Err(ArchiveError::EntryCollision {
+                    archive: archive_path.to_path_buf(),
+                    entry: entry.relative.clone(),
+                });
+            }
+            if metadata.file_type().is_dir() {
+                fs::remove_dir_all(&destination)
+                    .map_err(|error| ArchiveError::io(&destination, error))?;
+            } else {
+                fs::remove_file(&destination)
+                    .map_err(|error| ArchiveError::io(&destination, error))?;
+            }
+            InstallOutcome::Replaced
+        }
+    };
+
+    match &entry.kind {
+        SourceKind::Directory => {
+            fs::create_dir(&destination).map_err(|error| ArchiveError::io(&destination, error))?;
+            created_dirs.push((destination, entry.mode));
+        }
+        SourceKind::File => {
+            let mut input = File::open(&entry.absolute)
+                .map_err(|error| ArchiveError::io(&entry.absolute, error))?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&destination)
+                .map_err(|error| ArchiveError::io(&destination, error))?;
+            io::copy(&mut input, &mut output)
+                .map_err(|error| ArchiveError::io(&destination, error))?;
+            output
+                .sync_all()
+                .map_err(|error| ArchiveError::io(&destination, error))?;
+            drop(output);
+            fs::set_permissions(&destination, fs::Permissions::from_mode(entry.mode))
+                .map_err(|error| ArchiveError::io(&destination, error))?;
+        }
+        SourceKind::Symlink(target) => {
+            std::os::unix::fs::symlink(target, &destination)
+                .map_err(|error| ArchiveError::io(&destination, error))?;
+        }
+    }
+    Ok(outcome)
 }
 
 fn destination_parent(archive_path: &Path) -> &Path {

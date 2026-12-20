@@ -1331,3 +1331,63 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   bez přepisu i s přepisem, chybu zápisu se zachováním původního archivu a
   úklidem, prázdné adresáře a prázdný zdroj, neplatné volby/formáty, absenci
   RAR tvorby, šifrovaný ZIP/7z a chybějící/selhávající `7z`.
+
+## ADR-040 — Přidání do archivu bezpečným přebalením
+
+- **Datum:** 2026-12-20
+- **Stav:** přijato
+- **Kontext:** E5-T04 (funkce 103) vyžaduje přidání položek do
+  podporovaných zapisovatelných archivů bez přímé úpravy existujícího
+  archivu. Bylo potřeba definovat podporované formáty, kolizní chování,
+  zachování původních položek a atomickou náhradu se zachováním dat při
+  chybě.
+- **Rozhodnutí:**
+  - Nové API `add_to_archive(archive_path, sources, &AddOptions)` je
+    v `create.rs` a exportuje se z `lib.rs`. `AddOptions` nese
+    `compression_level` (0–9), `preserve_symlinks`, `replace_existing`,
+    `read_only` a `limits` (`ArchiveLimits`). `AddReport` vrací počty
+    `added`, `skipped` a `replaced`.
+  - Zapisovatelné jsou pouze formáty, které umí i tvorba: TAR, TAR.GZ, ZIP
+    a 7z. TAR.XZ a RAR jsou pro přidání odmítnuty `UnsupportedFormat`
+    (read-only formáty), neznámý obsah selže už v `detect_format`.
+  - Existující archiv se nikdy neupravuje přímo. V cílové složce se vytvoří
+    dočasný adresář (`.rcommander-tmp-...`, mode 0700, `Drop` úklid), do
+    `staging` se bezpečně extrahuje celý původní archiv se zapnutými limity,
+    `preserve_symlinks` a `include_hidden`, takže se zachovají všechny
+    původní položky včetně skrytých souborů, prázdných adresářů a bezpečných
+    symlinků.
+  - Nové zdroje (soubory, adresáře nebo symlinky) se pojmenují podle svého
+    `file_name` a deterministicky se projdou bez následování symlinků;
+    speciální soubory jsou `UnsupportedEntry`, nebezpečné symlinky se při
+    `preserve_symlinks` odmítnou stejnou validací jako při čtení. Zdrojové
+    symlinky se při `preserve_symlinks = false` přeskočí a započítají do
+    `skipped`; původní symlinky v archivu se vždy zachovají.
+  - Kolize přesné cesty s existující položkou (soubor vs. soubor/adresář,
+    adresář vs. soubor/symlink) vrací `EntryCollision` a archiv nemění.
+    S `replace_existing = true` se existující položka bezpečně nahradí
+    (adresář se odstraní rekurzivně, soubor/symlink `remove_file`).
+    Sloučení nového adresáře s existujícím adresářem je povoleno bez
+    `replace_existing`; jeho obsah se přidá po jednotlivých položkách.
+    Duplicitní cesty mezi novými zdroji jsou také `EntryCollision`.
+  - Z staging se vytvoří nový archiv do dočasné cesty uvnitř téhož
+    dočasného adresáře. Před náhradou se ověří `detect_format` (musí
+    odpovídat původnímu formátu) a `archive_entries` (všechny položky
+    projdou validací a limity), obnoví se oprávnění původního archivu,
+    soubor se `sync_all` a teprve potom se atomicky nahradí původní archiv
+    pomocí `rename` ve stejné složce. Při jakékoli chybě se dočasný adresář
+    uklidí a původní archiv zůstane byte-for-byte nedotčený.
+  - Přidání funguje i pro prázdný seznam zdrojů jako bezpečný no-op;
+    `read_only` a neplatná úroveň komprese se odmítnou před přístupem
+    k archivu. Hesla pro šifrované archivy přidá E5-T05.
+- **Důsledky:** Přidání vyžaduje dočasný prostor v cílové složce a pro
+  velké archivy je pomalejší než přímá úprava, ale zachovává původní data
+  při chybě a neumožňuje traversal ani nebezpečné symlinky. 7z přidání
+  vyžaduje nainstalovaný `7z`.
+- **Ověření:** `cargo test -p rcommander-archive` (12 unit + 5 add + 8
+  create + 14 extract + 8 read integračních testů) pokrývá přidání
+  souboru/adresáře pro TAR/TAR.GZ/ZIP/7z, zachování původních položek
+  včetně skrytých/prázdných/symlinků, symlink volby a odmítnutí
+  escapujícího symlinku, kolizi s `replace_existing` i bez něj, sloučení
+  adresářů, chybu při přebalení (nečitelný zdroj) s nezměněným archivem a
+  úklidem, read-only/neplatnou kompresi, TAR.XZ/RAR/neznámý obsah,
+  chybějící archiv a archiv-adresář.
