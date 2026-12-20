@@ -1,15 +1,20 @@
 [package]
 name = "rcommander-archive"
 description = "Archive browsing and safe extraction for rcommander."
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
 rcommander-core = { path = "../core" }
+tar = "0.4.20"
 thiserror = { workspace = true }
+zip = "9.10.0"
 
-[dependencies.tar]
-version = "0.4.20"
-
-[dependencies.zip]
-version = "9.10.0"
+[dev-dependencies]
+tempfile.workspace = true

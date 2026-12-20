@@ -736,8 +736,11 @@ dependencies = [
 name = "rcommander-archive"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "lzma-rust2",
  "rcommander-core",
  "tar",
+ "tempfile",
  "thiserror",
  "zip",
 ]

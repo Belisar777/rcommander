@@ -7,12 +7,15 @@ are never written to, renamed or deleted.
 | File | Purpose |
 |---|---|
 | `sample.txt` | Known small text file for copy/read/preview tests. |
+| `archives/sample.{zip,tar,tar.gz,tar.xz,7z,rar}` | Valid archive in every stage 5 read format: `top.txt` ("hello\n"), `sub/b.txt` ("world!\n"), empty directory `empty`, internal symlink `link.txt -> top.txt`. |
+| `archives/empty.{zip,tar,tar.gz,tar.xz,7z,rar}` | Valid archive with no entries. |
+| `archives/traversal.{zip,tar,tar.gz,tar.xz,7z,rar}` | Unsafe archive containing a single `../../escape` entry. |
+| `archives/absolute.{zip,tar,tar.gz,tar.xz,rar}` | Unsafe archive containing a single absolute `/etc/passwd` entry (7z absolute paths are covered by parser unit tests). |
+| `archives/symlink-escape.{zip,tar,tar.gz,tar.xz,7z,rar}` | Unsafe archive containing symlink `link -> ../../escape`. |
+| `archives/generate.py` | Deterministic generator for the archive fixtures above (Python 3 + `7z`). |
 
 Planned fixtures for later stages (do not add before the owning stage):
 
-- stage 3: names with diacritics and spaces for the rename preview tests;
-- stage 5: ZIP, TAR, TAR.GZ, TAR.XZ, 7z and RAR archives, including one with a
-  `../../escape` entry for the path traversal test;
 - stage 6: local FTP/SFTP/SMB test server configuration, never real servers.
 
 Rules:

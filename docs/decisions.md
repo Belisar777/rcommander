@@ -1175,3 +1175,53 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření:** `cargo fmt --all -- --check`, `cargo check --workspace
   --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace` (703 testů) a `cargo build --release` prošly.
+
+## ADR-037 — Archivy: TAR.GZ/TAR.XZ nativně, 7z/RAR přes externí nástroje
+
+- **Datum:** 2026-12-20
+- **Stav:** přijato
+- **Kontext:** Etapa 5 vyžaduje čtení ZIP (090), TAR (091), TAR.GZ (092),
+  TAR.XZ (093), 7z (095) a RAR (096, jen čtení a extrakce), detekci formátu
+  podle obsahu (107) a bezpečný model položek. Prototyp uměl jen TAR/ZIP,
+  měl stub `archive_walk`, chyběl mu limit celkových dat, symlinková ochrana
+  a obsahoval zakázané `create_rar_archive()` a `CreateFormat::Rar`.
+- **Rozhodnutí:**
+  - Do `rcommander-archive` byly přidány přímé závislosti `flate2` 1.1
+    (MIT OR Apache-2.0, `default-features = false`, featury `zlib-rs` pro
+    gzip dekodér) a `lzma-rust2` 0.26 (Apache-2.0,
+    `default-features = false`, featury `std` a `xz`) pro nativní čtení
+    TAR.GZ a TAR.XZ. Obě už byly v `Cargo.lock` jako tranzitivní závislosti
+    `zip`, takže nepřibyly žádné nové crates ani TAR.ZST (094 je zakázáno).
+  - ZIP/TAR/TAR.GZ/TAR.XZ se čtou nativně; 7z a RAR výhradně přes ověřené
+    externí programy `7z` (`7z l -slt -ba --`) a `unrar`
+    (`unrar lt -p- --`) spouštěné jako program + argumenty bez shellu a se
+    zavřeným stdin. Cíle symlinků 7z se čtou přes `7z x -so --` s limitem
+    4096 bajtů. Chybějící program vrací `ExternalProgramNotFound`, selhání
+    `ExternalProgramFailed`. Dostupnost se ověřuje platnými invocationy
+    `7z i` a `unrar -?`.
+  - Detekce formátu (`detect_format`) vychází z magic bytes bez ohledu na
+    příponu: ZIP (`PK`), 7z, RAR4/RAR5, gzip/xz obalující TAR (dekomprimuje
+    se jen prvních 1024 bajtů), TAR (`ustar` na offsetu 257 nebo prázdné
+    nulové bloky). Neznámý obsah vrací `UnsupportedFormat`.
+  - `archive_entries` a `archive_walk` nejprve validují všechny položky
+    a limity (`max_items`, `max_total_bytes`, `max_archive_size`, 0 =
+    bez limitu), teprve potom je řadí podle bajtů cesty a předávají
+    visitoru; `WalkControl::Stop` průchod zastaví. Položky `../`, absolutní
+    cesty, NUL v názvu, nepodporované typy a symlinky mířící mimo kořen
+    archivu jsou odmítnuty. Kořenové položky `./` se nevrací.
+  - RAR je jen pro čtení/extrakci: `create_rar_archive()` a
+    `CreateFormat::Rar` byly z kódu odstraněny.
+  - Fixture archivy všech šesti formátů (validní, prázdný, traversal,
+    absolutní cesta, escapující symlink) jsou v `tests/fixtures/archives/`
+    a generuje je deterministicky `generate.py` (Python 3 + `7z`).
+- **Důsledky:** Testy 7z/RAR vyžadují nainstalovaný `7z`/`unrar`; pokud
+  nástroj v prostředí chybí, integrační test vypíše srozumitelné hlášení
+  a daný formát přeskočí. Offline jednotkové testy používají falešné skripty
+  a chybějící cestu, takže chybějící program je ověřen i bez nástrojů.
+  Externí nástroje nejsou potřeba pro detekci formátu ani pro nativní
+  ZIP/TAR/TAR.GZ/TAR.XZ.
+- **Ověření:** `cargo test -p rcommander-archive` (6 unit + 8 integračních
+  testů) pokrývá detekci podle magic bytes, deterministický průchod všech
+  šesti formátů, prázdné archivy, `WalkControl::Stop`, `../../escape`,
+  absolutní cesty, escapující symlinky, všechny tři limity, chybějící
+  programy a validitu dostupnostních argumentů.

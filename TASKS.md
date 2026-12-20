@@ -816,10 +816,11 @@ a regresně ověřena v E4-T07/T08. Všechny úkoly E4-T01 až E4-T08 jsou
 Funkční rozsah: 090–093, 095–096, 099–103, 105–107 (`SPEC.md` §3.5 a §8).
 Funkce 094 (TAR.ZST), 097 (DEB), 098 (RPM) a 104 (mazání z archivů) jsou
 **Neimplementovat**. RAR (096) je jen čtení a extrakce, nikoli tvorba.
-Poznámka k auditu 2026-12-19: v `crates/archive` existuje rozpracovaný
+Poznámka k auditu 2026-12-19: v `crates/archive` existoval rozpracovaný
 prototyp (naivní TAR/ZIP extrakce, stub `archive_walk`, neúplné vytváření
-TARu, nebezpečné či chybějící kontroly, žádné testy). Tento prototyp není
-hotová etapa 5 a musí být před dokončením přezkoumán, opraven nebo nahrazen.
+TARu, nebezpečné či chybějící kontroly, žádné testy). E5-T01 byl 2026-12-20
+nahrazen bezpečným read-only čtením a detekcí formátu; prototyp extrakce a
+tvorby zbývá dokončit v E5-T02 a E5-T03.
 
 ### E5-T01 — Bezpečné čtení archivů a detekce formátu
 
@@ -844,7 +845,10 @@ hotová etapa 5 a musí být před dokončením přezkoumán, opraven nebo nahra
   - testy s fixture archivy všech podporovaných formátů pokryjí validní
     obsah, prázdný archiv, traversal `../../escape`, symlinky, limity a
     chybějící programy.
-- Stav: **IN_PROGRESS** (pouze rozpracovaný prototyp bez testů).
+- Stav: **DONE** (2026-12-20). Implementováno v `crates/archive/src/walk.rs`
+  (+ úklid `error.rs`, `extract.rs`, `zip.rs`, `create.rs`, `lib.rs`),
+  fixture archivy v `tests/fixtures/archives/`; 6 unit + 8 integračních
+  testů v `rcommander-archive` prošlo. ADR-037.
 
 ### E5-T02 — Bezpečná extrakce vybraných položek
 

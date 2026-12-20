@@ -1,7 +1,8 @@
 //! Creation of new archives.
 //!
-//! Currently supports creating TAR archives. Other formats (ZIP, 7z, RAR)
-//! can be invoked via external programs.
+//! TAR creation is native; other writable formats (ZIP, TAR.GZ, 7z) are
+//! implemented in stage 5 tasks. RAR creation is intentionally not supported
+//! (feature 096 is read/extract only).
 
 use std::path::Path;
 
@@ -12,12 +13,10 @@ use crate::error::{ArchiveError, Result};
 pub enum CreateFormat {
     /// TAR archive.
     Tar,
-    /// ZIP archive (not implemented; use external `zip` command).
+    /// ZIP archive (implemented in stage 5).
     Zip,
-    /// 7z archive (not implemented; use external `7z` command).
+    /// 7z archive (implemented in stage 5 using external `7z`).
     SevenZ,
-    /// RAR archive (not implemented; use external `unrar` command).
-    Rar,
 }
 
 /// Options for archive creation.

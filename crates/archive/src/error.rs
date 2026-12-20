@@ -11,42 +11,117 @@ pub enum ArchiveError {
     /// A filesystem operation failed for a specific path.
     #[error("I/O error at {path}: {source}")]
     Io {
+        /// Path that caused the error.
         path: PathBuf,
+        /// Underlying I/O error.
         #[source]
         source: io::Error,
     },
 
     /// The archive format is not supported.
     #[error("unsupported archive format: {format}")]
-    UnsupportedFormat { format: String },
+    UnsupportedFormat {
+        /// Human-readable description of the unsupported content.
+        format: String,
+    },
 
     /// Path traversal attempt detected.
     #[error("path traversal detected: {path}")]
-    PathTraversal { path: PathBuf },
+    PathTraversal {
+        /// Unsafe path stored in the archive.
+        path: PathBuf,
+    },
+
+    /// An absolute path was found in an archive.
+    #[error("absolute path is not allowed in archive: {path}")]
+    AbsolutePath {
+        /// Unsafe absolute path stored in the archive.
+        path: PathBuf,
+    },
+
+    /// An archive entry name is invalid.
+    #[error("invalid archive entry name {path}: {reason}")]
+    InvalidEntryName {
+        /// Entry name or a best-effort display form.
+        path: PathBuf,
+        /// Why the name was rejected.
+        reason: String,
+    },
+
+    /// An archive entry has an unsupported type.
+    #[error("unsupported archive entry {path}: {kind}")]
+    UnsupportedEntry {
+        /// Entry path.
+        path: PathBuf,
+        /// Description of the entry type.
+        kind: String,
+    },
+
+    /// A symbolic link in the archive points outside the archive root or is malformed.
+    #[error("unsafe symbolic link in archive {path} -> {target}")]
+    UnsafeSymlink {
+        /// Path of the symbolic link entry.
+        path: PathBuf,
+        /// Unsafe or malformed link target.
+        target: PathBuf,
+    },
 
     /// The archive could not be read or is corrupted.
-    #[error("cannot read archive: {message}")]
-    ReadError { message: String },
+    #[error("cannot read archive {path}: {message}")]
+    ReadError {
+        /// Archive path being processed.
+        path: PathBuf,
+        /// Description of the read failure.
+        message: String,
+    },
 
     /// The archive creation failed.
     #[error("cannot create archive: {message}")]
-    CreationError { message: String },
+    CreationError {
+        /// Description of the creation failure.
+        message: String,
+    },
 
     /// An extracted or created item would exceed configured limits.
     #[error("limit exceeded: {message}")]
-    LimitError { message: String },
+    LimitError {
+        /// Description of the exceeded limit.
+        message: String,
+    },
 
-    /// External program not found
+    /// External program not found.
     #[error("external program not found: {program}")]
-    ExternalProgramNotFound { program: String },
+    ExternalProgramNotFound {
+        /// Program name or path that could not be executed.
+        program: String,
+    },
 
-    /// External program extraction failed
+    /// External program listing or inspection failed.
+    #[error("external program failed: {program}: {message}")]
+    ExternalProgramFailed {
+        /// Program that failed.
+        program: String,
+        /// Captured error output and exit status.
+        message: String,
+    },
+
+    /// External program extraction failed.
     #[error("external program extraction failed: {program}: {message}")]
-    ExtractionFailed { program: String, message: String },
+    ExtractionFailed {
+        /// Program that failed.
+        program: String,
+        /// Description of the failure.
+        message: String,
+    },
 
-    /// External program creation failed
+    /// External program creation failed.
     #[error("external program creation failed: {program}: {message}")]
-    CreationFailed { program: String, message: String },
+    CreationFailed {
+        /// Program that failed.
+        program: String,
+        /// Description of the failure.
+        message: String,
+    },
 }
 
 impl ArchiveError {
@@ -56,6 +131,15 @@ impl ArchiveError {
         Self::Io {
             path: path.into(),
             source,
+        }
+    }
+
+    /// Creates a read error with an exact archive path.
+    #[must_use]
+    pub fn read(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
+        Self::ReadError {
+            path: path.into(),
+            message: message.into(),
         }
     }
 }
