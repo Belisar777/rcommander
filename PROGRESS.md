@@ -2,19 +2,21 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 4 — Vyhledávání a metadata (dle `SPEC.md` kapitoly 8) — **DONE**.
-- **Poslední ověřené hotové úkoly:** E4-T01 až E4-T08 (kompletní etapa 4:
-  vyhledávací engine, duplicity/analýzy, prostor a velikosti na pozadí,
-  porovnání, náhledy a kódování, TUI dialog a virtuální panel, rychlý náhled,
-  akceptační testy, dokumentace).
-- **Rozpracovaný úkol:** žádný. Čeká se na schválení pokračování do etapy 5.
+- **Etapa:** 5 — Archivy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
+- **Poslední ověřený hotový úkol:** E4-T08 — Akceptační scénáře, dokumentace
+  a regresní ověření; etapa 4 je **DONE** (E4-T01 až E4-T08).
+- **Rozpracovaný úkol:** E5-T01 — Bezpečné čtení archivů a detekce formátu
+  (`IN_PROGRESS`, pouze rozpracovaný prototyp bez testů).
+- **Další úkoly etapy:** E5-T02 až E5-T07 jsou `TODO`.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
-  se úkoly plní průběžně. Po dokončení etapy 4 se zastaví a vyžádá schválení
-  etapy 5.
+  se úkoly plní průběžně. Po dokončení etapy 5 se zastaví a vyžádá schválení
+  etapy 6.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
-  se skutečným stavem kódu; falešné `DONE` a vymyšlené E4/E5/E6 sekce byly
-  odstraněny. `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt
-  bez zužování.
+  se skutečným stavem kódu (falešné `DONE` a vymyšlené E4/E5/E6 sekce byly
+  odstraněny) a 2026-12-20 znovu sjednoceny: aktuální etapa je 5, E5-T01 je
+  `IN_PROGRESS`, E5-T02 až E5-T07 jsou `TODO`; etapa 6 ani další etapy
+  nejsou implementované. `SPEC.md` zůstává jediný zdroj pravdy a rozsah je
+  celý produkt bez zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -99,25 +101,34 @@
   filtrů, limity (výchozí 64 KiB/200 řádků náhledu, 10 000 výsledků,
   8192 bajtů binární sonda), volitelné `rg`/`fd`, kódování a virtuální panel.
 
-### Etapa 5 — Archivy (prototyp, NEHOTOVO)
+### Etapa 5 — Archivy (IN_PROGRESS)
 
-- V `crates/archive` je z dřívějška rozpracovaný prototyp: naivní TAR/ZIP
-  extrakce, stub `archive_walk`, neúplné vytváření TARu, chybějící limity,
-  symlink ochrany, formáty TAR.GZ/TAR.XZ, hesla, detekce formátu a TUI
-  integrace. `create_rar_archive()` vytváří RAR, což odporuje `SPEC.md` 096.
-- Žádné testy v `rcommander-archive`; při `cargo check` 23 varování.
-- Prototyp není považován za hotovou etapu 5; bude přezkoumán/opraven
-  v etapě 5 podle skutečného `SPEC.md`.
+- **E5-T01** — Bezpečné čtení archivů a detekce formátu (090–093, 095, 096,
+  107): `IN_PROGRESS`. V `crates/archive` existuje pouze prototyp z dřívějška:
+  naivní TAR/ZIP extrakce, stub `archive_walk`, neúplné vytváření TARu,
+  chybějící limity, symlink ochrany, formáty TAR.GZ/TAR.XZ, hesla, detekce
+  formátu podle obsahu a TUI integrace. `create_rar_archive()` vytváří RAR,
+  což odporuje `SPEC.md` 096. Prototyp nemá žádné testy (0 testů v
+  `rcommander-archive`), ale po úklidu varování kompiluje a prochází
+  `clippy -D warnings`.
+- **E5-T02 až E5-T07**: `TODO` — bez implementace a testů (bezpečná extrakce,
+  tvorba ZIP/TAR.GZ/7z, přidání přebalením, integrita a hesla, TUI integrace,
+  fixtures/dokumentace).
+- Prototyp není považován za hotovou etapu 5; musí být přezkoumán, opraven
+  nebo nahrazen podle `SPEC.md`.
 
-### Etapy 6–9
+### Etapy 6–9 (TODO)
 
-- Nezačato. `crates/fs-remote` je prázdný; chybí vzdálené backends, fronty,
-  synchronizace, read-only vynucení, shell integrace, Git status, sudo/polkit,
-  relace, výkonové ověření a finální dokumentace.
+- Nezačato. `crates/fs-remote` je jen 5řádkový skelet bez backendů a bez
+  testů (FTP/FTPS/SFTP/SMB nejsou implementované); chybí vzdálené backends,
+  fronty, synchronizace, read-only vynucení, shell integrace, Git status,
+  sudo/polkit, relace, výkonové ověření a finální dokumentace.
 
 ## 3. Rozpracováno
 
-- Žádný aktivní úkol mimo přípravu etapy 4.
+- **E5-T01** — pouze prototyp v `crates/archive/src/{walk,extract,zip,create}.rs`;
+  chybí skutečný `archive_walk`, detekce formátu podle magic bytes, TAR.GZ a
+  TAR.XZ, limity, ochrana symlinků, odstranění `create_rar_archive()` a testy.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -127,14 +138,16 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-19, po dokončení E4-T08.
+bez `rustup`). Datum: 2026-12-20, po sjednocení dokumentace a opravě flaky
+testu `tools::tests` v `rcommander-search` (serializace skriptových testů proti
+`ETXTBSY` při paralelním `fork`/`exec`; 10 opakovaných běhů `tools::tests` OK).
 
 | Příkaz | Výsledek |
 |---|---|
-| `cargo fmt --all -- --check` | **Prošlo** po doplnění `rustfmt`/`cargo-fmt` (kód srovnán `cargo fmt --all`). |
+| `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
-| `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování** (opravy: `let_and_return` v `search/compare.rs`, `manual_range_contains` a `large_enum_variant` v `tui`, úklid varování prototypu `archive`). |
-| `cargo test --workspace` | **Prošlo: 703 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 26, `fs-local` 27, `rename` 76, ostatní beze změny). |
+| `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
+| `cargo test --workspace` | **Prošlo: 703 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 0, `fs-remote` 0). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -153,9 +166,12 @@ prošly. `SearchRequest::Search.options` je kvůli `large_enum_variant` boxovan�
   se musí přezkoumat/opravit v etapě 5.
 - **Etapa 4:** hotové E4-T01 až E4-T08; fmt, check, clippy, testy i release
   build procházejí.
-- **Etapy 5–9:** neimplementováno; žádné falešné `DONE`. Etapa 5 (archivy)
-  vyžaduje před dokončením opravu nebo nahrazení prototypu v `crates/archive`
-  a odstranění `create_rar_archive()` v rozporu se `SPEC.md` 096.
+- **Etapa 5:** `IN_PROGRESS` — pouze prototyp v `crates/archive` bez testů;
+  musí být přezkoumán/opraven nebo nahrazen podle `SPEC.md` a
+  `create_rar_archive()` odstraněno (096 jen čtení/extrakce).
+- **Etapa 6:** `TODO` — `crates/fs-remote` je prázdný 5řádkový skelet (0 testů),
+  žádné FTP/FTPS/SFTP/SMB adaptéry.
+- **Etapy 7–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool` a nově
   `rg`, `fd`/`fdfind`, `7z`/`7zz`, `unrar`/`unrar-free`; chybí `rar` (tvorba
@@ -163,7 +179,7 @@ prošly. `SearchRequest::Search.options` je kvůli `large_enum_variant` boxovan�
 
 ## 6. Technická rozhodnutí
 
-- Rozhodnutí etap 0–4: `docs/decisions.md` (ADR-001 až ADR-035).
+- Rozhodnutí etap 0–4: `docs/decisions.md` (ADR-001 až ADR-036).
 - Etapa 4 navazuje na ADR-033 (search engine a volitelné `rg`/`fd`) a
   ADR-035 (rychlý náhled a velikosti adresářů v TUI na pozadí).
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
@@ -171,15 +187,14 @@ prošly. `SearchRequest::Search.options` je kvůli `large_enum_variant` boxovan�
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
   pro etapu 4 se předpokládá využití stávajícího `regex`, `rustix`,
   `unicode-normalization` a standardní knihovny bez nové crate, pokud
-  nevznikne konkrétní potřeba.
+  nevznikne konkrétní potřeba. Pro etapu 5 dosud nebylo přijato nové ADR.
 
 ## 7. Další konkrétní krok
 
-- **Zastavit a vyžádat od uživatele schválení pokračování do etapy 5
-  (Archivy).** Bez výslovného pokynu nezačínat etapu 5.
-- Po schválení nejprve provést audit a opravu prototypu v `crates/archive`
-  (E5-T01: bezpečný read-only walk, traversal/symlink limity, detekce formátu,
-  odebrání `create_rar_archive()` dle `SPEC.md` 096) a teprve poté další
-  úkoly E5.
-- Pokud bude doplněn toolchain (`rustfmt`/`clippy`), znovu spustit
-  `cargo fmt --all -- --check` a `cargo clippy --workspace --all-targets -- -D warnings`.
+- Pokračovat v **E5-T01**: implementovat bezpečný read-only walk pro ZIP,
+  TAR, TAR.GZ, TAR.XZ, 7z a RAR, detekci formátu podle magic bytes, sjednotit
+  typy, opravit kontrolu dostupnosti `7z`/`unrar`, odstranit
+  `create_rar_archive()` dle `SPEC.md` 096 a přidat testy/fixtures.
+- Poté postupně E5-T02 až E5-T07; po dokončení celé etapy 5 spustit všechny
+  povinné kontroly (`fmt`, `check`, `clippy -D warnings`, `test`, `release`)
+  a zastavit se s žádostí o schválení etapy 6.

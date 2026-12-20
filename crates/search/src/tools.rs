@@ -285,11 +285,24 @@ fn process_candidates(
 mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Mutex, MutexGuard};
 
     use tempfile::TempDir;
 
     use super::*;
     use crate::query::{RegexTarget, SearchQuery};
+
+    // Script tests run in parallel and fork child processes. A child forked
+    // by another test can briefly inherit a writable descriptor of a script
+    // being created here, which makes exec fail with ETXTBSY. Serializing
+    // script creation and process spawning avoids that test-only race.
+    static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+    fn spawn_lock() -> MutexGuard<'static, ()> {
+        SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn write_file(root: &Path, relative: &str, contents: &[u8]) -> PathBuf {
         let path = root.join(relative);
@@ -321,6 +334,7 @@ mod tests {
 
     #[test]
     fn disabled_tools_use_the_internal_engine() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         write_file(temp.path(), "a.txt", b"needle");
         write_file(temp.path(), "b.txt", b"other");
@@ -337,6 +351,7 @@ mod tests {
 
     #[test]
     fn fake_fd_receives_direct_arguments_and_candidates_are_postfiltered() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         let matching = write_file(temp.path(), "report-01.txt", b"x");
         let nested = write_file(temp.path(), "sub/report-02.txt", b"x");
@@ -384,6 +399,7 @@ mod tests {
 
     #[test]
     fn fake_ripgrep_localizes_lines_and_validates_pattern_flags() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         let matched = write_file(
             temp.path(),
@@ -432,6 +448,7 @@ mod tests {
 
     #[test]
     fn ripgrep_content_regex_does_not_force_fixed_strings() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         let matched = write_file(temp.path(), "data.txt", b"id=42\n");
         let log = temp.path().join("rg-regex.log");
@@ -458,6 +475,7 @@ mod tests {
 
     #[test]
     fn missing_or_failing_tools_return_explicit_errors() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         write_file(temp.path(), "a.txt", b"needle");
 
@@ -483,6 +501,7 @@ mod tests {
 
     #[test]
     fn ripgrep_exit_one_means_no_matches() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         write_file(temp.path(), "a.txt", b"x");
         let script = write_script(temp.path(), "rg-no-match", "exit 1");
@@ -496,6 +515,7 @@ mod tests {
 
     #[test]
     fn content_queries_do_not_invoke_fd_and_use_internal_engine() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         write_file(temp.path(), "a.txt", b"needle");
         let log = temp.path().join("fd-should-not-run.log");
@@ -516,6 +536,7 @@ mod tests {
 
     #[test]
     fn paths_with_spaces_survive_nul_separated_output() {
+        let _guard = spawn_lock();
         let temp = TempDir::new().expect("tempdir");
         let path = write_file(temp.path(), "name with spaces.txt", b"x");
         let script = write_script(

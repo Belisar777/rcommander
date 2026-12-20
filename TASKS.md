@@ -317,7 +317,7 @@ označená jako **Neimplementovat** (ADR-022).
 Všechny úkoly etapy 1 (E1-T01…E1-T09) jsou **DONE**; etapa 1 je uzavřená.
 Etapa 2 nezačíná bez dalšího pokynu uživatele.
 
-## Etapa 2 — Lokální soubory
+## Etapa 2 — Lokální soubory (DONE)
 
 Rozsah dle `SPEC.md` §8: 023–027, 030, 032–044, 049–050, 132, 202. Etapa
 začíná backendem a výpisem adresáře, teprve potom přibývají zápisy. Každá
@@ -547,7 +547,7 @@ Po dokončení E2-T13 proběhne regresní ověření etap 0–2, aktualizace
 `PROGRESS.md`, `docs/architecture.md` a release build. Etapa 3 nezačne bez
 výslovného schválení.
 
-## Etapa 3 — Přejmenování
+## Etapa 3 — Přejmenování (DONE)
 
 Funkční rozsah: 051–057, 059–065, 070–072 (`SPEC.md` §3.3, §6, §7 scénář 4).
 Funkce 058 (regex v přejmenování) ani 066–069 se neimplementují.
@@ -811,7 +811,7 @@ a regresně ověřena v E4-T07/T08. Všechny úkoly E4-T01 až E4-T08 jsou
   --workspace` (703 testů) a `cargo build --release` prošly (rustfmt/clippy
   doplněny lokálně do `~/.local/bin`, viz `PROGRESS.md`).
 
-## Etapa 5 — Archivy
+## Etapa 5 — Archivy (IN_PROGRESS)
 
 Funkční rozsah: 090–093, 095–096, 099–103, 105–107 (`SPEC.md` §3.5 a §8).
 Funkce 094 (TAR.ZST), 097 (DEB), 098 (RPM) a 104 (mazání z archivů) jsou
@@ -957,7 +957,7 @@ hotová etapa 5 a musí být před dokončením přezkoumán, opraven nebo nahra
     `cargo test --workspace` a `cargo build --release` projdou.
 - Stav: **TODO**.
 
-## Etapa 6 — Vzdálené systémy
+## Etapa 6 — Vzdálené systémy (TODO)
 
 Funkční rozsah: 108–110, 112–113, 120–124, 128–129 (`SPEC.md` §3.6 a §8).
 Funkce 111 (SCP), 114–119 jsou **Neimplementovat**. Fronta přenosů 125–126
@@ -1076,7 +1076,7 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
     a popsané (včetně podmínek prostředí, pokud nejsou dostupné).
 - Stav: **TODO**.
 
-## Etapa 7 — Fronty a synchronizace
+## Etapa 7 — Fronty a synchronizace (TODO)
 
 Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 §3.9, §3.10 a §8). Funkce 191 (obousměrná synchronizace) je
@@ -1189,7 +1189,7 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   - povinné kontroly projdou.
 - Stav: **TODO**.
 
-## Etapa 8 — Linux integrace
+## Etapa 8 — Linux integrace (TODO)
 
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
@@ -1330,7 +1330,7 @@ jsou **Neimplementovat**.
   - povinné kontroly projdou.
 - Stav: **TODO**.
 
-## Etapa 9 — Stabilizace
+## Etapa 9 — Stabilizace (TODO)
 
 Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
 (`SPEC.md` §3.10, §7, §8, §9 a §10).
