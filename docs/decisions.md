@@ -1280,3 +1280,54 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   chybě, symlinky v cíli, skryté položky, hluboké cesty, prázdné adresáře,
   read-only režim, read-only cílový adresář a chybějící/selhávající externí
   nástroj.
+
+## ADR-039 — Tvorba archivů: nativní TAR/TAR.GZ/ZIP a externí 7z
+
+- **Datum:** 2026-12-20
+- **Stav:** přijato
+- **Kontext:** E5-T03 vyžaduje vytváření nových archivů (099 ZIP, 100 TAR.GZ,
+  101 7z) s volbou komprese, bez přepisu existujícího archivu bez potvrzení
+  a s podporou hesla, pokud jej formát/backend umí (106). Původní `create.rs`
+  byl jen jednoduchý TAR prototyp bez dočasného souboru, bez atomické
+  instalace, bez symlinků a bez 7z. RAR se podle 096 jen čte a extrahuje,
+  nesmí se vytvářet.
+- **Rozhodnutí:**
+  - TAR, TAR.GZ a ZIP se vytvářejí nativně (`tar` + `flate2::write::GzEncoder`
+    pro TAR.GZ, `zip::ZipWriter` pro ZIP). Volba komprese 0–9 se mapuje na
+    gzip level / ZIP Stored (0) nebo Deflated (1–9) / 7z `-mx=N`. ZIP heslo
+    používá AES-256 (`zip` crate s výchozí featurou `aes-crypto`), TAR a
+    TAR.GZ heslo odmítnou jako `CreationError`.
+  - 7z se vytváří pouze přes ověřený externí program `7z a -t7z -mx=N -y
+    -snl -spd ... -- <temp_archive> <entries>` spouštěný jako program +
+    argumenty bez shellu a se zavřeným stdin. `-snl` vždy zajistí, že se
+    symlinky nefollowují; přeskočené symlinky (`preserve_symlinks = false`)
+    se předávají jako přesné výjimky `-x!<cesta>` (spolu s `-spd` bez
+    wildcard interpretace). Při hesle se předává `-p<heslo>` a `-mhe=on`
+    (šifrují se i hlavičky). Chybějící program je `ExternalProgramNotFound`,
+    selhání `CreationFailed`; `Debug` pro `CreationOptions` heslo redaguje.
+  - Zdrojový adresář se deterministicky projde (seřazeno podle bajtů cesty),
+    speciální soubory se odmítnou `UnsupportedEntry`, symlinky se při
+    `preserve_symlinks` validují stejnou funkcí jako při čtení
+    (`validate_symlink_target`), takže nebezpečný cíl selže ještě před
+    vytvořením archivu.
+  - Archiv se vždy zapisuje do dočasné cesty v cílové složce (společný
+    `temp.rs`: unikátní `.rcommander-tmp-<pid>-<counter>`, soubor `O_EXCL`
+    mode 0600, adresář mode 0700, `Drop` úklid). Po úspěšném dokončení a
+    `sync_all` se bez `overwrite` nainstaluje pevným odkazem bez přepisu
+    (`AlreadyExists` při kolizi), s `overwrite` atomickým `rename`. Při
+    jakékoli chybě zůstane existující cílový archiv nedotčený a dočasná data
+    se uklidí. Existující cílový adresář nebo zdroj, který není adresářem,
+    jsou `CreationError`.
+  - `CreateFormat` obsahuje jen `Tar`, `TarGz`, `Zip` a `SevenZ`; žádná
+    varianta ani funkce pro tvorbu RARu neexistuje.
+- **Důsledky:** Tvorba 7z vyžaduje nainstalovaný `7z`; offline unit testy
+  ověřují chybějící i selhávající program přes falešné skripty a čištění
+  dočasných dat. Testy vytvářejí archivy jen v `tempfile`, nikdy nemění
+  uživatelská data.
+- **Ověření:** `cargo test -p rcommander-archive` (12 unit + 8 create + 14
+  extract + 8 read integračních testů) pokrývá kulatý výlet vytvoření →
+  čtení → extrakce pro TAR/TAR.GZ/ZIP/7z, zachování i přeskočení symlinků
+  (bez jejich následování), odmítnutí nebezpečného symlinku, existující cíl
+  bez přepisu i s přepisem, chybu zápisu se zachováním původního archivu a
+  úklidem, prázdné adresáře a prázdný zdroj, neplatné volby/formáty, absenci
+  RAR tvorby, šifrovaný ZIP/7z a chybějící/selhávající `7z`.

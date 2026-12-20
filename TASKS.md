@@ -891,7 +891,15 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   - vytvoření RARu není dostupné (096 jen čtení/extrakce);
   - testy ověří kulatý výlet vytvoření → přečtení, existující cíl, chybu
     zápisu, prázdný adresář, neplatný formát a chybějící `7z`.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-20). `create.rs` nahrazuje prototyp: nativní TAR,
+  TAR.GZ a ZIP (AES-256 heslo), 7z přes `7z a -snl -spd` s vyloučením
+  přeskočených symlinků (`-x!`) a `-mhe=on` při hesle, vždy bez shellu.
+  Dočasný soubor/adresář v cílové složce (`temp.rs`) + atomická instalace
+  bez přepisu (`hard_link`) nebo s `overwrite` (`rename`); chyba uklidí
+  dočasná data a ponechá původní archiv. Symlinky se zachovají podle
+  `preserve_symlinks` (nebezpečné se odmítnou), prázdné adresáře zůstávají,
+  RAR vytvořit nelze. 8 integračních testů v `tests/create_archives.rs`
+  a 3 unit testy (chybějící/selhávající 7z, redakce hesla v Debug). ADR-039.
 
 ### E5-T04 — Přidání do archivu bezpečným přebalením
 

@@ -14,25 +14,23 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use flate2::read::GzDecoder;
 use lzma_rust2::XzReader;
 
 use crate::error::{ArchiveError, Result};
+use crate::temp::{create_temp_file, create_temp_symlink};
 use crate::walk::{
     ArchiveEntry, ArchiveFormat, ArchiveLimits, archive_entries, detect_format, is_tar_metadata,
     normalize_entry_path, validate_symlink_target,
 };
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Options for archive extraction.
 #[derive(Debug, Clone, Default)]
@@ -422,46 +420,6 @@ fn ensure_safe_directory(target_dir: &Path, relative: &Path) -> Result<bool> {
     Ok(created)
 }
 
-fn temp_candidate(parent: &Path) -> PathBuf {
-    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    parent.join(format!(".rcommander-tmp-{}-{counter}", std::process::id()))
-}
-
-fn create_unique_temp_file(parent: &Path) -> io::Result<(PathBuf, File)> {
-    for _ in 0..1024 {
-        let candidate = temp_candidate(parent);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&candidate)
-        {
-            Ok(file) => return Ok((candidate, file)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "cannot allocate a temporary file name",
-    ))
-}
-
-fn create_temp_symlink(parent: &Path, target: &Path) -> io::Result<PathBuf> {
-    for _ in 0..1024 {
-        let candidate = temp_candidate(parent);
-        match std::os::unix::fs::symlink(target, &candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "cannot allocate a temporary symlink name",
-    ))
-}
-
 #[derive(Debug)]
 enum EntryOutcome {
     Extracted,
@@ -594,8 +552,8 @@ impl TempFileTarget {
                 ),
             )
         })?;
-        let (temp_path, file) = create_unique_temp_file(parent)
-            .map_err(|error| ArchiveError::io(&target_path, error))?;
+        let (temp_path, file) =
+            create_temp_file(parent).map_err(|error| ArchiveError::io(&target_path, error))?;
         Ok(Self {
             target_path,
             temp_path,

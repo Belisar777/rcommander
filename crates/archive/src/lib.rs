@@ -10,10 +10,14 @@
 pub mod create;
 pub mod error;
 pub mod extract;
+mod temp;
 pub mod walk;
 pub mod zip;
 
-pub use create::{CreateFormat, CreationOptions, create_tar_archive};
+pub use create::{
+    CreateFormat, CreationOptions, CreationReport, create_archive, create_seven_z_archive,
+    create_tar_archive, create_tar_gz_archive, create_zip_archive,
+};
 pub use error::ArchiveError;
 pub use extract::{
     ExtractOutcome, ExtractionOptions, ExtractionReport, extract_archive, extract_selected_entries,
