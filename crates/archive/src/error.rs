@@ -57,6 +57,33 @@ pub enum ArchiveError {
         kind: String,
     },
 
+    /// The selected archive entry was not found.
+    #[error("archive entry not found: {path}")]
+    EntryNotFound {
+        /// Requested relative entry path.
+        path: PathBuf,
+    },
+
+    /// An extraction target already exists and overwriting is disabled.
+    #[error("target already exists: {path}")]
+    AlreadyExists {
+        /// Existing target path.
+        path: PathBuf,
+    },
+
+    /// An extraction target path contains an unsafe existing component.
+    #[error("unsafe extraction target {path}: {reason}")]
+    UnsafeTargetPath {
+        /// Unsafe target path.
+        path: PathBuf,
+        /// Why the target path was rejected.
+        reason: String,
+    },
+
+    /// The operation was refused by read-only mode.
+    #[error("operation refused: read-only mode")]
+    ReadOnly,
+
     /// A symbolic link in the archive points outside the archive root or is malformed.
     #[error("unsafe symbolic link in archive {path} -> {target}")]
     UnsafeSymlink {

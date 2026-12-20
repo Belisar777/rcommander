@@ -31,6 +31,8 @@ const PREFIX_BYTES: usize = 1024;
 pub struct ArchiveEntry {
     /// Path relative to the archive root (normalized, forward components).
     pub relative_path: PathBuf,
+    /// Path exactly as stored in the archive (needed by external tools).
+    pub source_path: PathBuf,
     /// Original file name (last component of `relative_path`).
     pub name: OsString,
     /// True when this entry is a directory.
@@ -315,11 +317,7 @@ fn collect_tar<R: Read>(root: &Path, reader: R, collector: &mut Collector<'_>) -
         let entry = entry_result
             .map_err(|error| ArchiveError::read(root, format!("cannot read TAR entry: {error}")))?;
         let entry_type = entry.header().entry_type();
-        if entry_type.is_pax_global_extensions()
-            || entry_type.is_pax_local_extensions()
-            || entry_type.is_gnu_longname()
-            || entry_type.is_gnu_longlink()
-        {
+        if is_tar_metadata(entry_type) {
             continue;
         }
 
@@ -489,9 +487,11 @@ fn finish_7z_record(
             });
         }
         let entry_path = OsStr::from_bytes(&record.path);
-        let args: [&OsStr; 5] = [
+        let args: [&OsStr; 7] = [
             OsStr::new("x"),
             OsStr::new("-so"),
+            OsStr::new("-y"),
+            OsStr::new("-spd"),
             OsStr::new("--"),
             root.as_os_str(),
             entry_path,
@@ -694,8 +694,10 @@ fn make_entry(
         None
     };
 
+    let source_path = PathBuf::from(OsStr::from_bytes(raw_path));
     Ok(Some(ArchiveEntry {
         relative_path,
+        source_path,
         name,
         is_directory: is_dir && !is_symlink,
         is_symlink,
@@ -705,7 +707,7 @@ fn make_entry(
     }))
 }
 
-fn normalize_entry_path(raw: &[u8]) -> Result<Option<PathBuf>> {
+pub(crate) fn normalize_entry_path(raw: &[u8]) -> Result<Option<PathBuf>> {
     if raw.is_empty() {
         return Err(ArchiveError::InvalidEntryName {
             path: PathBuf::new(),
@@ -754,7 +756,7 @@ fn normalize_entry_path(raw: &[u8]) -> Result<Option<PathBuf>> {
     }
 }
 
-fn validate_symlink_target(entry_path: &Path, raw_target: &[u8]) -> Result<PathBuf> {
+pub(crate) fn validate_symlink_target(entry_path: &Path, raw_target: &[u8]) -> Result<PathBuf> {
     let target_path = PathBuf::from(OsStr::from_bytes(raw_target));
     if raw_target.is_empty() || raw_target.contains(&0) {
         return Err(ArchiveError::UnsafeSymlink {
@@ -863,6 +865,13 @@ fn looks_like_tar(bytes: &[u8]) -> bool {
         return true;
     }
     bytes.len() >= 1024 && bytes[..1024].iter().all(|byte| *byte == 0)
+}
+
+pub(crate) fn is_tar_metadata(entry_type: tar::EntryType) -> bool {
+    entry_type.is_pax_global_extensions()
+        || entry_type.is_pax_local_extensions()
+        || entry_type.is_gnu_longname()
+        || entry_type.is_gnu_longlink()
 }
 
 fn is_zip(bytes: &[u8]) -> bool {

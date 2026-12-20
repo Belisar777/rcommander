@@ -819,8 +819,8 @@ Funkce 094 (TAR.ZST), 097 (DEB), 098 (RPM) a 104 (mazání z archivů) jsou
 Poznámka k auditu 2026-12-19: v `crates/archive` existoval rozpracovaný
 prototyp (naivní TAR/ZIP extrakce, stub `archive_walk`, neúplné vytváření
 TARu, nebezpečné či chybějící kontroly, žádné testy). E5-T01 byl 2026-12-20
-nahrazen bezpečným read-only čtením a detekcí formátu; prototyp extrakce a
-tvorby zbývá dokončit v E5-T02 a E5-T03.
+nahrazen bezpečným read-only čtením a detekcí formátu, E5-T02 bezpečnou
+extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
 
 ### E5-T01 — Bezpečné čtení archivů a detekce formátu
 
@@ -868,7 +868,12 @@ tvorby zbývá dokončit v E5-T02 a E5-T03.
   - testy pokryjí ZIP/TAR/TAR.GZ/TAR.XZ/7z/RAR extrakci, `../../escape`,
     absolutní cesty, hluboké cesty, limity, prázdné adresáře, existující cíl
     a režim jen pro čtení (198) na úrovni backendu.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-20). Implementováno v `crates/archive/src/extract.rs`
+  (jednotný bezpečný pipeline, dočasný soubor + atomické dokončení, limity,
+  výběr položek, skryté položky, symlinky, read-only) a `zip.rs` (delegace);
+  `error.rs` doplněn o `AlreadyExists`, `UnsafeTargetPath` a `ReadOnly`.
+  9 unit + 8 integračních testů čtení + 14 integračních testů extrakce
+  v `rcommander-archive` prošlo. ADR-038.
 
 ### E5-T03 — Vytváření ZIP, TAR.GZ a 7z
 

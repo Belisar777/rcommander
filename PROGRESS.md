@@ -3,19 +3,19 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 5 — Archivy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E5-T01 — Bezpečné čtení archivů a detekce
-  formátu (090–093, 095, 096, 107); etapa 4 je **DONE** (E4-T01 až E4-T08).
-- **Rozpracovaný úkol:** žádný; E5-T02 je další `TODO` úkol.
-- **Další úkoly etapy:** E5-T02 až E5-T07 jsou `TODO`.
+- **Poslední ověřený hotový úkol:** E5-T02 — Bezpečná extrakce vybraných
+  položek (090–096, 102, 105, 198); etapa 4 je **DONE** (E4-T01 až E4-T08).
+- **Rozpracovaný úkol:** žádný; E5-T03 je další `TODO` úkol.
+- **Další úkoly etapy:** E5-T03 až E5-T07 jsou `TODO`.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 5 se zastaví a vyžádá schválení
   etapy 6.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
   se skutečným stavem kódu (falešné `DONE` a vymyšlené E4/E5/E6 sekce byly
-  odstraněny), 2026-12-20 znovu sjednoceny a po E5-T01 aktualizovány:
-  aktuální etapa je 5, E5-T01 je `DONE`, E5-T02 až E5-T07 jsou `TODO`;
-  etapa 6 ani další etapy nejsou implementované. `SPEC.md` zůstává jediný
-  zdroj pravdy a rozsah je celý produkt bez zužování.
+  odstraněny), 2026-12-20 znovu sjednoceny a po E5-T01/E5-T02 aktualizovány:
+  aktuální etapa je 5, E5-T01 a E5-T02 jsou `DONE`, E5-T03 až E5-T07 jsou
+  `TODO`; etapa 6 ani další etapy nejsou implementované. `SPEC.md` zůstává
+  jediný zdroj pravdy a rozsah je celý produkt bez zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -120,10 +120,22 @@
   generátor `generate.py`) a 6 unit + 8 integračních testů v
   `rcommander-archive` (včetně falešných skriptů a chybějícího programu).
   ADR-037.
-- **E5-T02 až E5-T07**: `TODO` — bez implementace a testů (bezpečná extrakce,
-  tvorba ZIP/TAR.GZ/7z, přidání přebalením, integrita a hesla, TUI integrace,
-  fixtures/dokumentace). Prototyp extrakce a tvorby v `crates/archive` zatím
-  není nahrazen a není považován za hotovou etapu 5.
+- **E5-T02** — Bezpečná extrakce vybraných položek (090–096, 102, 105, 198):
+  **DONE** (2026-12-20). `crates/archive/src/extract.rs` obsahuje jednotný
+  bezpečný pipeline pro ZIP/TAR/TAR.GZ/TAR.XZ/7z/RAR: validace všech položek
+  a limitů před zápisem, výběr položek, `include_hidden`, `preserve_symlinks`,
+  ochranu proti symlinkům v cíli, dočasný soubor ve stejné složce a atomické
+  dokončení (hard link bez přepisu / rename při `overwrite`), streamovaný
+  limit `max_total_bytes`, režim jen pro čtení (198) a přesné chyby cíle.
+  `zip.rs` deleguje na bezpečný pipeline a `lib.rs` exportuje
+  `extract_selected_entries`, `ExtractionReport` a `ExtractOutcome`. Přidáno
+  14 integračních testů v `crates/archive/tests/extract_archives.rs` a 3 unit
+  testy externího extraktoru (chybějící program, selhání bez částečného
+  souboru, úspěšné streamování). ADR-038.
+- **E5-T03 až E5-T07**: `TODO` — bez implementace a testů (tvorba
+  ZIP/TAR.GZ/7z, přidání přebalením, integrita a hesla, TUI integrace,
+  fixtures/dokumentace). Prototyp tvorby v `create.rs` zatím není nahrazen
+  a není považován za hotovou etapu 5.
 
 ### Etapy 6–9 (TODO)
 
@@ -134,7 +146,7 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E5-T02 je další `TODO` úkol.
+- Žádný úkol není rozpracovaný; E5-T03 je další `TODO` úkol.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -144,15 +156,15 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-20, po dokončení E5-T01 (archivy: bezpečné
-čtení a detekce formátu).
+bez `rustup`). Datum: 2026-12-20, po dokončení E5-T02 (archivy: bezpečné
+čtení, detekce formátu a bezpečná extrakce).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 717 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 6+8 integračních, `fs-remote` 0). |
+| `cargo test --workspace` | **Prošlo: 734 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 9+8+14 integračních, `fs-remote` 0). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -167,12 +179,13 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 - **Prostředí:** `rustfmt`/`clippy`, `rg`, `fd`/`fdfind`, `7z`/`7zz` a
   `unrar`/`unrar-free` jsou nainstalované lokálně v `~/.local` (bez rootu,
   úpravy systému nebyly provedeny). `smbclient` stále chybí (pro etapu 6).
-- **Archive crate:** E5-T01 hotové a otestované (6 unit + 8 integračních
-  testů); prototyp extrakce a tvorby (`extract.rs`, `zip.rs`, `create.rs`)
-  zatím zůstává a musí být nahrazen v E5-T02/E5-T03.
+- **Archive crate:** E5-T01 a E5-T02 hotové a otestované (9 unit + 8
+  integračních čtení + 14 integračních extrakce); prototyp tvorby
+  (`create.rs`) zatím zůstává a musí být nahrazen v E5-T03.
 - **Etapa 4:** hotové E4-T01 až E4-T08; fmt, check, clippy, testy i release
   build procházejí.
-- **Etapa 5:** `IN_PROGRESS` — E5-T01 `DONE`, E5-T02 až E5-T07 `TODO`.
+- **Etapa 5:** `IN_PROGRESS` — E5-T01 a E5-T02 `DONE`, E5-T03 až E5-T07
+  `TODO`.
   Zakázaný `create_rar_archive()` a `CreateFormat::Rar` byly odstraněny
   (096 jen čtení/extrakce).
 - **Etapa 6:** `TODO` — `crates/fs-remote` je prázdný 5řádkový skelet (0 testů),
@@ -192,6 +205,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   TAR.GZ/TAR.XZ (obě již byly v `Cargo.lock`), 7z/RAR jen přes ověřené
   externí `7z`/`unrar` bez shellu, magic-byte detekce, bezpečný model
   položek, limity a deterministický `archive_walk`; RAR jen čtení/extrakce.
+  ADR-038 — bezpečná extrakce: validace před zápisem, dočasný soubor a
+  atomické dokončení, ochrana rodičovských složek proti symlinkům, streamované
+  limity a read-only odmítnutí.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -201,13 +217,13 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E5-T02 — Bezpečná extrakce vybraných položek**: extrakce
-  ZIP/TAR/TAR.GZ/TAR.XZ/7z/RAR do cílového adresáře s ochranou proti
-  traversal, symlinkům, přepisu existujících dat a expanzním bombám;
-  respektovat `max_total_bytes`, `max_items` a velikost archivu ještě před
-  zápisem nebo průběžně bez překročení limitu; dočasný cíl + bezpečné
-  dokončení; `include_hidden`, ověření symlinků, chyby s přesnou cestou;
-  testy včetně existujícího cíle, prázdných adresářů a read-only režimu 198.
-- Poté postupně E5-T03 až E5-T07; po dokončení celé etapy 5 spustit všechny
+- Pokračovat **E5-T03 — Vytváření ZIP, TAR.GZ a 7z**: nahradit prototyp
+  `create.rs` nativní tvorbou TAR.GZ a ZIP a tvorbou 7z přes ověřený externí
+  `7z` (program + argumenty bez shellu), dočasný archiv + atomická instalace
+  bez přepisu existujícího cíle bez potvrzení, zachování symlinků a prázdných
+  adresářů, žádná tvorba RARu, testy kulatého výletu vytvoření → přečtení,
+  existujícího cíle, chyby zápisu, prázdného adresáře, neplatného formátu
+  a chybějícího `7z`.
+- Poté postupně E5-T04 až E5-T07; po dokončení celé etapy 5 spustit všechny
   povinné kontroly (`fmt`, `check`, `clippy -D warnings`, `test`, `release`)
   a zastavit se s žádostí o schválení etapy 6.

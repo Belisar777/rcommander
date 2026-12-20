@@ -1225,3 +1225,58 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   šesti formátů, prázdné archivy, `WalkControl::Stop`, `../../escape`,
   absolutní cesty, escapující symlinky, všechny tři limity, chybějící
   programy a validitu dostupnostních argumentů.
+
+## ADR-038 — Bezpečná extrakce archivů
+
+- **Datum:** 2026-12-20
+- **Stav:** přijato
+- **Kontext:** E5-T02 vyžaduje extrakci vybraných položek ZIP, TAR, TAR.GZ,
+  TAR.XZ, 7z a RAR s ochranou proti traversal, symlinkům, přepisu existujících
+  dat a expanzním bombám. Původní prototyp v `extract.rs` a `zip.rs` zapisoval
+  přímo do cíle, neznal limity, symlinky ani dočasný soubor a `zip.rs` měl
+  vlastní nesynchronizovanou bezpečnostní logiku.
+- **Rozhodnutí:**
+  - Všechna extrakce jde přes jeden pipeline v `extract.rs`; `zip.rs`
+    (`extract_zip_archive`, `extract_zip_entry`) do něj deleguje. Nejprve se
+    načtou a zvalidují všechny položky archivu včetně limitů
+    (`archive_entries`), teprve potom se filtrují vybrané položky, skryté
+    položky (`include_hidden`) a symlinky (`preserve_symlinks`). Prázdný
+    výběr je no-op, chybějící vybraná položka je `EntryNotFound` ještě před
+    vytvořením cíle.
+  - Limity `max_items`, `max_total_bytes` a `max_archive_size` se ověřují
+    před zápisem (počet a velikost archivu) a průběžně při streamování dat
+    (skutečně zapsané bajty); překročení je `LimitError` a žádná data nad
+    limit se nezapíšou. Režim jen pro čtení (`read_only`, 198) odmítne
+    extrakci před jakýmkoli přístupem k cíli.
+  - Cílové soubory se zapisují do unikátního dočasného souboru ve stejné
+    složce (`.rcommander-tmp-<pid>-<counter>`, `O_EXCL`, mode 0600). Po
+    úspěchu se nastaví oprávnění a soubor se buď atomicky přejmenuje
+    (`overwrite`), nebo se bez přepisu naváže pevným odkazem a dočasný název
+    se odstraní. Při chybě `Drop` dočasný soubor uklidí; existující cíl
+    zůstane nedotčený. Existující soubor bez `overwrite` vrací
+    `AlreadyExists` (sbírá se do `ExtractionReport::errors` s přesnou cestou).
+  - Všechny rodičovské složky uvnitř cíle se kontrolují přes
+    `symlink_metadata`; existující symlink nebo nedirektářový komponent je
+    `UnsafeTargetPath`. Přepis cílového symlinku jej nahradí (rename), cílový
+    soubor nefollowuje. Symlinky z archivu se vytvoří jen po ověření, že cíl
+    neopouští kořen archivu, a jen když `preserve_symlinks` je zapnuté.
+  - 7z a RAR se extrahují po jednom souboru přes `7z x -so -y -spd --`
+    respektive `unrar p -inul -p- --` (program + argumenty bez shellu, stdin
+    zavřený, stdout streamovaný do dočasného souboru, stderr sbíraný ve
+    vlákně). Chybějící program je `ExternalProgramNotFound`, selhání
+    `ExtractionFailed`; neúspěch po částečném výstupu nezanechá částečný
+    soubor.
+  - Pro ošetření chyb cíle se používají typované varianty `AlreadyExists`,
+    `UnsafeTargetPath`, `ReadOnly` a `Io` s přesnou cestou; strukturální
+    chyby archivu a limity jsou fatální a vracejí se jako `Err`.
+- **Důsledky:** `ExtractionOptions` je jediné místo pro limity, overwrite,
+  skryté položky, symlinky a read-only; `ExtractionReport` nese počty a
+  per-entry chyby cíle. Testy vytvářejí dočasné archivy jen v `tempfile`,
+  nikdy nemění uživatelská data.
+- **Ověření:** `cargo test -p rcommander-archive` (9 unit + 8 integračních
+  čtení + 14 integračních extrakce) pokrývá všech šest formátů, prázdné
+  archivy, výběr položek, traversal, absolutní cesty, escapující symlinky,
+  limity před zápisem, existující cíl, atomickou náhradu, zachování dat při
+  chybě, symlinky v cíli, skryté položky, hluboké cesty, prázdné adresáře,
+  read-only režim, read-only cílový adresář a chybějící/selhávající externí
+  nástroj.

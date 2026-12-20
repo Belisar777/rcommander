@@ -15,11 +15,14 @@ pub mod zip;
 
 pub use create::{CreateFormat, CreationOptions, create_tar_archive};
 pub use error::ArchiveError;
-pub use extract::{ExtractionOptions, extract_archive};
+pub use extract::{
+    ExtractOutcome, ExtractionOptions, ExtractionReport, extract_archive, extract_selected_entries,
+};
 pub use walk::{
     ArchiveEntry, ArchiveFormat, ArchiveLimits, WalkControl, archive_entries, archive_walk,
     detect_format, seven_z_available, unrar_available,
 };
 pub use zip::{
-    extract_zip_archive, extract_zip_entry, zip_entry_count, zip_entry_info, zip_entry_size,
+    extract_zip_archive, extract_zip_entry, zip_entry_count, zip_entry_info, zip_entry_name,
+    zip_entry_size,
 };
