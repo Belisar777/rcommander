@@ -20,7 +20,7 @@ rozsah funkcí je `SPEC.md`; tento dokument nevymýšlí nové funkce.
 ## Směr závislostí
 
 ```
-app ──> tui ──> config
+app ──> tui ──> config, archive
  │       │        │
  │       └──> core <── fs-local, fs-remote, archive, rename, search
  └──> core
@@ -150,6 +150,14 @@ jsou normalizované, viz ADR-015.
   řádky virtuálního panelu a přesné chybové hlášky;
 - `virtual_panel.rs` — čistý model `VirtualPanel` s kurzorem, scrollem,
   chybami a otevíráním umístění výsledku;
+- `archive_panel.rs` — čistý read-only model `ArchivePanel` pro procházení
+  validovaného stromu archivu (relativní prefix, adresáře, značky, extrakční
+  výběr); původní `Panel` se při otevření archivu nemění, takže `Esc` zachová
+  značky, kurzor i filtr;
+- `archive_worker.rs` — `ArchiveRequest`/`ArchiveOutcome` a pracovní vlákno
+  `spawn_archive_request` s kanálem `mpsc` pro extrakci, tvorbu, přidání a
+  test integrity; výsledky se do event loopu doručují neblokujícím
+  `try_recv` a chyby nesou přesnou cestu;
 - `palette.rs` — čistý model příkazové palety (`CommandPalette`), fuzzy
   skórování a kontextové nabídky (`ContextMenu`) nad akcemi keymapy;
 - `config_dialog.rs` — čistý model konfiguračního dialogu (`ConfigDialog`) nad
@@ -394,3 +402,41 @@ předstírat hotové funkce.
   (typ, velikost, obsah byte-for-byte, cíl symlinku) a respektuje
   `include_hidden`; porovnání souborů (`compare_files`) detekuje binární
   obsah a vrací řádkový výstup bez externího `diff`.
+
+## Etapa 5 — archivy
+
+- `rcommander-archive` je jediná vrstva, která čte a zapisuje archivy.
+  Formáty: ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR (RAR pouze čtení/extrakce;
+  tvorba RARu je podle 096 zakázaná). Formát se detekuje podle magic bytes,
+  přípona nerozhoduje (107). TAR.XZ a RAR nepodporují přidání a vrací
+  `UnsupportedFormat`.
+- Veřejné API (`crates/archive/src/lib.rs`): `detect_format`,
+  `archive_entries(_with_password)`, `archive_walk(_with_password)`,
+  `extract_archive`, `extract_selected_entries`, `create_archive` +
+  `create_{zip,tar,tar_gz,seven_z}_archive`, `add_to_archive`,
+  `test_archive_integrity`, `ArchiveLimits`, `ExtractionOptions`,
+  `CreationOptions`, `AddOptions`, `IntegrityOptions` a typované
+  `ArchiveError`. Všechny operace validují celý archiv před prvním zápisem;
+  traversal, absolutní cesty, NUL bajty, nebezpečné symlinky, nepodporované
+  typy a překročení limitů jsou odmítnuty.
+- Limity (`ArchiveLimits`): `max_items`, `max_total_bytes` a
+  `max_archive_size` se kontrolují před nebo průběžně bez překročení.
+  Výchozí hodnoty jsou bezpečné rozumné meze; volající je může zúžit.
+- Zápisy jsou atomické: extrakce streamuje přes dočasný soubor v cíli,
+  tvorba a přebalení používají staging v cílové složce a výsledek instalují
+  až po ověření (`hard_link` bez přepisu nebo `rename` s `overwrite`). Chyba
+  uklidí dočasná data a původní cíl/archiv zůstane nedotčený. Externí `7z` a
+  `unrar` se spouštějí jako program + argumenty bez shellu; chybějící nástroj
+  je `ExternalProgramNotFound`. Hesla nejsou v TOML, logu ani chybách
+  (redigují se) a `Debug` je zobrazuje jako `<redacted>`.
+- TUI integrace (E5-T06): `Enter` na archiv otevře `ArchivePanel`; navigace
+  adresáři archivu je bezpečná a `Esc` vrací do původního panelu. Akce
+  `ExtractArchive`, `CreateArchive`, `AddToArchive` a `TestArchive` jsou
+  výchozím keymapě i příkazové paletě a běží přes `archive_worker` na pozadí.
+  Režim pouze pro čtení (`[general] read_only = true`, v TUI `ShellOptions`)
+  blokuje extrakci, tvorbu a přidání srozumitelnou chybou; čtení a test
+  integrity zůstávají dostupné. Úplné vynucení read-only pro všechny zápisy
+  dokončí etapa 7 (funkce 198).
+- Fixtures a bezpečnostní scénáře jsou v `tests/fixtures/archives/`
+  (README popisuje obsah, determinismus a regeneraci); testy pokrývají
+  `../../escape`, absolutní cesty a escapující symlinky pro všechny formáty.

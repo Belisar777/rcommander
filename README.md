@@ -87,12 +87,11 @@ odkazy (E2-T09):
   panelu (`Esc` nebo druhý stisk jej zavře) – bez interního prohlížeče,
   obrázků a PDF. Uložené filtry se validují a ukládají do `[search]`.
 
-Co zatím **není** implementované: archivy (etapa 5 — existuje jen
-rozpracovaný prototyp v `crates/archive` bez TUI integrace), vzdálené systémy
-(etapa 6 — `crates/fs-remote` je zatím jen skelet bez adaptérů), fronty a
-synchronizace (etapa 7), Linux integrace (etapa 8), stabilizace (etapa 9),
-ukládání změn z konfiguračního dialogu do souboru. Podrobný přehled je
-v `TASKS.md` a `PROGRESS.md`.
+Co zatím **není** implementované: vzdálené systémy (etapa 6 —
+`crates/fs-remote` je zatím jen skelet bez adaptérů), fronty a synchronizace
+(etapa 7; úplné vynucení read-only pro všechny zápisy), Linux integrace
+(etapa 8), stabilizace (etapa 9), ukládání změn z konfiguračního dialogu do
+souboru. Podrobný přehled je v `TASKS.md` a `PROGRESS.md`.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 
@@ -105,9 +104,15 @@ Co v projektu existuje:
   s testy, včetně keymapy a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
   030, 032–036, 041–042, 046, 049, 051–057, 059–065, 070–075, 080–089,
-  140–142, 145, 164, 180–181, 192–194)
-  s testy
-  vykreslení přes `TestBackend` a korektním obnovením terminálu;
+  140–142, 145, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
+  105–107)
+  s testy vykreslení přes `TestBackend` a korektním obnovením terminálu;
+- archivy v `rcommander-archive` (funkce 090–093, 095–096, 099–103,
+  105–107): ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR (RAR jen čtení/extrakce),
+  detekce podle magic bytes, bezpečná extrakce, tvorba, přebalení, integrita,
+  hesla u podporovaných formátů, limity a read-only odmítnutí zápisů;
+  v TUI `Enter` otevře read-only virtuální panel archivu, extrakce/tvorba/
+  přidání/integrita jsou v keymapě i paletě a běží na pozadí;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
@@ -142,17 +147,24 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny testy v etapách 0–3 běží offline a nepoužívají skutečné uživatelské
+Všechny testy v etapách 0–5 běží offline a nepoužívají skutečné uživatelské
 adresáře; mutující testy pracují v `tempfile` adresáři. Testy přesunu mezi
 souborovými systémy používají `/dev/shm` jen tehdy, je-li to samostatný
-souborový systém, jinak se přeskočí. Vykreslení TUI se testuje přes
+souborový systém, jinak se přeskočí. Archivní testy 7z/RAR vyžadují
+nainstalované `7z`/`unrar`; pokud nástroj chybí, test se přeskočí s výpisem
+a offline testy chybějící program ověřují vždy. Fixtures archivů jsou v
+`tests/fixtures/archives/` včetně `README.md`. Vykreslení TUI se testuje přes
 `ratatui::backend::TestBackend`, bez skutečného terminálu.
 
 ## Konfigurace
 
 Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
 Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové vazby
-`batch_rename` (`Ctrl+Shift+R`) a `undo` (`Ctrl+Z`) jsou v příkladu uvedené.
+`batch_rename` (`Ctrl+Shift+R`), `undo` (`Ctrl+Z`) a archivní akce
+`extract_archive` (`Ctrl+Shift+E`), `create_archive` (`Ctrl+Shift+A`),
+`add_to_archive` (`Alt+Shift+A`), `test_archive` (`Alt+Shift+T`) jsou
+v příkladu uvedené. `general.read_only = true` zapíná režim pouze pro čtení
+(v etapě 5 blokuje zápisy archivů; úplné vynucení dokončí etapa 7).
 
 Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
 včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty

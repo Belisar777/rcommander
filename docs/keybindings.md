@@ -46,6 +46,41 @@ odmítne s názvem obsazené akce.
 | `Ctrl+S` | dialog hledání a metadat |
 | `Alt+Q` | rychlý náhled aktuální položky v druhém panelu |
 
+## Archivy
+
+| Klávesa | Akce |
+|---|---|
+| `Ctrl+Shift+E` | extrakce označených/aktuálních položek archivu (nebo celého archivu pod kurzorem) do druhého panelu |
+| `Ctrl+Shift+A` | vytvoření ZIP archivu z obsahu aktivního adresáře v druhém panelu |
+| `Alt+Shift+A` | přidání označených položek do vybraného/označeného archivu |
+| `Alt+Shift+T` | test integrity vybraného/označeného archivu |
+
+Všechny čtyři akce jsou dostupné i z příkazové palety (`Ctrl+P`). Zápisové
+akce (`extract`, `create`, `add`) jsou v režimu pouze pro čtení
+(`[general] read_only = true`) odmítnuty srozumitelným oznámením ještě před
+spuštěním pracovního vlákna; test integrity a čtení archivu zůstávají
+povolené. Extra archivy (`7z`, `RAR`) vyžadují nainstalovaný `7z`/`unrar`;
+chybějící nástroj je chyba s přesnou cestou, ne pád.
+
+### Virtuální panel archivu
+
+`Enter` na soubor s archivem (nebo obsah rozpoznaný podle magic bytes)
+otevře read-only virtuální panel s obsahem archivu. Původní panel zůstane
+nedotčený, takže `Esc` se vrátí do stejného panelu se zachovanými značkami,
+kurzorem i rychlým filtrem.
+
+- `Up`/`Down`, `PageUp`/`PageDown`, `Home`/`End`: navigace v aktuálním
+  adresáři archivu.
+- `Enter`: vstup do adresáře archivu; u souboru jen oznámení, že je potřeba
+  jej nejprve extrahovat (žádný interní prohlížeč).
+- `Space`: označení/odznačení aktuální položky (značky se drží podle relativní
+  cesty archivu i po změně adresáře).
+- `Backspace`: návrat do nadřazeného adresáře uvnitř archivu.
+- `Esc`: zavření panelu archivu a návrat do původního panelu.
+- `Ctrl+P`: příkazová paleta; `Ctrl+Shift+E` extrahuje označené položky (bez
+  značek aktuální položku) do adresáře druhého panelu na pozadí. Chyby zůstanou
+  v panelu a nesou přesnou cílovou cestu.
+
 ### Dialog hledání (`Ctrl+S`)
 
 - `Up`/`Down` nebo `Left`/`Right`: předchozí/další režim (název, maska,

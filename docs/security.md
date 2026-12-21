@@ -90,6 +90,13 @@ Archivy jsou zpracovávány v `crates/archive` (funkce 090–093, 095–096,
   dočtení streamu (gzip CRC/délka, xz checksum, ZIP CRC/AES autentizace);
   7z/RAR se ověřují přes `7z t`/`unrar t`. Poškození nebo zkrácení vrací
   `IntegrityFailed` s cestou k archivu.
+- **TUI a read-only:** `Enter` otevře archiv jen pro čtení ve virtuálním
+  panelu; původní panel se nemění. Extrakce, tvorba a přidání se spouštějí
+  na pozadí přes pracovní vlákno a kanál. Režim pouze pro čtení
+  (`general.read_only = true`) tyto zápisové akce odmítne ještě před
+  spuštěním workeru srozumitelným oznámením; čtení archivu a test integrity
+  zůstávají povolené. Chyby workeru i panelu nesou přesnou cestu. Úplné
+  vynucení read-only pro všechny zápisy aplikace patří do etapy 7 (198).
 
 ## Testy
 
@@ -101,8 +108,11 @@ pro GIO, odmítnutí relativní/NUL/prázdné cesty a ověření potvrzeného
 spuštění. Žádné skutečné uživatelské soubory se nepoužívají.
 
 Archivy testuje `crates/archive` s deterministickými fixture v
-`tests/fixtures/archives/` a s dočasnými archivy vytvořenými v `tempfile`
-(včetně šifrovaných ZIP/7z): bezpečné čtení, extrakce, tvorba, přebalení,
-integrita, hesla, limity, traversal, symlinky, read-only a chybějící nebo
-selhávající externí nástroje. Žádná reálná uživatelská data se
-nepoužívají.
+`tests/fixtures/archives/` (README popisuje obsah a regeneraci) a s dočasnými
+archivy vytvořenými v `tempfile` (včetně šifrovaných ZIP/7z): bezpečné
+čtení, extrakce, tvorba, přebalení, integrita, hesla, limity, traversal,
+symlinky, read-only a chybějící nebo selhávající externí nástroje. TUI
+integraci archivů pokrývají testy `crates/tui` přes `TestBackend` (vstup do
+archivu, navigace, extrakce na pozadí, chybové cesty s přesnou cestou,
+klávesové mapování, malý terminál, read-only blokace). Žádná reálná
+uživatelská data se nepoužívají.

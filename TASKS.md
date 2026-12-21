@@ -811,7 +811,7 @@ a regresně ověřena v E4-T07/T08. Všechny úkoly E4-T01 až E4-T08 jsou
   --workspace` (703 testů) a `cargo build --release` prošly (rustfmt/clippy
   doplněny lokálně do `~/.local/bin`, viz `PROGRESS.md`).
 
-## Etapa 5 — Archivy (IN_PROGRESS)
+## Etapa 5 — Archivy (DONE)
 
 Funkční rozsah: 090–093, 095–096, 099–103, 105–107 (`SPEC.md` §3.5 a §8).
 Funkce 094 (TAR.ZST), 097 (DEB), 098 (RPM) a 104 (mazání z archivů) jsou
@@ -979,7 +979,22 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
     režim blokuje zápisy srozumitelnou chybou;
   - testy přes `TestBackend` pokryjí vstoupení do archivu, navigaci, extrakci,
     chybový stav, klávesové mapování a malý terminál.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-21). `crates/tui/src/archive_panel.rs` přidává
+  read-only `ArchivePanel` nad validovanými položkami (prefix, adresáře,
+  kurzor, značky podle relativní cesty, extrakční výběr); `archive_worker.rs`
+  spouští extrakci, tvorbu, přidání a test integrity v pracovním vlákně
+  s výsledkem přes `mpsc` kanál a neblokujícím `try_recv` v event loopu.
+  `Enter` na archiv (včetně detekce magic bytes, 107) otevře panel, navigace
+  je bezpečná a `Esc` vrací do původního panelu bez změny značek, kurzoru a
+  filtru. Do keymapy a palety přibyly `ExtractArchive` (`Ctrl+Shift+E`),
+  `CreateArchive` (`Ctrl+Shift+A`), `AddToArchive` (`Alt+Shift+A`) a
+  `TestArchive` (`Alt+Shift+T`); `general.read_only` a `ShellOptions::read_only`
+  blokují zápisy archivů srozumitelným oznámením (čtení a integrita zůstávají
+  povolené). Testy: 4 unit `archive_panel`, 4 `archive_worker`, 4 TestBackend
+  scénáře v `ui.rs` (vstup/navigace/Esc, extrakce z palety přes kanál, chyba
+  s přesnou cestou + malý terminál, klávesové mapování + neplatný archiv) a
+  2 akceptační testy v `crates/tui/tests/acceptance.rs` (tvorba/přidání/
+  integrita, read-only blokace). ADR-042.
 
 ### E5-T07 — Akceptační scénáře, fixtures, dokumentace a regrese
 
@@ -999,7 +1014,17 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   - `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
     `cargo clippy --workspace --all-targets -- -D warnings`,
     `cargo test --workspace` a `cargo build --release` projdou.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-21). Přidán `tests/fixtures/archives/README.md`
+  s přehledem všech 29 deterministických fixture, formátů, výjimky
+  `absolute.7z` (7z nedovolí absolutní cestu), regenerací a bezpečnostními
+  scénáři. Scénáře `../../escape`, absolutní cesty a escapující symlinky
+  pokrývají všechny podporované formáty v `read_archives.rs` a
+  `extract_archives.rs` (včetně ověření, že cíl před odmítnutím nevznikne).
+  Aktualizována dokumentace `docs/architecture.md` (Etapa 5, TUI moduly),
+  `docs/keybindings.md` (archivní akce a virtuální panel archivu),
+  `docs/security.md` (TUI/read-only), `docs/decisions.md` (ADR-042),
+  `README.md` a `config.example.toml`. Všechny povinné kontroly prošly
+  (773 testů, 0 selhalo; release build bez varování).
 
 ## Etapa 6 — Vzdálené systémy (TODO)
 

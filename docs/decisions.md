@@ -1464,3 +1464,42 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   programu, které nikdy nevrací úspěch. Testy 7z/RAR se při chybějícím
   nástroji přeskočí s výpisem; offline unit testy chybějící program ověřují
   vždy.
+
+### ADR-042 — TUI integrace archivů a režim pouze pro čtení v etapě 5
+
+- **Kontext:** E5-T06 vyžaduje procházení archivu Enterem, extrakci vybraných
+  položek, tvorbu, přidání a test integrity z TUI bez blokování smyčky událostí
+  a s blokací zápisů v režimu pouze pro čtení. `SPEC.md` řadí plné vynucení
+  read-only (198) až do etapy 7, ale archivní zápisy musí být blokované už
+  v etapě 5.
+- **Rozhodnutí:**
+  - `rcommander-tui` nově závisí na `rcommander-archive`; `ArchivePanel` je
+    čistý read-only model nad už validovanými položkami a `archive_worker`
+    spouští `ArchiveRequest` (extrakce, tvorba, přidání, test integrity)
+    v pracovním vlákně s výsledkem přes `mpsc` kanál. Event loop výsledky
+    odebírá neblokujícím `try_recv` stejně jako u hledání.
+  - Do keymapy přibyly akce `ExtractArchive` (`Ctrl+Shift+E`),
+    `CreateArchive` (`Ctrl+Shift+A`), `AddToArchive` (`Alt+Shift+A`) a
+    `TestArchive` (`Alt+Shift+T`); jsou výchozí v obou profilech a tedy
+    dostupné i z příkazové palety. Konflikty řeší stávající validace keymapy.
+  - `ArchivePanel` drží vlastní prefix, kurzor, značky a výběr; původní
+    `Panel` se nemění, takže `Esc` vrací do původního panelu se zachovanými
+    značkami, kurzorem i rychlým filtrem. Soubory uvnitř archivu se
+    neotevírají interním prohlížečem, jen nabídnou extrakci.
+  - `general.read_only` je nové booleovské pole konfigurace (výchozí `false`)
+    a `ShellOptions::read_only`; v etapě 5 blokuje extrakci, tvorbu a přidání
+    do archivů srozumitelným oznámením ještě před spuštěním workeru. Čtení a
+    test integrity zůstávají povolené. Ostatní zápisy aplikace a jejich
+    globální vynucení zůstávají úkolem etapy 7 (198), aby etapa 5
+    nepředstírala hotovou funkci 198.
+- **Důsledky:** Archivní operace z TUI sdílejí bezpečnostní pipeline
+  `rcommander-archive` (validace, limity, atomické dokončení, redakce hesel).
+  V TUI zatím není dialog pro zadání hesla ani volbu formátu při tvorbě:
+  tvorba používá ZIP, šifrované archivy při čtení/extraktu vrátí
+  `PasswordRequired`/`InvalidPassword` s cestou. Toto omezení je popsáno v
+  dokumentaci a nevydává se za hotovou funkci 106 v UI.
+- **Ověření:** `crates/tui/src/archive_panel.rs` a `archive_worker.rs` mají
+  unit testy; `crates/tui/src/ui.rs` TestBackend testy pokrývají vstup do
+  archivu, navigaci, extrakci z palety přes kanál, chybový stav s přesnou
+  cestou, klávesové mapování a malý terminál; `crates/tui/tests/acceptance.rs`
+  ověřuje tvorbu, přidání, integritu a read-only blokaci.
