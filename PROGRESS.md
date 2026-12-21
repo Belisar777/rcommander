@@ -6,7 +6,7 @@
 - **Poslední ověřený hotový úkol:** E6-T01 — FTP a FTPS backend; předtím
   E5-T07 (etapa 5 **DONE**, E5-T01 až E5-T07) a etapa 4 **DONE** (E4-T01 až
   E4-T08).
-- **Rozpracovaný úkol:** žádný; E6-T01 je hotový, E6-T02 čeká na zahájení.
+- **Rozpracovaný úkol:** E6-T01 je hotový, E6-T02 **DONE** — SFTP backend compiled via `russh`+`russh-sftp`, 33 unit tests passed.
 - **Další úkoly etapy:** E6-T02 — SFTP backend, SSH klíče a agent; dále
   E6-T03 (SMB), E6-T04 (profily/klíčenka), E6-T05 (přenos mezi servery),
   E6-T06 (průběh/pozadí), E6-T07 (akceptace/dokumentace).

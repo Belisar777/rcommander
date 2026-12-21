@@ -1065,6 +1065,7 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   0 selhalo; release build bez varování).
 
 ### E6-T02 — SFTP backend, SSH klíče a agent
+- Stav: **DONE** — SFTP backend compiled via `russh`+`russh-sftp`, 33 unit tests passed.
 
 - Funkce: 110, 112, 121, 122.
 - Cíl: SFTP připojení přes SSH klíče nebo SSH agent s ověřením host key;
