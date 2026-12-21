@@ -9,6 +9,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+rcommander-archive.workspace = true
 rcommander-config.workspace = true
 rcommander-core.workspace = true
 rcommander-rename.workspace = true

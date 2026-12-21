@@ -36,6 +36,8 @@ use rcommander_search::DirectorySizeUpdate;
 use thiserror::Error;
 
 pub mod app;
+pub mod archive_panel;
+pub mod archive_worker;
 pub mod batch_rename_dialog;
 pub mod clipboard;
 pub mod columns;
@@ -64,6 +66,10 @@ pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, CopyRequest, CreateRequest, DeleteRequest,
     FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest,
     PermissionChange, PermissionRequest, RenameRequest, ShellOptions, UndoOutcome,
+};
+pub use archive_panel::{ArchivePanel, ArchiveRow};
+pub use archive_worker::{
+    ArchiveOutcome, ArchiveRequest, execute_archive_request, spawn_archive_request,
 };
 pub use batch_rename_dialog::{BatchRenameDialog, RuleKind};
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
@@ -178,6 +184,7 @@ fn event_loop(
 ) -> Result<(), TuiError> {
     let mut app = App::with_options(options);
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
+    let mut archive_results: Option<Receiver<ArchiveOutcome>> = None;
     let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
     let mut requested_directory_sizes: BTreeSet<PathBuf> = BTreeSet::new();
 
@@ -187,6 +194,8 @@ fn event_loop(
     }
 
     loop {
+        run_pending_archive(&mut app, &mut archive_results);
+        poll_archive_results(&mut app, &mut archive_results);
         run_pending_search(&mut app, &mut search_results);
         poll_search_results(&mut app, &mut search_results);
         run_pending_create(&mut app, backend);
@@ -240,6 +249,19 @@ fn event_loop(
                 if app.search_dialog_open() {
                     if let Some(input) = input::search_input(key) {
                         app.handle_search_input(input);
+                    }
+                    continue;
+                }
+
+                if app.archive_panel_open() {
+                    if let Some(input) = input::virtual_panel_input(key) {
+                        app.handle_virtual_panel_input(input);
+                        continue;
+                    }
+                    if let Some(chord) = input::chord_for(key) {
+                        if let Some(action) = keymap.action_for(&chord) {
+                            app.handle_action(action);
+                        }
                     }
                     continue;
                 }
@@ -334,6 +356,45 @@ fn event_loop(
             }
             _ => {}
         }
+    }
+}
+
+/// Starts a background archive worker requested by the TUI.
+fn run_pending_archive(app: &mut App, receiver: &mut Option<Receiver<ArchiveOutcome>>) {
+    if receiver.is_some() {
+        return;
+    }
+    let Some(request) = app.take_archive_request() else {
+        return;
+    };
+
+    match spawn_archive_request(request) {
+        Ok(results) => *receiver = Some(results),
+        Err(error) => app.finish_archive_failure(format!("Cannot start archive worker: {error}")),
+    }
+}
+
+/// Applies a finished background archive result without blocking the loop.
+fn poll_archive_results(app: &mut App, receiver: &mut Option<Receiver<ArchiveOutcome>>) {
+    let outcome = match receiver.as_ref() {
+        Some(results) => match results.try_recv() {
+            Ok(outcome) => Some(Ok(outcome)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(())),
+        },
+        None => None,
+    };
+
+    match outcome {
+        Some(Ok(outcome)) => {
+            *receiver = None;
+            app.apply_archive_outcome(outcome);
+        }
+        Some(Err(())) => {
+            *receiver = None;
+            app.finish_archive_failure("Archive worker stopped without returning a result.");
+        }
+        None => {}
     }
 }
 

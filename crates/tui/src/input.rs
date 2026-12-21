@@ -433,8 +433,13 @@ pub enum VirtualPanelInput {
     Home,
     /// Move to the last result.
     End,
-    /// Reveal the selected result location in the active panel.
+    /// Reveal the selected result location in the active panel, or enter an
+    /// archive directory.
     Open,
+    /// Toggle a mark on the current archive entry.
+    ToggleMark,
+    /// Move to the parent directory inside an archive.
+    Parent,
     /// Close the virtual panel.
     Close,
 }
@@ -457,6 +462,8 @@ pub fn virtual_panel_input(event: KeyEvent) -> Option<VirtualPanelInput> {
         KeyCode::Home => Some(VirtualPanelInput::Home),
         KeyCode::End => Some(VirtualPanelInput::End),
         KeyCode::Enter => Some(VirtualPanelInput::Open),
+        KeyCode::Char(' ') => Some(VirtualPanelInput::ToggleMark),
+        KeyCode::Backspace => Some(VirtualPanelInput::Parent),
         KeyCode::Esc => Some(VirtualPanelInput::Close),
         _ => None,
     }
@@ -993,6 +1000,14 @@ mod tests {
         assert_eq!(
             virtual_panel_input(press(KeyCode::Enter, KeyModifiers::NONE)),
             Some(VirtualPanelInput::Open)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Char(' '), KeyModifiers::NONE)),
+            Some(VirtualPanelInput::ToggleMark)
+        );
+        assert_eq!(
+            virtual_panel_input(press(KeyCode::Backspace, KeyModifiers::NONE)),
+            Some(VirtualPanelInput::Parent)
         );
         assert_eq!(
             virtual_panel_input(press(KeyCode::Esc, KeyModifiers::NONE)),

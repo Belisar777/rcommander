@@ -17,6 +17,8 @@
 show_hidden = true
 # Vyžadovat potvrzení před trvalým smazáním (mazání nemá koš ani Undo).
 confirm_delete = true
+# Režim pouze pro čtení: blokuje zápisy do archivů a další zápisové operace.
+read_only = false
 
 [panels]
 # Zatím jediný podporovaný layout: dva panely vedle sebe.
@@ -87,6 +89,13 @@ config_dialog = "Alt+C"
 search = "Ctrl+S"
 # Rychlý textový/metadatový náhled v druhém panelu (Alt+Q).
 quick_preview = "Alt+Q"
+# Archivy: extrakce vybraných položek (Ctrl+Shift+E), vytvoření archivu
+# z aktuálního adresáře (Ctrl+Shift+A), přidání označených položek do archivu
+# (Alt+Shift+A) a test integrity (Alt+Shift+T).
+extract_archive = "Ctrl+Shift+E"
+create_archive = "Ctrl+Shift+A"
+add_to_archive = "Alt+Shift+A"
+test_archive = "Alt+Shift+T"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).

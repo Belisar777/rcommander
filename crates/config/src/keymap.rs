@@ -309,6 +309,14 @@ pub enum Action {
     Search,
     /// Toggle a plain-text or metadata preview in the other panel (feature 015).
     QuickPreview,
+    /// Extract selected archive entries or the current archive (features 090–092, 099–101).
+    ExtractArchive,
+    /// Create a new archive from the active panel directory (features 090, 092).
+    CreateArchive,
+    /// Add marked entries to an archive (feature 103).
+    AddToArchive,
+    /// Test archive integrity (features 105–106).
+    TestArchive,
     /// Select visible entries by a shell-like mask (feature 034).
     SelectByMask,
     /// Select visible entries by a regular expression (feature 036).
@@ -379,6 +387,10 @@ impl fmt::Display for Action {
             Self::FileInfo => "file info",
             Self::Search => "search",
             Self::QuickPreview => "quick preview",
+            Self::ExtractArchive => "extract archive",
+            Self::CreateArchive => "create archive",
+            Self::AddToArchive => "add to archive",
+            Self::TestArchive => "test archive integrity",
             Self::SelectByMask => "select by mask",
             Self::SelectByRegex => "select by regex",
             Self::InvertSelection => "invert selection",
@@ -653,6 +665,50 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Enter),
                 action: Action::Run,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: true,
+                        alt: false,
+                        shift: true,
+                    },
+                    Key::Char('e'),
+                ),
+                action: Action::ExtractArchive,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: true,
+                        alt: false,
+                        shift: true,
+                    },
+                    Key::Char('a'),
+                ),
+                action: Action::CreateArchive,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('a'),
+                ),
+                action: Action::AddToArchive,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('t'),
+                ),
+                action: Action::TestArchive,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -1069,6 +1125,22 @@ mod tests {
         assert_eq!(keymap.action_for(&chord("Alt+O")), Some(Action::Chown));
         assert_eq!(keymap.action_for(&chord("Ctrl+E")), Some(Action::Edit));
         assert_eq!(keymap.action_for(&chord("Alt+Enter")), Some(Action::Run));
+        assert_eq!(
+            keymap.action_for(&chord("Ctrl+Shift+E")),
+            Some(Action::ExtractArchive)
+        );
+        assert_eq!(
+            keymap.action_for(&chord("Ctrl+Shift+A")),
+            Some(Action::CreateArchive)
+        );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+Shift+A")),
+            Some(Action::AddToArchive)
+        );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+Shift+T")),
+            Some(Action::TestArchive)
+        );
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
         assert_eq!(
@@ -1125,7 +1197,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 39);
+        assert_eq!(keymap.bindings().len(), 43);
     }
 
     #[test]

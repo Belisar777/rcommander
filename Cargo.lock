@@ -803,6 +803,7 @@ name = "rcommander-tui"
 version = "0.1.0"
 dependencies = [
  "ratatui",
+ "rcommander-archive",
  "rcommander-config",
  "rcommander-core",
  "rcommander-fs-local",

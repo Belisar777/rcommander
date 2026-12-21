@@ -15,6 +15,7 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragra
 use rcommander_config::Column;
 
 use crate::app::{App, QuickPreview};
+use crate::archive_panel::ArchivePanel;
 use crate::batch_rename_dialog::{BatchRenameDialog, RuleKind};
 use crate::columns::{self, ColumnSlot};
 use crate::config_dialog::ConfigDialog;
@@ -83,6 +84,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_search_dialog(frame, dialog, theme);
     } else if let Some(panel) = app.virtual_panel() {
         render_virtual_panel(frame, panel, theme);
+    } else if let Some(panel) = app.archive_panel() {
+        render_archive_panel(frame, panel, theme);
     } else if let Some(dialog) = app.config_dialog() {
         render_config_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.selection_dialog() {
@@ -349,6 +352,94 @@ fn render_virtual_panel(frame: &mut Frame<'_>, panel: &VirtualPanel, theme: Them
     } else {
         Line::from(columns::fit(
             "Up/Down/PageUp/PageDown/Home/End navigate; Enter reveals location; Esc closes.",
+            inner.width,
+        ))
+    };
+    frame.render_widget(Paragraph::new(footer), footer_area);
+}
+
+fn render_archive_panel(frame: &mut Frame<'_>, panel: &ArchivePanel, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), VIRTUAL_PANEL_WIDTH, VIRTUAL_PANEL_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(
+            " Archive: {} (Enter open, Esc close) ",
+            panel.title()
+        ))
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let summary = Paragraph::new(Line::from(columns::fit(&panel.summary(), inner.width)));
+    frame.render_widget(summary, Rect::new(inner.x, inner.y, inner.width, 1));
+
+    let rows_height = inner.height.saturating_sub(2);
+    let rows_area = Rect::new(inner.x, inner.y.saturating_add(1), inner.width, rows_height);
+
+    if panel.rows().is_empty() {
+        frame.render_widget(
+            Paragraph::new("Archive is empty."),
+            Rect::new(
+                inner.x,
+                inner.y.saturating_add(1),
+                inner.width,
+                inner.height.saturating_sub(1),
+            ),
+        );
+    } else if rows_height > 0 {
+        let entries = panel.rows();
+        let start = panel.scroll().min(entries.len());
+        let capacity = usize::from(rows_height);
+        let end = start.saturating_add(capacity).min(entries.len());
+        let half = inner.width / 2;
+        let items: Vec<ListItem<'_>> = entries[start..end]
+            .iter()
+            .map(|row| {
+                let marker = if panel.is_marked(&row.relative_path) {
+                    "*"
+                } else {
+                    " "
+                };
+                let label = columns::fit(&format!("{marker} {}", row.name), half);
+                let detail_width = inner.width.saturating_sub(half + 1);
+                let detail = columns::fit(&row.detail, detail_width);
+                ListItem::new(Line::from(format!("{label} {detail}")))
+            })
+            .collect();
+        let mut state = ListState::default();
+        state.select(
+            panel
+                .cursor()
+                .checked_sub(start)
+                .filter(|offset| *offset < items.len()),
+        );
+        let list = List::new(items).highlight_style(theme.cursor_style());
+        frame.render_stateful_widget(list, rows_area, &mut state);
+    }
+
+    let footer_area = Rect::new(
+        inner.x,
+        inner.y.saturating_add(inner.height.saturating_sub(1)),
+        inner.width,
+        1,
+    );
+    let footer = if let Some(error) = panel.error() {
+        Line::styled(
+            columns::fit(&format!("Error: {error}"), inner.width),
+            theme.danger_style(),
+        )
+    } else {
+        Line::from(columns::fit(
+            "Up/Down navigate · Enter open dir · Space mark · Backspace parent · Esc close",
             inner.width,
         ))
     };
@@ -1360,6 +1451,8 @@ mod tests {
     };
     use crate::panel::PanelEntry;
     use crate::theme::EntryKind;
+    use rcommander_archive::{CreationOptions, create_zip_archive};
+    use tempfile::TempDir;
 
     const WIDTH: u16 = 80;
     const HEIGHT: u16 = 24;
@@ -1904,8 +1997,8 @@ mod tests {
             "buffer: {rendered}"
         );
         assert!(rendered.contains("> _"), "buffer: {rendered}");
-        assert!(rendered.contains("cycle sort"), "buffer: {rendered}");
-        assert!(rendered.contains("Alt+S"), "buffer: {rendered}");
+        assert!(rendered.contains("add to archive"), "buffer: {rendered}");
+        assert!(rendered.contains("Alt+Shift+A"), "buffer: {rendered}");
 
         app.handle_palette_input(PaletteInput::Char('s'));
         app.handle_palette_input(PaletteInput::Char('o'));
@@ -2719,5 +2812,236 @@ mod tests {
         let after = text(&draw(&app, Theme::new(true)));
         assert!(after.contains("projects"), "buffer: {after}");
         assert!(after.contains("1.5 KiB"), "buffer: {after}");
+    }
+    fn archive_fixture() -> (TempDir, std::path::PathBuf) {
+        let temp = TempDir::new().expect("tempdir");
+        let source = temp.path().join("source");
+        std::fs::create_dir_all(source.join("sub")).expect("source dirs");
+        std::fs::write(source.join("top.txt"), b"top").expect("top");
+        std::fs::write(source.join("sub/inner.txt"), b"inner").expect("inner");
+        let archive = temp.path().join("archive.zip");
+        create_zip_archive(&source, &archive, &CreationOptions::default()).expect("archive");
+        std::fs::create_dir_all(temp.path().join("out")).expect("out dir");
+        (temp, archive)
+    }
+
+    fn archive_app(temp: &TempDir, archive: &std::path::Path) -> App {
+        let mut app = App::new();
+        let mut archive_entry = PanelEntry::new("archive.zip", EntryKind::Archive);
+        archive_entry.path = archive.to_path_buf();
+        let mut other = PanelEntry::new("other.txt", EntryKind::Regular);
+        other.path = temp.path().join("other.txt");
+        app.panel_mut(PanelId::Left).visit_directory(temp.path());
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![archive_entry, other]);
+        app.panel_mut(PanelId::Right)
+            .visit_directory(temp.path().join("out"));
+        app.panel_mut(PanelId::Right).set_entries(Vec::new());
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+        app
+    }
+
+    #[test]
+    fn testbackend_archive_enter_navigation_and_escape_preserve_panel_state() {
+        let (temp, archive) = archive_fixture();
+        let mut app = archive_app(&temp, &archive);
+        let other_path = temp.path().join("other.txt");
+        app.panel_mut(PanelId::Left).set_cursor(1, true);
+        app.handle_action(Action::ToggleSelection);
+        app.panel_mut(PanelId::Left).set_cursor(0, true);
+        app.panel_mut(PanelId::Left).set_filter("archive", true);
+
+        app.handle_action(Action::Open);
+        assert!(app.archive_panel_open());
+        assert!(!app.virtual_panel_open());
+        let buffer = draw(&app, Theme::new(true));
+        let rendered = text(&buffer);
+        assert!(rendered.contains("Archive:"), "buffer: {rendered}");
+        assert!(rendered.contains("archive.zip"), "buffer: {rendered}");
+        assert!(rendered.contains("top.txt"), "buffer: {rendered}");
+        assert!(rendered.contains("sub"), "buffer: {rendered}");
+
+        app.handle_virtual_panel_input(VirtualPanelInput::Down);
+        assert_eq!(app.archive_panel().map(|panel| panel.cursor()), Some(1));
+        app.handle_virtual_panel_input(VirtualPanelInput::Open);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("is a file"))
+        );
+
+        app.handle_virtual_panel_input(VirtualPanelInput::Home);
+        app.handle_virtual_panel_input(VirtualPanelInput::Open);
+        assert_eq!(
+            app.archive_panel()
+                .map(|panel| panel.prefix().to_path_buf()),
+            Some(std::path::PathBuf::from("sub"))
+        );
+        app.handle_virtual_panel_input(VirtualPanelInput::Parent);
+        assert_eq!(
+            app.archive_panel()
+                .map(|panel| panel.prefix().to_path_buf()),
+            Some(std::path::PathBuf::from(""))
+        );
+
+        app.handle_virtual_panel_input(VirtualPanelInput::Close);
+        assert!(!app.archive_panel_open());
+        let panel = app.panel(PanelId::Left);
+        assert_eq!(panel.filter(), "archive");
+        assert_eq!(panel.marked_count(), 1);
+        assert!(panel.is_marked(&other_path));
+        assert_eq!(panel.cursor(), 0);
+    }
+
+    #[test]
+    fn testbackend_archive_extraction_from_palette_uses_background_channel() {
+        let (temp, archive) = archive_fixture();
+        let mut app = archive_app(&temp, &archive);
+        app.handle_action(Action::Open);
+        assert!(app.archive_panel_open());
+
+        app.handle_virtual_panel_input(VirtualPanelInput::End);
+        app.handle_virtual_panel_input(VirtualPanelInput::ToggleMark);
+        assert_eq!(
+            app.archive_panel().map(|panel| panel.marked_count()),
+            Some(1)
+        );
+
+        app.handle_action(Action::CommandPalette);
+        assert!(app.palette_open());
+        for character in "extract archive".chars() {
+            app.handle_palette_input(PaletteInput::Char(character));
+        }
+        app.handle_palette_input(PaletteInput::Confirm);
+        assert!(!app.palette_open());
+
+        let request = app.take_archive_request().expect("archive request");
+        match &request {
+            crate::ArchiveRequest::Extract {
+                archive: requested_archive,
+                target_dir,
+                selected,
+                read_only,
+            } => {
+                assert_eq!(requested_archive, &archive);
+                assert_eq!(target_dir, &temp.path().join("out"));
+                assert_eq!(selected, &vec![std::path::PathBuf::from("top.txt")]);
+                assert!(!read_only);
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+
+        let receiver = crate::spawn_archive_request(request).expect("worker");
+        let outcome = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("archive outcome");
+        app.apply_archive_outcome(outcome);
+
+        let out = temp.path().join("out");
+        assert_eq!(std::fs::read(out.join("top.txt")).expect("top"), b"top");
+        assert!(!out.join("sub").exists());
+        assert!(
+            app.notice().is_some_and(
+                |notice| notice.contains("Extracted") && notice.contains("archive.zip")
+            )
+        );
+    }
+
+    #[test]
+    fn testbackend_archive_errors_show_exact_paths_and_small_terminal_renders() {
+        let (temp, archive) = archive_fixture();
+        let mut app = archive_app(&temp, &archive);
+        let out = temp.path().join("out");
+        std::fs::write(out.join("top.txt"), b"existing").expect("existing target");
+
+        app.handle_action(Action::Open);
+        app.handle_virtual_panel_input(VirtualPanelInput::End);
+        app.handle_virtual_panel_input(VirtualPanelInput::ToggleMark);
+        app.handle_action(Action::ExtractArchive);
+        let request = app.take_archive_request().expect("archive request");
+        let outcome = crate::execute_archive_request(&request);
+        let expected_target = out.join("top.txt");
+        let message = outcome.result.clone().expect_err("collision must fail");
+        assert!(
+            message.contains(&expected_target.display().to_string()),
+            "message: {message}"
+        );
+        app.apply_archive_outcome(outcome);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains(&expected_target.display().to_string()))
+        );
+        assert!(
+            app.archive_panel()
+                .and_then(|panel| panel.error())
+                .is_some_and(|error| error.contains(&expected_target.display().to_string()))
+        );
+        let buffer = draw(&app, Theme::new(true));
+        assert!(
+            text(&buffer).contains("Error:"),
+            "buffer: {}",
+            text(&buffer)
+        );
+
+        // Small terminals must clip safely without panicking.
+        let small = draw_sized(&app, Theme::new(true), 20, 6);
+        assert!(!text(&small).is_empty());
+        let tiny = draw_sized(&app, Theme::new(true), 12, 3);
+        assert!(!text(&tiny).is_empty());
+    }
+
+    #[test]
+    fn testbackend_archive_key_mapping_and_invalid_archive_error() {
+        let (temp, archive) = archive_fixture();
+        let mut app = archive_app(&temp, &archive);
+        app.handle_action(Action::Open);
+        assert!(app.archive_panel_open());
+
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        assert_eq!(
+            crate::input::virtual_panel_input(KeyEvent::new(
+                KeyCode::Char(' '),
+                KeyModifiers::NONE
+            )),
+            Some(VirtualPanelInput::ToggleMark)
+        );
+        assert_eq!(
+            crate::input::virtual_panel_input(KeyEvent::new(
+                KeyCode::Backspace,
+                KeyModifiers::NONE
+            )),
+            Some(VirtualPanelInput::Parent)
+        );
+        let keymap = rcommander_config::Config::default()
+            .keymap()
+            .expect("keymap");
+        let extract = crate::input::chord_for(KeyEvent::new(
+            KeyCode::Char('e'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ))
+        .expect("chord");
+        assert_eq!(keymap.action_for(&extract), Some(Action::ExtractArchive));
+        let create = crate::input::chord_for(KeyEvent::new(
+            KeyCode::Char('a'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ))
+        .expect("chord");
+        assert_eq!(keymap.action_for(&create), Some(Action::CreateArchive));
+
+        app.handle_virtual_panel_input(VirtualPanelInput::Close);
+        let bad = temp.path().join("bad.zip");
+        std::fs::write(&bad, b"not an archive").expect("bad archive");
+        let mut bad_entry = PanelEntry::new("bad.zip", EntryKind::Archive);
+        bad_entry.path = bad.clone();
+        app.panel_mut(PanelId::Left).set_entries(vec![bad_entry]);
+        app.handle_action(Action::Open);
+        assert!(!app.archive_panel_open());
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Cannot open archive")
+                    && notice.contains(&bad.display().to_string())
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
     }
 }

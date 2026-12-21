@@ -15,6 +15,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
+use rcommander_archive::{ArchiveLimits, CreateFormat, archive_entries, detect_format};
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SavedFilter, SortKey};
 use rcommander_core::journal::{BatchRenameChange, BatchRenameRecord};
 use rcommander_core::{CoreError, Result};
@@ -23,6 +24,8 @@ use rcommander_rename::{
 };
 use rcommander_search::{Preview, PreviewKind, PreviewOptions};
 
+use crate::archive_panel::ArchivePanel;
+use crate::archive_worker::{ArchiveOutcome, ArchiveRequest};
 use crate::batch_rename_dialog::BatchRenameDialog;
 use crate::clipboard::copy_to_clipboard;
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
@@ -375,6 +378,8 @@ pub struct ShellOptions {
     /// Complete validated configuration edited by the configuration dialog
     /// (feature 164).
     pub config: Config,
+    /// Refuse archive and file writes in read-only mode (feature 198).
+    pub read_only: bool,
 }
 
 impl Default for ShellOptions {
@@ -386,6 +391,7 @@ impl Default for ShellOptions {
             favorites: Vec::new(),
             keymap: Keymap::for_profile(KeyProfile::Default),
             config: Config::default(),
+            read_only: false,
         }
     }
 }
@@ -416,6 +422,8 @@ pub struct App {
     permission_dialog: Option<PermissionDialog>,
     search_dialog: Option<SearchDialog>,
     virtual_panel: Option<VirtualPanel>,
+    archive_panel: Option<ArchivePanel>,
+    pending_archive_request: Option<ArchiveRequest>,
     pending_search: Option<SearchRequest>,
     quick_preview: Option<QuickPreview>,
     directory_sizes: BTreeMap<PathBuf, u64>,
@@ -437,6 +445,7 @@ pub struct App {
     keymap: Keymap,
     filter_editing: bool,
     quitting: bool,
+    read_only: bool,
     notice: Option<String>,
 }
 
@@ -494,6 +503,8 @@ impl App {
             permission_dialog: None,
             search_dialog: None,
             virtual_panel: None,
+            archive_panel: None,
+            pending_archive_request: None,
             pending_search: None,
             quick_preview: None,
             directory_sizes: BTreeMap::new(),
@@ -515,6 +526,7 @@ impl App {
             keymap: options.keymap,
             filter_editing: false,
             quitting: false,
+            read_only: options.read_only,
             notice: None,
         }
     }
@@ -603,6 +615,35 @@ impl App {
     #[must_use]
     pub fn virtual_panel_open(&self) -> bool {
         self.virtual_panel.is_some()
+    }
+
+    /// Archive browser panel, if any (features 090–093, 095–096, 107).
+    #[must_use]
+    pub fn archive_panel(&self) -> Option<&ArchivePanel> {
+        self.archive_panel.as_ref()
+    }
+
+    /// True while the archive browser panel owns the keyboard.
+    #[must_use]
+    pub fn archive_panel_open(&self) -> bool {
+        self.archive_panel.is_some()
+    }
+
+    /// True when archive and file writes are refused (feature 198).
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Enables or disables read-only mode for this session.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    /// Takes the pending background archive request for the event loop.
+    #[must_use]
+    pub fn take_archive_request(&mut self) -> Option<ArchiveRequest> {
+        self.pending_archive_request.take()
     }
 
     /// Active quick preview, if any (feature 015).
@@ -985,6 +1026,9 @@ impl App {
         if let Some(panel) = self.virtual_panel.as_mut() {
             panel.set_visible_rows(area.height.min(20).saturating_sub(4).max(1));
         }
+        if let Some(panel) = self.archive_panel.as_mut() {
+            panel.set_visible_rows(area.height.min(20).saturating_sub(4).max(1));
+        }
     }
 
     /// Requests shutdown.
@@ -1017,6 +1061,22 @@ impl App {
             if matches!(action, Action::Cancel) {
                 self.search_dialog = None;
                 self.notice = None;
+            }
+            return;
+        }
+
+        if self.archive_panel.is_some() {
+            match action {
+                Action::Cancel => {
+                    self.archive_panel = None;
+                    self.notice = None;
+                }
+                Action::CommandPalette => self.open_palette(),
+                Action::ExtractArchive => self.start_extract_archive(),
+                Action::CreateArchive => self.start_create_archive(),
+                Action::AddToArchive => self.start_add_to_archive(),
+                Action::TestArchive => self.start_test_archive(),
+                _ => {}
             }
             return;
         }
@@ -1186,6 +1246,10 @@ impl App {
             Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
             Action::Open => self.open_current(),
+            Action::ExtractArchive => self.start_extract_archive(),
+            Action::CreateArchive => self.start_create_archive(),
+            Action::AddToArchive => self.start_add_to_archive(),
+            Action::TestArchive => self.start_test_archive(),
             Action::Edit => self.edit_current(),
             Action::Run => self.start_run(),
             Action::ParentDirectory => self.go_parent(),
@@ -1223,7 +1287,14 @@ impl App {
             Some(entry) if entry.kind == EntryKind::Executable => {
                 self.set_notice("Executable files are not run automatically; use Run and confirm.");
             }
+            Some(entry) if entry.kind == EntryKind::Archive => self.open_archive_path(&entry.path),
             Some(entry) => {
+                // Feature 107: detect archive content even without a known
+                // extension before handing the file to GIO.
+                if entry.kind == EntryKind::Regular && detect_format(&entry.path).is_ok() {
+                    self.open_archive_path(&entry.path);
+                    return;
+                }
                 self.pending_open = Some(OpenRequest {
                     kind: OpenKind::System,
                     path: entry.path,
@@ -1231,6 +1302,31 @@ impl App {
                 self.notice = None;
             }
         }
+    }
+
+    /// Lists a validated archive and opens it in the virtual archive panel.
+    fn open_archive_path(&mut self, path: &Path) {
+        let format = match detect_format(path) {
+            Ok(format) => format,
+            Err(error) => {
+                self.set_notice(format!("Cannot open archive {}: {error}", path.display()));
+                return;
+            }
+        };
+        let entries = match archive_entries(path, format, &ArchiveLimits::default()) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.set_notice(format!("Cannot open archive {}: {error}", path.display()));
+                return;
+            }
+        };
+        let mut panel = ArchivePanel::new(path.to_path_buf(), format, entries, self.active_panel);
+        panel.set_visible_rows(14);
+        self.archive_panel = Some(panel);
+        self.virtual_panel = None;
+        self.palette = None;
+        self.context_menu = None;
+        self.notice = None;
     }
 
     /// Requests the configured external editor for the selected file (feature 132).
@@ -2641,6 +2737,7 @@ impl App {
             || self.info_open
             || self.search_dialog.is_some()
             || self.virtual_panel.is_some()
+            || self.archive_panel.is_some()
             || self.config_dialog.is_some()
             || self.selection_dialog.is_some()
             || self.create_dialog.is_some()
@@ -2975,6 +3072,9 @@ impl App {
     /// Returns false when the panel is not open, so the caller can fall back
     /// to the configured keymap.
     pub fn handle_virtual_panel_input(&mut self, input: VirtualPanelInput) -> bool {
+        if self.archive_panel.is_some() {
+            return self.handle_archive_panel_input(input);
+        }
         if self.virtual_panel.is_none() {
             return false;
         }
@@ -2987,6 +3087,7 @@ impl App {
             VirtualPanelInput::Home => self.move_virtual(Motion::Home),
             VirtualPanelInput::End => self.move_virtual(Motion::End),
             VirtualPanelInput::Open => self.open_virtual_result(),
+            VirtualPanelInput::ToggleMark | VirtualPanelInput::Parent => {}
             VirtualPanelInput::Close => {
                 self.virtual_panel = None;
                 self.notice = None;
@@ -2994,6 +3095,79 @@ impl App {
         }
 
         true
+    }
+
+    /// Applies one archive-browser keystroke while the virtual archive panel
+    /// is open. Closing it returns to the untouched original panel, so marks
+    /// and the quick filter are preserved.
+    fn handle_archive_panel_input(&mut self, input: VirtualPanelInput) -> bool {
+        if self.archive_panel.is_none() {
+            return false;
+        }
+
+        match input {
+            VirtualPanelInput::Up => self.move_archive(Motion::Up),
+            VirtualPanelInput::Down => self.move_archive(Motion::Down),
+            VirtualPanelInput::PageUp => self.move_archive(Motion::PageUp),
+            VirtualPanelInput::PageDown => self.move_archive(Motion::PageDown),
+            VirtualPanelInput::Home => self.move_archive(Motion::Home),
+            VirtualPanelInput::End => self.move_archive(Motion::End),
+            VirtualPanelInput::Open => self.open_archive_entry(),
+            VirtualPanelInput::ToggleMark => {
+                let toggled = self
+                    .archive_panel
+                    .as_mut()
+                    .is_some_and(ArchivePanel::toggle_mark);
+                if toggled {
+                    self.notice = None;
+                } else {
+                    self.set_notice("There is no archive entry to mark.");
+                }
+            }
+            VirtualPanelInput::Parent => {
+                let moved = self
+                    .archive_panel
+                    .as_mut()
+                    .is_some_and(ArchivePanel::go_parent);
+                if moved {
+                    self.notice = None;
+                } else {
+                    self.set_notice("Already at the archive root.");
+                }
+            }
+            VirtualPanelInput::Close => {
+                self.archive_panel = None;
+                self.notice = None;
+            }
+        }
+
+        true
+    }
+
+    fn move_archive(&mut self, motion: Motion) {
+        if let Some(panel) = self.archive_panel.as_mut() {
+            panel.move_cursor(motion);
+        }
+        self.notice = None;
+    }
+
+    fn open_archive_entry(&mut self) {
+        let Some(panel) = self.archive_panel.as_mut() else {
+            return;
+        };
+        let current = panel.current().cloned();
+        match current {
+            None => self.set_notice("There is no archive entry to open."),
+            Some(row) if row.is_directory => {
+                if panel.enter_selected() {
+                    self.notice = None;
+                }
+            }
+            Some(row) => self.set_notice(format!(
+                "Archive entry '{}' is a file; extract it to open.",
+                row.relative_path.display()
+            )),
+        }
     }
 
     fn move_virtual(&mut self, motion: Motion) {
@@ -3196,6 +3370,235 @@ impl App {
         self.keymap = keymap;
         self.config_dialog = None;
         self.set_notice("Configuration applied for this session (config.toml unchanged).");
+    }
+
+    /// Refuses a write operation in read-only mode with a clear notice.
+    fn allow_archive_write(&mut self, operation: &str) -> bool {
+        if self.read_only {
+            self.set_notice(format!("Read-only mode: {operation} is disabled."));
+            return false;
+        }
+        true
+    }
+
+    fn start_extract_archive(&mut self) {
+        if !self.allow_archive_write("archive extraction") {
+            return;
+        }
+
+        let (archive, target_dir, selected) = if let Some(panel) = self.archive_panel.as_ref() {
+            let Some(selected) = panel.extraction_selection() else {
+                self.set_notice("No archive entry selected for extraction.");
+                return;
+            };
+            let target_panel = panel.source_panel().other();
+            let Some(target_dir) = self.panels[target_panel.index()]
+                .current_directory()
+                .map(Path::to_path_buf)
+            else {
+                self.set_notice("The destination panel has no directory for extraction.");
+                return;
+            };
+            (panel.archive_path().to_path_buf(), target_dir, selected)
+        } else {
+            let entry = self.panels[self.active_panel.index()]
+                .current_entry(self.show_hidden)
+                .cloned();
+            match entry {
+                Some(entry) if entry.kind == EntryKind::Archive => {
+                    let target_panel = self.active_panel.other();
+                    let Some(target_dir) = self.panels[target_panel.index()]
+                        .current_directory()
+                        .map(Path::to_path_buf)
+                    else {
+                        self.set_notice("The destination panel has no directory for extraction.");
+                        return;
+                    };
+                    (entry.path, target_dir, Vec::new())
+                }
+                Some(_) => {
+                    self.set_notice("Select an archive file to extract.");
+                    return;
+                }
+                None => {
+                    self.set_notice("There is no entry to extract.");
+                    return;
+                }
+            }
+        };
+        self.pending_archive_request = Some(ArchiveRequest::Extract {
+            archive,
+            target_dir,
+            selected,
+            read_only: self.read_only,
+        });
+        self.notice = Some("Extracting archive in the background...".to_owned());
+    }
+
+    fn start_create_archive(&mut self) {
+        if !self.allow_archive_write("archive creation") {
+            return;
+        }
+
+        let active = self.active_panel;
+        let Some(source_dir) = self.panels[active.index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            self.set_notice("The active panel has no directory to archive.");
+            return;
+        };
+        let Some(target_dir) = self.panels[active.other().index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            self.set_notice("The other panel has no directory for the archive.");
+            return;
+        };
+        let base = source_dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "archive".to_owned());
+        let archive_path = target_dir.join(format!("{base}.zip"));
+        self.pending_archive_request = Some(ArchiveRequest::Create {
+            format: CreateFormat::Zip,
+            source_dir,
+            archive_path: archive_path.clone(),
+            read_only: self.read_only,
+        });
+        self.notice = Some(format!(
+            "Creating archive {} in the background...",
+            archive_path.display()
+        ));
+    }
+
+    fn start_add_to_archive(&mut self) {
+        if !self.allow_archive_write("adding to archives") {
+            return;
+        }
+
+        let (archive_path, source_panel) = if let Some(panel) = self.archive_panel.as_ref() {
+            (panel.archive_path().to_path_buf(), panel.source_panel())
+        } else {
+            let panel = self.panel(self.active_panel);
+            let current = panel.current_entry(self.show_hidden).cloned();
+            if let Some(entry) = current.filter(|entry| entry.kind == EntryKind::Archive) {
+                (entry.path, self.active_panel)
+            } else {
+                let marked: Vec<PathBuf> = panel.marked_paths().map(Path::to_path_buf).collect();
+                let marked_archives: Vec<PathBuf> = marked
+                    .into_iter()
+                    .filter(|path| {
+                        panel
+                            .entries()
+                            .iter()
+                            .any(|entry| entry.path == *path && entry.kind == EntryKind::Archive)
+                    })
+                    .collect();
+                if marked_archives.len() == 1 {
+                    (marked_archives[0].clone(), self.active_panel)
+                } else {
+                    self.set_notice(
+                        "Select an archive file or mark exactly one archive to add to.",
+                    );
+                    return;
+                }
+            }
+        };
+
+        let panel = self.panel(source_panel);
+        let sources: Vec<PathBuf> = panel
+            .marked_paths()
+            .filter(|path| *path != archive_path.as_path())
+            .map(Path::to_path_buf)
+            .collect();
+        if sources.is_empty() {
+            self.set_notice(format!(
+                "Mark entries to add to {}.",
+                archive_path.display()
+            ));
+            return;
+        }
+        self.pending_archive_request = Some(ArchiveRequest::Add {
+            archive_path: archive_path.clone(),
+            sources,
+            read_only: self.read_only,
+        });
+        self.notice = Some(format!(
+            "Adding entries to {} in the background...",
+            archive_path.display()
+        ));
+    }
+
+    fn start_test_archive(&mut self) {
+        let archive_path = if let Some(panel) = self.archive_panel.as_ref() {
+            Some(panel.archive_path().to_path_buf())
+        } else {
+            let panel = self.panel(self.active_panel);
+            let current = panel.current_entry(self.show_hidden).cloned();
+            if let Some(entry) = current.filter(|entry| entry.kind == EntryKind::Archive) {
+                Some(entry.path)
+            } else {
+                let marked: Vec<PathBuf> = panel.marked_paths().map(Path::to_path_buf).collect();
+                let marked_archives: Vec<PathBuf> = marked
+                    .into_iter()
+                    .filter(|path| {
+                        panel
+                            .entries()
+                            .iter()
+                            .any(|entry| entry.path == *path && entry.kind == EntryKind::Archive)
+                    })
+                    .collect();
+                if marked_archives.len() == 1 {
+                    Some(marked_archives[0].clone())
+                } else {
+                    None
+                }
+            }
+        };
+
+        let Some(archive_path) = archive_path else {
+            self.set_notice("Select an archive file or mark exactly one archive to test.");
+            return;
+        };
+        self.pending_archive_request = Some(ArchiveRequest::Test {
+            archive_path: archive_path.clone(),
+        });
+        self.notice = Some(format!(
+            "Testing archive {} in the background...",
+            archive_path.display()
+        ));
+    }
+
+    /// Applies a finished background archive operation.
+    pub fn apply_archive_outcome(&mut self, outcome: ArchiveOutcome) {
+        match outcome.result {
+            Ok(message) => {
+                if let Some(panel) = self.archive_panel.as_mut() {
+                    panel.clear_error();
+                }
+                self.notice = Some(message);
+                if outcome.refresh_panels {
+                    self.refresh_panels();
+                }
+            }
+            Err(message) => {
+                if let Some(panel) = self.archive_panel.as_mut() {
+                    panel.set_error(message.clone());
+                }
+                self.notice = Some(message);
+            }
+        }
+    }
+
+    /// Reports an archive worker that could not start or ended without a result.
+    pub fn finish_archive_failure(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if let Some(panel) = self.archive_panel.as_mut() {
+            panel.set_error(message.clone());
+        }
+        self.notice = Some(message);
     }
 
     fn open_palette(&mut self) {

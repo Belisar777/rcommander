@@ -76,7 +76,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 31] = [
+        let entries: [(&str, &str, &str, Action); 35] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -258,6 +258,30 @@ impl Config {
                 &defaults.quick_preview,
                 Action::QuickPreview,
             ),
+            (
+                "keybindings.extract_archive",
+                &bindings.extract_archive,
+                &defaults.extract_archive,
+                Action::ExtractArchive,
+            ),
+            (
+                "keybindings.create_archive",
+                &bindings.create_archive,
+                &defaults.create_archive,
+                Action::CreateArchive,
+            ),
+            (
+                "keybindings.add_to_archive",
+                &bindings.add_to_archive,
+                &defaults.add_to_archive,
+                Action::AddToArchive,
+            ),
+            (
+                "keybindings.test_archive",
+                &bindings.test_archive,
+                &defaults.test_archive,
+                Action::TestArchive,
+            ),
         ];
 
         let mut configured: Vec<(KeyChord, Action)> = Vec::new();
@@ -321,6 +345,8 @@ pub struct General {
     pub show_hidden: bool,
     /// Ask for confirmation before permanent deletion.
     pub confirm_delete: bool,
+    /// Refuse archive and file writes (feature 198; archive writes in stage 5).
+    pub read_only: bool,
 }
 
 impl Default for General {
@@ -329,6 +355,7 @@ impl Default for General {
         Self {
             show_hidden: false,
             confirm_delete: true,
+            read_only: false,
         }
     }
 }
@@ -523,6 +550,14 @@ pub struct Keybindings {
     pub search: String,
     /// Key chord toggling the quick preview in the other panel (feature 015).
     pub quick_preview: String,
+    /// Key chord extracting selected archive entries (features 090–092, 099–101).
+    pub extract_archive: String,
+    /// Key chord creating a new archive (features 090, 092).
+    pub create_archive: String,
+    /// Key chord adding marked entries to an archive (feature 103).
+    pub add_to_archive: String,
+    /// Key chord testing archive integrity (features 105–106).
+    pub test_archive: String,
 }
 
 impl Default for Keybindings {
@@ -561,6 +596,10 @@ impl Default for Keybindings {
             config_dialog: "Alt+C".to_owned(),
             search: "Ctrl+S".to_owned(),
             quick_preview: "Alt+Q".to_owned(),
+            extract_archive: "Ctrl+Shift+E".to_owned(),
+            create_archive: "Ctrl+Shift+A".to_owned(),
+            add_to_archive: "Alt+Shift+A".to_owned(),
+            test_archive: "Alt+Shift+T".to_owned(),
         }
     }
 }

@@ -113,6 +113,7 @@ fn run_interactive(config: &Config) -> ExitCode {
             .collect(),
         keymap: keymap.clone(),
         config: config.clone(),
+        read_only: config.general.read_only,
     };
 
     let backend = rcommander_fs_local::LocalBackend::new();

@@ -36,6 +36,7 @@ fn example_config_parses_and_validates() {
 
     assert!(config.general.show_hidden);
     assert!(config.general.confirm_delete);
+    assert!(!config.general.read_only);
     assert_eq!(
         config.panels,
         Panels {
@@ -79,6 +80,10 @@ fn example_config_parses_and_validates() {
             config_dialog: "Alt+C".to_owned(),
             search: "Ctrl+S".to_owned(),
             quick_preview: "Alt+Q".to_owned(),
+            extract_archive: "Ctrl+Shift+E".to_owned(),
+            create_archive: "Ctrl+Shift+A".to_owned(),
+            add_to_archive: "Alt+Shift+A".to_owned(),
+            test_archive: "Alt+Shift+T".to_owned(),
         }
     );
     assert_eq!(
@@ -124,6 +129,10 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.config_dialog,
         &config.keybindings.search,
         &config.keybindings.quick_preview,
+        &config.keybindings.extract_archive,
+        &config.keybindings.create_archive,
+        &config.keybindings.add_to_archive,
+        &config.keybindings.test_archive,
     ] {
         assert!(
             !chord.starts_with('F'),
