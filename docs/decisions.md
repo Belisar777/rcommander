@@ -1503,3 +1503,66 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   archivu, navigaci, extrakci z palety přes kanál, chybový stav s přesnou
   cestou, klávesové mapování a malý terminál; `crates/tui/tests/acceptance.rs`
   ověřuje tvorbu, přidání, integritu a read-only blokaci.
+
+### ADR-043 — FTP/FTPS backend a společné základy vzdálených backendů
+
+- **Kontext:** E6-T01 požaduje read/write adaptéry FTP (108) a FTPS (109)
+  s poctivými schopnostmi, ověřením TLS certifikátu a bezpečným zacházením
+  s přihlašovacími údaji. Vzdálené backendy potřebují společné rozšíření
+  `FileBackend` pro čtení a bezpečný zápis celého souboru a typované chyby
+  pro spojení, autentizaci a ověření.
+- **Rozhodnutí:**
+  - Pro FTP/FTPS se používá `suppaftp` 6.3 s features `rustls` a `no-log`.
+    `no-log` je záměrné: potlačí logování knihovny, aby se příkaz `PASS`
+    a uživatelské jméno nikdy neobjevily v logu; aplikace loguje přes
+    `tracing` jen vlastní redigované zprávy.
+  - FTPS je explicitní (`AUTH TLS` před přihlášením, chráněný datový kanál).
+    Implicitní FTPS není podporován a je dokumentován jako omezení.
+    Certifikáty se vždy ověřují přes rustls 0.23 (systémové a Mozilla kořeny,
+    volitelně doplněné PEM souborem `ca_cert_file`); ověření nelze vypnout.
+    Neznámý certifikát nebo nesouhlasící název selže jako
+    `CoreError::Verification` ještě před odesláním `USER`/`PASS`.
+  - `FtpCredentials` a `FtpConfig` mají ruční `Debug` s `<redacted>` pro
+    uživatelské jméno i heslo a neimplementují `Serialize`, takže se nemohou
+    dostat do TOML. CR/LF/NUL v hodnotách jsou odmítnuty. Chybové zprávy
+    obsahují jen server, operaci a důvod bez přihlašovacích údajů.
+  - Vzdálené cesty musí být absolutní UTF-8 bez `.`/`..` složek a řídicích
+    znaků; názvy položek procházejí validací (žádný `/`, `.`, `..`, řídicí
+    znaky, NUL ani non-UTF-8). Kontrola proběhne před odesláním příkazu.
+  - `FileBackend` dostalo `read_file` a `write_file(parent, name, content,
+    replace)`; `LocalBackend` je implementuje přes dočasný soubor ve stejné
+    složce a bezpečnou instalaci bez přepisu/`rename`, s úklidem při chybě.
+    FTP implementuje streamovací varianty `download_to`/`upload_from` nad
+    stejným bezpečným modelem. `Capabilities` FTP uvádí `streaming = true`
+    a `atomic_rename`, `chmod`, `chown`, `symlink`, `hardlink`, `resume =
+    false`; nepodporované operace vrací `Unsupported`, nikdy se netváří jako
+    lokální souborový systém.
+  - Zápis na FTP jde vždy nejprve do dočasného souboru v cílové složce,
+    ověří se velikost přes `SIZE` (pokud ji server podporuje), a teprve pak
+    se instaluje přes `RNFR`/`RNTO`. Při nahrazování existujícího cíle se
+    původní cíl nejprve přesune na záložní jméno a při selhání se obnoví;
+    dočasná data se uklidí. Kopie adresáře používají dočasný cílový strom
+    a rekurzivní mazání; `rename` není deklarován jako atomický.
+  - Chyby serveru se mapují na typované `CoreError`: 530 na `Authentication`,
+    rozpoznatelné texty 550 na `NotFound`/`PermissionDenied`/`AlreadyExists`
+    (`Io` s přesnou cestou), ostatní stavy na `Remote { operation, path,
+    reason }`, síťové/TLS chyby na `Connection`/`Verification`.
+  - Offline testy používají vestavěný loopback FTP/FTPS server v
+    `crates/fs-remote/src/ftp/test_server.rs` (in-memory souborový systém,
+    volitelné vypnutí MLSD, simulovaná chyba `STOR`, self-signed certifikát
+    z `rcgen` jen pro testy). Volitelné integrační testy proti izolovanému
+    lokálnímu serveru jsou v `crates/fs-remote/tests/ftp_integration.rs` a
+    jsou ve výchozím stavu `#[ignore]`.
+- **Důsledky:** FTP/FTPS backend je použitelný bez TUI a bez sítě v testech;
+  `suppaftp` je jediná nová síťová závislost pro E6-T01 vedle rustls
+  a kořenových certifikátů. `read_file`/`write_file` rozšiřují kontrakt
+  `FileBackend` i pro lokální backend, takže další vzdálené backendy a přenos
+  mezi servery (E6-T05) mohou sdílet stejný model. Implicitní FTPS a FTP
+  příkazy nad rámec základního přenosu nejsou součástí tohoto úkolu.
+- **Ověření:** `cargo test -p rcommander-fs-remote --lib` pokrývá validaci
+  cest a názvů, redakci `Debug`, chyby konfigurace/autentizace/spojení,
+  MLSD i fallback `LIST`, čtení a zápis přes dočasné soubory včetně úklidu
+  při selhání, adresáře, přejmenování, přesun, kopii, mazání, nepodporované
+  operace, ověření FTPS certifikátu, odmítnutí neznámého certifikátu a
+  špatného jména před odesláním přihlašovacích údajů a FTPS operace.
+  `cargo test --workspace` prošel (795 testů, 0 selhalo).

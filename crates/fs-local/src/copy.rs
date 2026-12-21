@@ -8,6 +8,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, FileTimes, OpenOptions, Permissions};
 use std::io;
+use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -83,6 +84,49 @@ pub(crate) fn copy_entry(
             reason: "special files cannot be copied".to_owned(),
         })
     }
+}
+
+/// Writes `content` to `parent`/`name` through a temporary sibling and an
+/// atomic install. An existing target is only replaced when `replace` is true;
+/// a failure removes the temporary file and keeps the original target.
+pub(crate) fn write_file_content(
+    parent: &Path,
+    name: &OsStr,
+    content: &[u8],
+    replace: bool,
+) -> Result<PathBuf> {
+    validate_entry_name(name)?;
+    let target = parent.join(name);
+
+    // symlink_metadata catches an existing broken symbolic link too.
+    match fs::symlink_metadata(&target) {
+        Ok(_) if !replace => {
+            return Err(CoreError::io(
+                &target,
+                io::Error::from(io::ErrorKind::AlreadyExists),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(CoreError::io(&target, error)),
+    }
+
+    let (temp_path, mut temp_file) = create_temp_file(parent)?;
+    let result = temp_file
+        .write_all(content)
+        .map_err(|error| CoreError::io(&temp_path, error));
+    drop(temp_file);
+    if let Err(error) = result {
+        remove_temp(&temp_path);
+        return Err(error);
+    }
+
+    if let Err(error) = install_temp(&temp_path, &target, replace) {
+        remove_temp(&temp_path);
+        return Err(error);
+    }
+
+    Ok(target)
 }
 
 fn copy_regular_file(

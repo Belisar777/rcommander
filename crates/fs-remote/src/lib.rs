@@ -1,5 +1,11 @@
 //! Remote filesystem backends.
 //!
-//! Stage 0 skeleton: no adapters are implemented yet. FTP, FTPS, SFTP and SMB
-//! arrive in stage 6 with features 108–110, 112–113, 120–124, 128 and 129.
-//! Credentials must never be stored in plaintext in TOML or logs.
+//! Stage 6 implements FTP/FTPS (features 108, 109), SFTP/SSH (110, 112, 121,
+//! 122), SMB (113), saved profiles and keyring credentials (120, 123),
+//! server-to-server transfers (124) and background transfer progress (128,
+//! 129). Credentials are never stored in plaintext in TOML or logs.
+
+mod common;
+pub mod ftp;
+
+pub use ftp::{FtpBackend, FtpConfig, FtpCredentials, FtpSecurity};

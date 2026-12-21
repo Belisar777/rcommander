@@ -28,6 +28,11 @@ ratatui = "0.29"
 regex = "1"
 unicode-normalization = "0.1"
 rustix = { version = "1", features = ["fs"] }
+suppaftp = { version = "6.3", default-features = false, features = ["rustls", "no-log"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+webpki-roots = "1"
 
 rcommander-core = { path = "crates/core" }
 rcommander-fs-local = { path = "crates/fs-local" }

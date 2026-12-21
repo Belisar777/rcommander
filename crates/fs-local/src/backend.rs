@@ -99,6 +99,20 @@ impl FileBackend for LocalBackend {
         Ok(path)
     }
 
+    fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
+        fs::read(path).map_err(|error| CoreError::io(path, error))
+    }
+
+    fn write_file(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+        content: &[u8],
+        replace: bool,
+    ) -> Result<PathBuf> {
+        crate::copy::write_file_content(parent, name, content, replace)
+    }
+
     fn rename(&self, source: &Path, new_name: &OsStr, replace: bool) -> Result<PathBuf> {
         validate_entry_name(new_name)?;
         let parent = source.parent().ok_or_else(|| CoreError::Refused {
@@ -592,6 +606,101 @@ mod tests {
             other => panic!("unexpected error: {other:?}"),
         }
         assert_eq!(fs::read(&existing).expect("read"), b"important");
+    }
+
+    #[test]
+    fn read_file_returns_exact_bytes_and_reports_missing_path() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let file = temp.path().join("data.bin");
+        fs::write(&file, [0u8, 1, 2, 255]).expect("file");
+
+        assert_eq!(
+            backend().read_file(&file).expect("read"),
+            vec![0, 1, 2, 255]
+        );
+
+        let missing = temp.path().join("missing.bin");
+        match backend()
+            .read_file(&missing)
+            .expect_err("missing must fail")
+        {
+            CoreError::Io { path, source } => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn write_file_creates_and_replaces_through_a_temporary_sibling() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let path = backend()
+            .write_file(temp.path(), OsStr::new("note.txt"), b"first", false)
+            .expect("write new");
+        assert_eq!(path, temp.path().join("note.txt"));
+        assert_eq!(fs::read(&path).expect("read"), b"first");
+
+        let error = backend()
+            .write_file(temp.path(), OsStr::new("note.txt"), b"second", false)
+            .expect_err("existing target must fail");
+        match error {
+            CoreError::Io {
+                path: failed,
+                source,
+            } => {
+                assert_eq!(failed, path);
+                assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(fs::read(&path).expect("read"), b"first");
+
+        backend()
+            .write_file(temp.path(), OsStr::new("note.txt"), b"second", true)
+            .expect("replace");
+        assert_eq!(fs::read(&path).expect("read"), b"second");
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            1,
+            "no temporary files may remain"
+        );
+    }
+
+    #[test]
+    fn write_file_failure_keeps_the_existing_target_and_cleans_up() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let target = temp.path().join("target");
+        fs::create_dir(&target).expect("existing directory target");
+
+        // Replacing a directory with a file must fail at the atomic install.
+        assert!(
+            backend()
+                .write_file(temp.path(), OsStr::new("target"), b"data", true)
+                .is_err()
+        );
+        assert!(target.is_dir(), "original target must stay untouched");
+        assert_eq!(
+            fs::read_dir(temp.path()).expect("listing").count(),
+            1,
+            "temporary file must be removed"
+        );
+    }
+
+    #[test]
+    fn write_file_refuses_invalid_names() {
+        let temp = tempfile::tempdir().expect("temp dir");
+
+        for name in ["", ".", "..", "a/b", "bad\0name"] {
+            let error = backend()
+                .write_file(temp.path(), OsStr::new(name), b"x", true)
+                .expect_err("invalid name must fail");
+            assert!(
+                matches!(error, CoreError::Refused { .. }),
+                "name {name:?}: unexpected error {error:?}"
+            );
+        }
+        assert_eq!(fs::read_dir(temp.path()).expect("listing").count(), 0);
     }
 
     #[test]

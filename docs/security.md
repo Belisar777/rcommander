@@ -98,6 +98,41 @@ Archivy jsou zpracovávány v `crates/archive` (funkce 090–093, 095–096,
   zůstávají povolené. Chyby workeru i panelu nesou přesnou cestu. Úplné
   vynucení read-only pro všechny zápisy aplikace patří do etapy 7 (198).
 
+## Vzdálené systémy — FTP a FTPS
+
+FTP a explicitní FTPS implementuje `crates/fs-remote` (funkce 108, 109).
+
+- **Ověřování TLS:** FTPS vždy ověřuje certifikát serveru přes rustls 0.23
+  (systémové a Mozilla kořeny, volitelně doplněné PEM souborem
+  `ca_cert_file`). Ověření nelze vypnout; neznámý certifikát nebo
+  nesouhlasící název selže jako typovaná chyba `Verification` ještě před
+  odesláním `USER`/`PASS`. Podporován je jen explicitní režim (`AUTH TLS`);
+  implicitní FTPS není implementován.
+- **Přihlašovací údaje:** `FtpCredentials` a `FtpConfig` neimplementují
+  `Serialize` a jejich `Debug` zobrazuje uživatelské jméno i heslo jako
+  `<redacted>`. Knihovna `suppaftp` je zkompilovaná s `no-log`, takže její
+  logování nemůže vypsat `PASS`; vlastní logy obsahují jen server, režim
+  a operaci. CR/LF/NUL v údajích jsou odmítnuty a chyby údaje neobsahují.
+- **Validace cest:** vzdálené cesty musí být absolutní UTF-8 bez `.`/`..`
+  složek a řídicích znaků; názvy položek nesmí obsahovat `/`, být `.`/`..`,
+  obsahovat řídicí znaky, NUL ani být non-UTF-8. Kontrola proběhne před
+  odesláním příkazu na server.
+- **Bezpečný zápis:** upload jde nejprve do dočasného souboru v cílové
+  složce, ověří se velikost přes `SIZE`, pokud ji server podporuje, a teprve
+  potom se instaluje přes `RNFR`/`RNTO`. Při nahrazování existujícího cíle
+  se původní cíl přesune na záložní jméno a při selhání se obnoví; dočasná
+  data se uklidí. Schopnosti backendu poctivě uvádějí, že `rename` není
+  atomický a chmod, chown, symlinky, hardlinky ani resume nejsou podporované;
+  nepodporované operace vrátí `Unsupported` s důvodem.
+- **Testy:** offline unit testy používají vestavěný loopback FTP/FTPS server
+  s in-memory soubory a testovacím self-signed certifikátem; žádný reálný
+  server se nepoužívá. Volitelné integrační testy proti izolovanému
+  lokálnímu FTP/FTPS serveru jsou v `crates/fs-remote/tests/ftp_integration.rs`
+  a jsou `#[ignore]`; spouštějí se přes proměnné prostředí
+  `RCOMMANDER_FTP_TEST_HOST`, `PORT`, `USER`, `PASSWORD`, `DIR` a pro FTPS
+  `SERVER_NAME`, `CA_CERT` (viz komentář v souboru). Nikdy je nesměrujte na
+  produkční server.
+
 ## Testy
 
 `crates/app/src/launch.rs` testuje s falešnými skripty `gio` a editoru

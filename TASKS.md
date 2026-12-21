@@ -1026,7 +1026,7 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   `README.md` a `config.example.toml`. Všechny povinné kontroly prošly
   (773 testů, 0 selhalo; release build bez varování).
 
-## Etapa 6 — Vzdálené systémy (TODO)
+## Etapa 6 — Vzdálené systémy (IN_PROGRESS)
 
 Funkční rozsah: 108–110, 112–113, 120–124, 128–129 (`SPEC.md` §3.6 a §8).
 Funkce 111 (SCP), 114–119 jsou **Neimplementovat**. Fronta přenosů 125–126
@@ -1048,7 +1048,21 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   - přihlašovací údaje se nikdy nezapíšou do logu ani TOML;
   - offline unit testy + volitelné integrační testy proti izolovanému
     lokálnímu FTP/FTPS serveru (oddělené od rychlých testů).
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-21). `crates/fs-remote/src/ftp.rs` implementuje
+  `FtpBackend` pro plain FTP i explicitní FTPS (`suppaftp` s `rustls`
+  a `no-log`), ověření certifikátu přes rustls bez možnosti vypnutí,
+  redigované `FtpCredentials`/`FtpConfig` bez `Serialize`, validaci
+  absolutních UTF-8 cest a názvů, MLSD s fallbackem na `LIST`, bezpečný
+  zápis přes dočasný soubor + `SIZE` + `RNFR`/`RNTO` (včetně zálohy
+  původního cíle), rekurzivní kopii a mazání, poctivé `Capabilities`
+  a typované mapování chyb (`Connection`/`Authentication`/`Verification`/
+  `Remote`). Rozšířeno `FileBackend` o `read_file`/`write_file` (lokální
+  backend přes dočasný soubor) a `CoreError` o vzdálené varianty. Přidán
+  vestavěný loopback FTP/FTPS server pro offline testy (17 testů) a volitelné
+  `#[ignore]` integrační testy v `tests/ftp_integration.rs`. Aktualizována
+  dokumentace `docs/architecture.md`, `docs/security.md`, `docs/decisions.md`
+  (ADR-043) a `README.md`. Všechny povinné kontroly prošly (795 testů,
+  0 selhalo; release build bez varování).
 
 ### E6-T02 — SFTP backend, SSH klíče a agent
 

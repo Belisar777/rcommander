@@ -38,13 +38,24 @@ Pravidla:
 
 Read-only část je stabilizovaná v etapě 2 (`core::backend` + `fs-local`);
 zápisové metody přibývají průběžně s úkoly, které je implementují, a rozšíření
-pro vzdálené backends přinese etapa 6.
+pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované chyby
+`Connection`/`Authentication`/`Verification`/`Remote`).
 
-- Implementované operace: `list`, `stat`, `create_dir`, `create_file`,
-  `rename`, `copy`, `move_entry`, `remove_entry`, `create_symlink`
-  a `create_hardlink`; `Capabilities` deklarují jen skutečně hotové schopnosti
-  (lokálně atomic rename, chmod, chown, symlinky, hardlinky a streamování;
-  resume až v etapě 7).
+- Implementované operace: `list`, `stat`, `read_file`, `write_file`,
+  `create_dir`, `create_file`, `rename`, `copy`, `move_entry`, `remove_entry`,
+  `create_symlink` a `create_hardlink`; `Capabilities` deklarují jen skutečně
+  hotové schopnosti (lokálně atomic rename, chmod, chown, symlinky, hardlinky
+  a streamování; resume až v etapě 7). `read_file`/`write_file` jsou jednotné
+  celosouborové operace pro vzdálené backends; lokální backend zapisuje přes
+  dočasný soubor ve stejné složce s bezpečnou instalací bez přepisu/`rename`.
+- FTP/FTPS (`crates/fs-remote/src/ftp.rs`, funkce 108, 109) je první vzdálený
+  backend: podporuje explicitní FTPS s ověřením certifikátu, absolutní
+  UTF-8 cesty bez `.`/`..` a řídicích znaků, MLSD s fallbackem na `LIST`,
+  streamovací `download_to`/`upload_from`, bezpečný zápis přes dočasný
+  soubor a `RNFR`/`RNTO`, rekurzivní kopii a mazání. Schopnosti jsou poctivé
+  (`atomic_rename = false`, chmod/chown/symlink/hardlink/resume = false,
+  `streaming = true`); nepodporované operace vrací `Unsupported`. Podrobnosti:
+  ADR-043.
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.

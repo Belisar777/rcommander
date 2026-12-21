@@ -196,6 +196,29 @@ pub trait FileBackend: std::fmt::Debug + Send + Sync {
     /// an existing file is never truncated or replaced.
     fn create_file(&self, parent: &Path, name: &OsStr) -> Result<PathBuf>;
 
+    /// Reads the complete content of the regular file at `path`.
+    ///
+    /// The backend streams the file internally; the returned buffer contains
+    /// the exact bytes. A missing path or a non-regular entry returns a typed
+    /// error instead of an empty buffer.
+    fn read_file(&self, path: &Path) -> Result<Vec<u8>>;
+
+    /// Writes `content` to `parent`/`name` and returns the final path.
+    ///
+    /// `name` must be a single component (see [`validate_entry_name`]). The
+    /// backend writes to a temporary sibling and only then installs the
+    /// target, so a failure leaves an existing target untouched and cleans up
+    /// temporary data. With `replace == false` an existing target is never
+    /// overwritten; with `replace == true` the caller has explicitly confirmed
+    /// replacing the exact target.
+    fn write_file(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+        content: &[u8],
+        replace: bool,
+    ) -> Result<PathBuf>;
+
     /// Renames `source` within its own directory and returns the new path.
     ///
     /// `new_name` must be a single component and `source` must have a parent.

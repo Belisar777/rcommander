@@ -87,11 +87,13 @@ odkazy (E2-T09):
   panelu (`Esc` nebo druhý stisk jej zavře) – bez interního prohlížeče,
   obrázků a PDF. Uložené filtry se validují a ukládají do `[search]`.
 
-Co zatím **není** implementované: vzdálené systémy (etapa 6 —
-`crates/fs-remote` je zatím jen skelet bez adaptérů), fronty a synchronizace
-(etapa 7; úplné vynucení read-only pro všechny zápisy), Linux integrace
-(etapa 8), stabilizace (etapa 9), ukládání změn z konfiguračního dialogu do
-souboru. Podrobný přehled je v `TASKS.md` a `PROGRESS.md`.
+Co zatím **není** implementované: dokončení vzdálených systémů (etapa 6
+probíhá — hotové je FTP/FTPS v `rcommander-fs-remote`; SFTP/SSH, SMB,
+profily/klíčenka a přenosy mezi servery jsou rozpracované), fronty
+a synchronizace (etapa 7; úplné vynucení read-only pro všechny zápisy),
+Linux integrace (etapa 8), stabilizace (etapa 9), ukládání změn
+z konfiguračního dialogu do souboru. Podrobný přehled je v `TASKS.md`
+a `PROGRESS.md`.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 

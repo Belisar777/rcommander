@@ -7,3 +7,16 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rcommander-core.workspace = true
+suppaftp.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-pemfile.workspace = true
+webpki-roots.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

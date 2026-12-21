@@ -2,21 +2,22 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 5 — Archivy (dle `SPEC.md` kapitoly 8) — **DONE**.
-- **Poslední ověřený hotový úkol:** E5-T07 — Akceptační scénáře, fixtures,
-  dokumentace a regrese; předtím E5-T06 — TUI integrace archivů. Etapa 4 je
-  **DONE** (E4-T01 až E4-T08).
-- **Rozpracovaný úkol:** žádný; etapa 5 je dokončena.
-- **Další úkoly etapy:** žádné; etapa 6 čeká na schválení uživatele.
-- **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
-  se úkoly plní průběžně. Po dokončení etapy 5 se zastaví a vyžádá schválení
-  etapy 6.
+- **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
+- **Poslední ověřený hotový úkol:** E6-T01 — FTP a FTPS backend; předtím
+  E5-T07 (etapa 5 **DONE**, E5-T01 až E5-T07) a etapa 4 **DONE** (E4-T01 až
+  E4-T08).
+- **Rozpracovaný úkol:** žádný; E6-T01 je hotový, E6-T02 čeká na zahájení.
+- **Další úkoly etapy:** E6-T02 — SFTP backend, SSH klíče a agent; dále
+  E6-T03 (SMB), E6-T04 (profily/klíčenka), E6-T05 (přenos mezi servery),
+  E6-T06 (průběh/pozadí), E6-T07 (akceptace/dokumentace).
+- **Režim schvalování:** uživatel schválil etapu 6; uvnitř etapy se úkoly
+  plní průběžně, po dokončení celé etapy 6 se zastaví a vyžádá schválení
+  etapy 7.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
-  se skutečným stavem kódu (falešné `DONE` a vymyšlené E4/E5/E6 sekce byly
-  odstraněny), 2026-12-20 znovu sjednoceny a po E5-T01 až E5-T07
-  aktualizovány: etapa 5 je `DONE` (E5-T01 až E5-T07), etapa 6 ani další
-  etapy nejsou implementované a čekají na schválení. `SPEC.md` zůstává
-  jediný zdroj pravdy a rozsah je celý produkt bez zužování.
+  se skutečným stavem kódu, 2026-12-21 aktualizovány po E5-T01 až E5-T07
+  (etapa 5 `DONE`) a po E6-T01 (FTP/FTPS hotové, etapa 6 `IN_PROGRESS`).
+  `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt bez
+  zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -101,7 +102,7 @@
   filtrů, limity (výchozí 64 KiB/200 řádků náhledu, 10 000 výsledků,
   8192 bajtů binární sonda), volitelné `rg`/`fd`, kódování a virtuální panel.
 
-### Etapa 5 — Archivy (IN_PROGRESS)
+### Etapa 5 — Archivy (DONE)
 
 - **E5-T01** — Bezpečné čtení archivů a detekce formátu (090–093, 095, 096,
   107): **DONE** (2026-12-20). `crates/archive/src/walk.rs` nyní obsahuje
@@ -195,17 +196,40 @@
   `docs/architecture.md`, `docs/keybindings.md`, `docs/security.md`,
   `docs/decisions.md` (ADR-042), `README.md` a `config.example.toml`.
 
-### Etapy 6–9 (TODO)
+### Etapa 6 — Vzdálené systémy (IN_PROGRESS)
 
-- Nezačato. `crates/fs-remote` je jen 5řádkový skelet bez backendů a bez
-  testů (FTP/FTPS/SFTP/SMB nejsou implementované); chybí vzdálené backends,
-  fronty, synchronizace, read-only vynucení, shell integrace, Git status,
-  sudo/polkit, relace, výkonové ověření a finální dokumentace.
+- **E6-T01** — FTP a FTPS backend (108, 109): **DONE** (2026-12-21).
+  `crates/fs-remote/src/ftp.rs` implementuje `FtpBackend` pro plain FTP
+  a explicitní FTPS (`suppaftp` 6.3 s `rustls` a `no-log`), ověření TLS
+  certifikátu přes rustls 0.23 bez možnosti vypnutí (systémové/Mozilla
+  kořeny + volitelný PEM `ca_cert_file`), redigované `FtpCredentials`/
+  `FtpConfig` bez `Serialize`, validaci absolutních UTF-8 cest bez `.`/`..`
+  a řídicích znaků, MLSD s fallbackem na `LIST`, streamovací
+  `download_to`/`upload_from`, bezpečný zápis přes dočasný soubor + `SIZE`
+  + `RNFR`/`RNTO` (včetně zálohy původního cíle), rekurzivní kopii a mazání,
+  poctivé `Capabilities` (`atomic_rename`/`chmod`/`chown`/`symlink`/
+  `hardlink`/`resume = false`, `streaming = true`) a typované mapování chyb
+  (`Connection`/`Authentication`/`Verification`/`Remote`). `FileBackend`
+  rozšířeno o `read_file`/`write_file`; `LocalBackend` zapisuje přes dočasný
+  soubor ve stejné složce s bezpečnou instalací. Offline testy používají
+  vestavěný loopback FTP/FTPS server (`ftp/test_server.rs`, in-memory FS,
+  volitelné vypnutí MLSD, simulovaná chyba `STOR`, `rcgen` certifikát);
+  17 testů `rcommander-fs-remote` + volitelné `#[ignore]` integrační testy
+  v `tests/ftp_integration.rs`. Dokumentace: ADR-043, `docs/security.md`,
+  `docs/architecture.md`, `README.md`.
+
+### Etapy 7–9 (TODO)
+
+- Nezačato. Chybí fronty a synchronizace (etapa 7), úplné vynucení
+  read-only (198), Linux integrace (etapa 8), stabilizace (etapa 9),
+  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T02 až E6-T07
+  (SFTP/SSH, SMB, profily/klíčenka, přenosy mezi servery, průběh na pozadí,
+  akceptace).
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; etapa 5 je dokončena a čeká na schválení
-  pokračování etapou 6.
+- Žádný úkol není rozpracovaný; E6-T01 je dokončen a dalším krokem je
+  E6-T02 v rámci schválené etapy 6.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -215,15 +239,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-21, po dokončení etapy 5 (E5-T01 až E5-T07:
-archivy, TUI integrace, fixtures a dokumentace).
+bez `rustup`). Datum: 2026-12-21, po dokončení E6-T01 (FTP/FTPS backend).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 773 testů, 0 selhalo** (`rcommander-tui` 400+6 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 17 unit + 5 add + 8 create + 14 extract + 4 integrity/password + 8 read integračních, `fs-remote` 0). |
+| `cargo test --workspace` | **Prošlo: 795 testů, 0 selhalo** (`rcommander-tui` 400+6 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 27+4, `fs-local` 80, `fs-remote` 17 + 2 ignored integrační, `rename` 27, `archive` 17 unit + 5 add + 8 create + 14 extract + 4 integrity/password + 8 read integračních). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -250,8 +273,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   čtení/extraktu vrátí typovanou chybu s cestou) — jde o známé omezení,
   ne o falešně označenou hotovou funkci; úplné vynucení read-only pro
   všechny zápisy patří do etapy 7 (198).
-- **Etapa 6:** `TODO` — `crates/fs-remote` je prázdný 5řádkový skelet (0 testů),
-  žádné FTP/FTPS/SFTP/SMB adaptéry.
+- **Etapa 6:** `IN_PROGRESS` — E6-T01 (FTP/FTPS) hotové a otestované
+  (17 offline testů, 2 volitelné `#[ignore]` integrační). SFTP/SSH, SMB,
+  profily/klíčenka, přenosy mezi servery, průběh na pozadí a akceptace
+  (E6-T02 až E6-T07) zatím nejsou hotové. Implicitní FTPS není podporován
+  (jen explicitní `AUTH TLS`); síťové integrační testy vyžadují izolovaný
+  lokální server a jsou ve výchozím stavu vypnuté.
 - **Etapy 7–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool` a nově
@@ -284,6 +311,11 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   kanálem, nové akce v keymapě/paletě, `general.read_only` a
   `ShellOptions::read_only` blokující zápisy archivů v etapě 5 (plné
   vynucení 198 v etapě 7).
+  ADR-043 — FTP/FTPS backend: `suppaftp` 6.3 s `rustls` a `no-log`,
+  explicitní FTPS s ověřením certifikátu bez možnosti vypnutí, redigované
+  přihlašovací údaje bez `Serialize`, validace vzdálených cest, bezpečný
+  zápis přes dočasný soubor + `SIZE` + `RNFR`/`RNTO`, poctivé schopnosti,
+  typované chyby a vestavěný loopback FTP/FTPS server pro offline testy.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -293,9 +325,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- **Etapa 5 je dokončena** (E5-T01 až E5-T07, všech 773 testů prošlo, release
-  build bez varování). Zastavit se a vyžádat schválení uživatele pro etapu 6
-  (vzdálené systémy — FTP/FTPS, SFTP, SMB; nejprve E6-T01).
-- Před zahájením etapy 6 je potřeba doplnit chybějící `smbclient` v prostředí
-  (pro SMB testy) a rozhodnout o schválených síťových závislostech podle
-  `TASKS.md` / `SPEC.md`.
+- Pokračovat **E6-T02 — SFTP backend, SSH klíče a agent** (funkce 110, 112,
+  121, 122): ověřit dostupné API `russh`/`russh-sftp`, ověření SSH host key
+  proti známým klíčům (žádné tiché přijetí), klíče/agent bez hesel v TOML,
+  typované chyby, offline testy a volitelné integrační testy proti
+  izolovanému lokálnímu `sshd`; poté povinné kontroly a commit.
+- Po dokončení celé etapy 6 (E6-T07) se zastavit a vyžádat schválení etapy 7.
