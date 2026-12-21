@@ -26,7 +26,7 @@ use crate::error::{
 use crate::extract::{ExtractionOptions, extract_archive};
 use crate::temp::{create_temp_dir, create_temp_file, remove_temp_path};
 use crate::walk::{
-    ArchiveFormat, ArchiveLimits, archive_entries_with_password, detect_format,
+    ArchiveFormat, ArchiveLimits, archive_entries_with_password, detect_format, spawn_with_retry,
     validate_symlink_target,
 };
 
@@ -1016,13 +1016,15 @@ fn create_7z_with_program(
     }
 
     let program_name = program.to_string_lossy().into_owned();
-    let output = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(&args)
         .current_dir(source_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
+        .stderr(Stdio::piped());
+    let output = spawn_with_retry(&mut command)
+        .and_then(|child| child.wait_with_output())
         .map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
                 ArchiveError::ExternalProgramNotFound {

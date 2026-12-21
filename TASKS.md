@@ -943,7 +943,23 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   - testy pokryjí poškozený archiv, špatné heslo, správné heslo u
     podporovaných formátů (ZIP/7z/RAR, pokud je backend umí), chybějící
     nástroj a nepřítomnost hesla v logu.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-21). `crates/archive/src/integrity.rs` přidává
+  `test_archive_integrity`, `IntegrityOptions` a `IntegrityReport` pro všech
+  šest formátů: nativní TAR/TAR.GZ/TAR.XZ/ZIP se čtou celé do konce
+  (gzip/xz/ZIP CRC a AES autentizace), 7z/RAR se ověřují přes
+  `7z t`/`unrar t` (program + argumenty bez shellu, nenulový exit je vždy
+  `IntegrityFailed`, chybějící nástroj `ExternalProgramNotFound`). Přidány
+  `ArchiveError::PasswordRequired`, `InvalidPassword`, `IntegrityFailed`,
+  `archive_entries_with_password`/`archive_walk_with_password`, `password`
+  v `ExtractionOptions`/`AddOptions` a přebalení šifrovaných archivů se
+  stejným heslem; heslo je v `Debug` vždy `<redacted>` a výstup externích
+  nástrojů se před chybou rediguje. Opravena přechodná ETXTBSY chyba
+  spouštění testovacích skriptů (`spawn_with_retry`). 3 integrity + 1 walk
+  + 1 extract unit testů a 4 integrační testy v
+  `tests/integrity_passwords.rs` (platné/prázdné/zkrácené/poškozené archivy
+  všech formátů, ZIP/7z bez/špatné/správné heslo pro listování, extrakci,
+  integritu a přebalení, redakce hesla, limity, traversal, chybějící
+  nástroj). Dokumentace `docs/security.md`. ADR-041.
 
 ### E5-T06 — TUI integrace archivů
 

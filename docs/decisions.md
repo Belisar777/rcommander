@@ -1391,3 +1391,76 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   adresářů, chybu při přebalení (nečitelný zdroj) s nezměněným archivem a
   úklidem, read-only/neplatnou kompresi, TAR.XZ/RAR/neznámý obsah,
   chybějící archiv a archiv-adresář.
+
+## ADR-041 — Test integrity archivů a heslem chráněné archivy
+
+- **Datum:** 2026-12-21
+- **Stav:** přijato
+- **Kontext:** E5-T05 (funkce 105, 106) vyžaduje ověření integrity všech
+  podporovaných formátů s jasným výsledkem a bez předstíraného úspěchu při
+  chybě externího programu. Zároveň je potřeba bezpečně otevírat šifrované
+  archivy (ZIP, 7z, RAR podle možností backendu) a předávat heslo tak, aby
+  se nikdy neobjevilo v logu, chybové zprávě, `Debug` výstupu ani TOML.
+- **Rozhodnutí:**
+  - Nový modul `crates/archive/src/integrity.rs` exportuje
+    `test_archive_integrity(archive_path, &IntegrityOptions)` a
+    `IntegrityReport { format, entries, total_bytes }`. `IntegrityOptions`
+    nese volitelné `password` (redigované v `Debug`) a `ArchiveLimits`.
+  - Před vlastním čtením dat se archiv načte a validuje přes
+    `archive_entries_with_password` (formát, traversal, absolutní cesty,
+    nepodporované typy, symlinky, limity). Selhání čtení při listování se
+    mapuje na `ArchiveError::IntegrityFailed`; chybějící soubor zůstává
+    `Io`, limity `LimitError`, traversal `PathTraversal`, neznámý obsah
+    `UnsupportedFormat`, chybějící nástroj `ExternalProgramNotFound`.
+  - Nativní TAR/TAR.GZ/TAR.XZ se čtou celé do `io::sink()` a po konci TAR
+    se dočte zbytek streamu, aby se ověřily gzip CRC/délka, xz checksum
+    a zachytilo zkrácení. ZIP se čte po jednotlivých položkách do konce
+    (CRC a AES autentizační tag se ověřují při dočtení). Chyby čtení dat
+    jsou `IntegrityFailed`.
+  - 7z se ověřuje přes `7z t -y -p<heslo> -- <archiv>`, RAR přes
+    `unrar t -p<heslo> -- <archiv>` (program + argumenty, stdin zavřené,
+    bez shellu). Nenulový exit je vždy `IntegrityFailed` (nikdy úspěch).
+    Prázdné archivy 7z/RAR se po úspěšném ověření listování externím
+    testem neověřují, protože `unrar t` vrací pro platný prázdný RAR kód 10
+    („No files to extract“).
+  - Heslo se předává jako jediný argument `-p<heslo>` (nebo `-p-` bez
+    hesla, což zakáže interaktivní prompt). Nikdy se nepoužívá shell ani
+    proměnná prostředí. Výstup externích programů se před vložením do chyby
+    rediguje (`redact_password` nahradí výskyt hesla `<redacted>`).
+    `ExtractionOptions`, `CreationOptions`, `AddOptions` i `IntegrityOptions`
+    mají ruční `Debug`, který heslo zobrazí jen jako `<redacted>`.
+  - Nové chybové varianty `ArchiveError::PasswordRequired`,
+    `InvalidPassword` a `IntegrityFailed` nesou jen cestu k archivu
+    (případně popis bez hesla). Chyby šifrování se rozlišují: bez hesla
+    `PasswordRequired`, se špatným heslem `InvalidPassword`; u
+    nešifrovaného archivu se heslo ignoruje. ZIP používá
+    `by_index_decrypt` a mapuje `PASSWORD_REQUIRED`/`InvalidPassword`;
+    externí nástroje se detekují podle výstupu obsahujícího „password“ nebo
+    „encrypted“.
+  - `archive_entries_with_password` a `archive_walk_with_password` jsou
+    nové varianty stávajícího API; `archive_entries`/`archive_walk` zůstaly
+    bez hesla. `ExtractionOptions` a `AddOptions` dostaly `password`;
+    `add_to_archive` šifrovaný archiv extrahuje i přebalí se stejným heslem
+    a před náhradou ověří nový archiv s heslem. TAR/TAR.GZ heslo odmítnou
+    jako nepodporované.
+  - Spouštění externích nástrojů (`spawn_with_retry`) krátce opakuje spawn
+    při `ExecutableFileBusy` (ETXTBSY), což odstraňuje přechodnou chybu při
+    souběžném vytváření a spouštění testovacích skriptů v multithreadovém
+    testovacím procesu; shell se stále nepoužívá.
+- **Důsledky:** Integrita 7z/RAR vyžaduje nainstalovaný `7z`/`unrar` a
+  jejich selhání je vždy hlášeno jako chyba. Šifrovaný RAR nelze v testech
+  vytvořit bez zakázaného `rar` (tvorba RARu je podle 096 zakázaná), takže
+  RAR je testován na nešifrovaných fixture a předávání hesla pro RAR je
+  pokryté unit testy s falešným skriptem. Heslo je viditelné v seznamu
+  procesů operačního systému po dobu běhu `7z`/`unrar` (dané jejich CLI);
+  v aplikaci, logu ani TOML se neukládá.
+- **Ověření:** `cargo test -p rcommander-archive` (17 unit + 5 add + 8
+  create + 14 extract + 4 integrity/password + 8 read integračních testů)
+  pokrývá platné i prázdné archivy všech šesti formátů, zkrácené archivy,
+  poškození dat se zachovanými hlavičkami (ZIP CRC, RAR CRC), neznámý
+  obsah, limity a traversal, šifrované ZIP/7z bez hesla, se špatným a se
+  správným heslem (listování, extrakce, integrita, přebalení), redakci
+  hesla v chybách a `Debug`, chybějící nástroj a selhání externího
+  programu, které nikdy nevrací úspěch. Testy 7z/RAR se při chybějícím
+  nástroji přeskočí s výpisem; offline unit testy chybějící program ověřují
+  vždy.

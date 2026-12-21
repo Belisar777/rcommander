@@ -275,11 +275,38 @@ fn unrar_available_with_program(program: &OsStr) -> bool {
 }
 
 fn program_available(program: &OsStr, args: &[&str]) -> bool {
-    Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args.iter().copied())
         .stdin(std::process::Stdio::null())
-        .output()
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    spawn_with_retry(&mut command)
+        .and_then(|child| child.wait_with_output())
         .is_ok_and(|output| output.status.success())
+}
+
+/// Spawn an external program, retrying briefly on `ETXTBSY`.
+///
+/// Executing a freshly written script while another thread has just forked
+/// can transiently fail with `ExecutableFileBusy` (the forked child briefly
+/// inherits the write descriptor). Retrying the spawn avoids spurious
+/// failures without ever using a shell.
+pub(crate) fn spawn_with_retry(command: &mut Command) -> io::Result<std::process::Child> {
+    const MAX_ATTEMPTS: usize = 16;
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error)
+                if error.kind() == io::ErrorKind::ExecutableFileBusy && attempt < MAX_ATTEMPTS =>
+            {
+                attempt += 1;
+                std::thread::yield_now();
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn check_archive_size(root: &Path, limits: &ArchiveLimits) -> Result<()> {
@@ -973,10 +1000,14 @@ pub(crate) fn command_output(
     path: &Path,
     password: Option<&str>,
 ) -> Result<Output> {
-    let output = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(std::process::Stdio::null())
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = spawn_with_retry(&mut command)
+        .and_then(|child| child.wait_with_output())
         .map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
                 ArchiveError::ExternalProgramNotFound {

@@ -3,18 +3,18 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 5 — Archivy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E5-T04 — Přidání do archivu bezpečným
-  přebalením (103); etapa 4 je **DONE** (E4-T01 až E4-T08).
-- **Rozpracovaný úkol:** žádný; E5-T05 je další `TODO` úkol.
-- **Další úkoly etapy:** E5-T05 až E5-T07 jsou `TODO`.
+- **Poslední ověřený hotový úkol:** E5-T05 — Test integrity a heslem
+  chráněné archivy (105, 106); etapa 4 je **DONE** (E4-T01 až E4-T08).
+- **Rozpracovaný úkol:** žádný; E5-T06 je další `TODO` úkol.
+- **Další úkoly etapy:** E5-T06 a E5-T07 jsou `TODO`.
 - **Režim schvalování:** uživatel schvaluje vždy celou etapu; uvnitř etapy
   se úkoly plní průběžně. Po dokončení etapy 5 se zastaví a vyžádá schválení
   etapy 6.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
   se skutečným stavem kódu (falešné `DONE` a vymyšlené E4/E5/E6 sekce byly
-  odstraněny), 2026-12-20 znovu sjednoceny a po E5-T01 až E5-T04
-  aktualizovány: aktuální etapa je 5, E5-T01 až E5-T04 jsou `DONE`, E5-T05
-  až E5-T07 jsou `TODO`; etapa 6 ani další etapy nejsou implementované.
+  odstraněny), 2026-12-20 znovu sjednoceny a po E5-T01 až E5-T05
+  aktualizovány: aktuální etapa je 5, E5-T01 až E5-T05 jsou `DONE`, E5-T06
+  a E5-T07 jsou `TODO`; etapa 6 ani další etapy nejsou implementované.
   `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt bez
   zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
@@ -159,8 +159,23 @@
   `rename`. TAR.XZ a RAR jsou pro přidání odmítnuty jako read-only, chyba
   ponechá původní archiv beze změny a uklidí dočasná data. Přidáno 5
   integračních testů v `crates/archive/tests/add_archives.rs`. ADR-040.
-- **E5-T05 až E5-T07**: `TODO` — bez implementace a testů (integrita
-  a hesla, TUI integrace, fixtures/dokumentace).
+- **E5-T05** — Test integrity a heslem chráněné archivy (105, 106):
+  **DONE** (2026-12-21). Nový `crates/archive/src/integrity.rs` poskytuje
+  `test_archive_integrity`, `IntegrityOptions` a `IntegrityReport`: nativní
+  TAR/TAR.GZ/TAR.XZ/ZIP se čtou celé do konce (gzip/xz/ZIP CRC a AES
+  autentizace), 7z/RAR se ověřují přes `7z t`/`unrar t` (program +
+  argumenty bez shellu, nenulový exit je vždy `IntegrityFailed`, chybějící
+  nástroj `ExternalProgramNotFound`). Přidány `ArchiveError::PasswordRequired`,
+  `InvalidPassword`, `IntegrityFailed`, `archive_entries_with_password`,
+  `archive_walk_with_password`, `password` v `ExtractionOptions`/`AddOptions`
+  a přebalení šifrovaných archivů se stejným heslem; heslo je v `Debug`
+  vždy `<redacted>`, výstup externích nástrojů se před chybou rediguje.
+  Opravena přechodná ETXTBSY chyba při spouštění testovacích skriptů
+  (`spawn_with_retry`). Přidány 3 integrity + 1 walk + 1 extract unit testů
+  a 4 integrační testy v `crates/archive/tests/integrity_passwords.rs`.
+  Dokumentace `docs/security.md`. ADR-041.
+- **E5-T06 až E5-T07**: `TODO` — bez implementace a testů (TUI integrace,
+  fixtures/dokumentace).
 
 ### Etapy 6–9 (TODO)
 
@@ -171,7 +186,7 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E5-T05 je další `TODO` úkol.
+- Žádný úkol není rozpracovaný; E5-T06 je další `TODO` úkol.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -181,15 +196,16 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-20, po dokončení E5-T04 (archivy: bezpečné
-čtení, detekce formátu, bezpečná extrakce, tvorba a přebalení archivů).
+bez `rustup`). Datum: 2026-12-21, po dokončení E5-T05 (archivy: bezpečné
+čtení, detekce formátu, bezpečná extrakce, tvorba, přebalení, integrita
+a hesla).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 750 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 12 unit + 5 add + 8 create + 14 extract + 8 read integračních, `fs-remote` 0). |
+| `cargo test --workspace` | **Prošlo: 759 testů, 0 selhalo** (`rcommander-tui` 388+4 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 26+4, `fs-local` 76, `rename` 27, `archive` 17 unit + 5 add + 8 create + 14 extract + 4 integrity/password + 8 read integračních, `fs-remote` 0). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -204,12 +220,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 - **Prostředí:** `rustfmt`/`clippy`, `rg`, `fd`/`fdfind`, `7z`/`7zz` a
   `unrar`/`unrar-free` jsou nainstalované lokálně v `~/.local` (bez rootu,
   úpravy systému nebyly provedeny). `smbclient` stále chybí (pro etapu 6).
-- **Archive crate:** E5-T01 až E5-T04 hotové a otestované (12 unit + 8
-  integračních čtení + 14 integračních extrakce + 8 integračních tvorby + 5
-  integračních přebalení); další krok je E5-T05 (integrita a hesla).
+- **Archive crate:** E5-T01 až E5-T05 hotové a otestované (17 unit + 5 add
+  + 8 create + 14 extract + 4 integrity/password + 8 read integračních);
+  další krok je E5-T06 (TUI integrace archivů).
 - **Etapa 4:** hotové E4-T01 až E4-T08; fmt, check, clippy, testy i release
   build procházejí.
-- **Etapa 5:** `IN_PROGRESS` — E5-T01 až E5-T04 `DONE`, E5-T05 až E5-T07
+- **Etapa 5:** `IN_PROGRESS` — E5-T01 až E5-T05 `DONE`, E5-T06 a E5-T07
   `TODO`.
   Zakázaný `create_rar_archive()` a `CreateFormat::Rar` byly odstraněny
   (096 jen čtení/extrakce).
@@ -239,6 +255,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   ADR-040 — přidání do archivu bezpečným přebalením: staging v cílové
   složce, sloučení nových položek, `EntryCollision`/`replace_existing`,
   ověření nového archivu a atomická náhrada `rename`.
+  ADR-041 — integrita a hesla: nativní dočtení TAR/TAR.GZ/TAR.XZ/ZIP
+  (CRC/checksumy), `7z t`/`unrar t` bez shellu, typované
+  `PasswordRequired`/`InvalidPassword`/`IntegrityFailed`, redakce hesla
+  v chybách a `Debug`, přebalení šifrovaných archivů se stejným heslem.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -248,12 +268,14 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E5-T05 — Test integrity a heslem chráněné archivy**: ověření
-  integrity všech šesti formátů s jasným výsledkem pro platný i poškozený
-  archiv (bez předstíraného úspěchu při chybě externího programu), bezpečné
-  předávání hesla (program + argumenty, nikdy log/TOML), správné/špatné
-  heslo pro ZIP/7z/RAR podle možností backendu, chybějící nástroj a testy
-  včetně nepřítomnosti hesla v logu; doplnit `docs/security.md`.
-- Poté postupně E5-T06 a E5-T07; po dokončení celé etapy 5 spustit všechny
-  povinné kontroly (`fmt`, `check`, `clippy -D warnings`, `test`, `release`)
-  a zastavit se s žádostí o schválení etapy 6.
+- Pokračovat **E5-T06 — TUI integrace archivů**: Enter na archiv otevře
+  obsah ve virtuálním panelu (navigace, Esc zpět bez ztráty značek/filtru),
+  extrakce vybraných položek z palety na pozadí (worker + kanál, přesné
+  chyby cest), tvorba archivu, přidání a test integrity z palety, read-only
+  blokace zápisů srozumitelnou chybou, testy přes `TestBackend` (vstup do
+  archivu, navigace, extrakce, chybový stav, klávesové mapování, malý
+  terminál).
+- Poté E5-T07 (fixtures/README, dokumentace, akceptační scénáře a regrese);
+  po dokončení celé etapy 5 spustit všechny povinné kontroly (`fmt`,
+  `check`, `clippy -D warnings`, `test`, `release`) a zastavit se s žádostí
+  o schválení etapy 6.

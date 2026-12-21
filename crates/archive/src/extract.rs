@@ -32,7 +32,7 @@ use crate::error::{
 use crate::temp::{create_temp_file, create_temp_symlink};
 use crate::walk::{
     ArchiveEntry, ArchiveFormat, ArchiveLimits, archive_entries_with_password, detect_format,
-    external_password_arg, is_tar_metadata, normalize_entry_path, open_zip_entry,
+    external_password_arg, is_tar_metadata, normalize_entry_path, open_zip_entry, spawn_with_retry,
     validate_symlink_target,
 };
 
@@ -958,13 +958,14 @@ fn extract_external_file(
     let mut target = TempFileTarget::create(target_dir, entry, options)?;
     let program_name = tool.program.to_string_lossy().into_owned();
     let args = tool.extraction_args(archive_path, entry, options.password.as_deref());
-    let mut child = Command::new(tool.program)
+    let mut command = Command::new(tool.program);
+    command
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| spawn_error(&program_name, error))?;
+        .stderr(Stdio::piped());
+    let mut child =
+        spawn_with_retry(&mut command).map_err(|error| spawn_error(&program_name, error))?;
     let mut stdout = child
         .stdout
         .take()

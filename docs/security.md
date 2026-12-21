@@ -48,6 +48,49 @@ explicitní spuštění spustitelného souboru (`Run`).
 - Terminál se stejně jako u editoru dočasně uvolní a po skončení programu
   obnoví.
 
+## Archivy
+
+Archivy jsou zpracovávány v `crates/archive` (funkce 090–093, 095–096,
+099–103, 105–107). RAR je pouze čtení a extrakce; tvorba RARu je zakázaná
+(096).
+
+- **Detekce a validace:** formát se určuje podle magic bytes, ne podle
+  přípony. Před jakýmkoli zápisem se načtou a ověří všechny položky:
+  odmítají se traversal (`../`), absolutní cesty, NUL bajty, nepodporované
+  typy položek a symbolické odkazy mířící mimo kořen archivu. Platí
+  konfigurovatelné limity `max_items`, `max_total_bytes` a
+  `max_archive_size`, které se kontrolují před nebo průběžně bez překročení.
+- **Extrakce:** zapisuje se jen do cílového adresáře, rodičovské složky se
+  kontrolují proti symlinkům, data se streamují přes dočasný soubor
+  `.rcommander-tmp-<pid>-<counter>` (mode 0600, `O_EXCL`) a cíl se dokončí
+  atomicky (pevný odkaz bez přepisu, nebo `rename` při `overwrite`).
+  Existující cíl bez `overwrite` se nepřepíše; při chybě se dočasná data
+  uklidí. `read_only` odmítne všechny zápisy ještě před přístupem k cíli.
+  Symlinky se vytvoří jen po ověření cíle a jen při `preserve_symlinks`.
+- **Tvorba a přidání:** archiv se vytvoří do dočasné cesty v cílové složce,
+  ověří se a teprve potom se nainstaluje (`hard_link` bez přepisu nebo
+  `rename` s `overwrite`). Přidání do existujícího archivu probíhá vždy
+  bezpečným přebalením přes staging; původní archiv se přímo neupravuje a
+  při chybě zůstane byte-for-byte nedotčený.
+- **Externí nástroje:** `7z` a `unrar` se spouštějí jako program + pole
+  argumentů bez shellu, se zavřeným stdin a s cestami jako samostatnými
+  argumenty. Chybějící program je typovaná chyba
+  `ExternalProgramNotFound`, ne pád. Nenulový exit externího programu je
+  vždy chyba; test integrity nikdy nepředstírá úspěch.
+- **Hesla:** heslo se předává externím nástrojům jako jediný argument
+  `-p<heslo>` (bez hesla `-p-`, které zakáže interaktivní dotaz). Heslo se
+  nikdy neukládá do TOML, logů ani chybových zpráv; výstup externích
+  programů se před vložením do chyby rediguje (`<redacted>`) a `Debug`
+  výstupy voleb zobrazují heslo jen jako `<redacted>`. Chybějící heslo u
+  šifrovaného archivu je `PasswordRequired`, špatné heslo `InvalidPassword`;
+  u nešifrovaného archivu se heslo ignoruje. TAR/TAR.GZ šifrování
+  nepodporují a heslo odmítnou. Poznámka: během běhu `7z`/`unrar` je heslo
+  viditelné v seznamu procesů operačního systému (dané jejich CLI).
+- **Test integrity:** nativní TAR/TAR.GZ/TAR.XZ a ZIP se čtou celé včetně
+  dočtení streamu (gzip CRC/délka, xz checksum, ZIP CRC/AES autentizace);
+  7z/RAR se ověřují přes `7z t`/`unrar t`. Poškození nebo zkrácení vrací
+  `IntegrityFailed` s cestou k archivu.
+
 ## Testy
 
 `crates/app/src/launch.rs` testuje s falešnými skripty `gio` a editoru
@@ -56,3 +99,10 @@ shellových metaznaků v cestě), nenulový exit kód, chybějící program, př
 jedno nahrazení `{path}`, non-UTF-8 cestu, odmítnutí spustitelného souboru
 pro GIO, odmítnutí relativní/NUL/prázdné cesty a ověření potvrzeného
 spuštění. Žádné skutečné uživatelské soubory se nepoužívají.
+
+Archivy testuje `crates/archive` s deterministickými fixture v
+`tests/fixtures/archives/` a s dočasnými archivy vytvořenými v `tempfile`
+(včetně šifrovaných ZIP/7z): bezpečné čtení, extrakce, tvorba, přebalení,
+integrita, hesla, limity, traversal, symlinky, read-only a chybějící nebo
+selhávající externí nástroje. Žádná reálná uživatelská data se
+nepoužívají.
