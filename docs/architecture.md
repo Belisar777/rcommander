@@ -20,9 +20,9 @@ rozsah funkcí je `SPEC.md`; tento dokument nevymýšlí nové funkce.
 ## Směr závislostí
 
 ```
-app ──> tui ──> config, archive
- │       │        │
+app ──> tui ──> config, archive, rename, search
  │       └──> core <── fs-local, fs-remote, archive, rename, search
+ ├──> config, fs-local
  └──> core
 ```
 
@@ -56,6 +56,19 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   (`atomic_rename = false`, chmod/chown/symlink/hardlink/resume = false,
   `streaming = true`); nepodporované operace vrací `Unsupported`. Podrobnosti:
   ADR-043.
+- SFTP (`crates/fs-remote/src/sftp.rs`, funkce 110, 112, 121, 122) je druhý
+  vzdálený backend: `russh` 0.63 + `russh-sftp` 4.0 na vlastním
+  current-thread Tokio runtime, ověření SSH host key proti `known_hosts`
+  (neznámý klíč odmítnut, změněný vždy, volitelný trust-on-first-use klíč
+  uloží a zaloguje fingerprint), autentizace klíčovým souborem nebo
+  ssh-agentem bez ukládání tajných údajů. Implementuje `list`/`stat`,
+  `create_dir`, `create_file`, `read_file`, bezpečný `write_file` přes
+  dočasný soubor, `rename`, streamovací rekurzivní `copy`, `move_entry`
+  (v rámci složky rename, mezi složkami kopie → ověření → smazání zdroje) a
+  rekurzivní `remove_entry` bez následování symlinků. Schopnosti jsou poctivé
+  (`atomic_rename`, `chmod`, `chown`, `symlink`, `hardlink`, `resume` =
+  false, `streaming` = true); nepodporované operace vrací `Unsupported`.
+  Podrobnosti: ADR-044 a `docs/security.md`.
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.
@@ -118,7 +131,9 @@ Queued -> Running -> Completed
 - Undo journal existuje jen pro vratné operace; u hromadného přejmenování drží
   poslední úspěšnou dávku (`directory` + páry původní/cílový název) a provádí
   ji přes stejný dvoufázový plán (funkce 050, 071). Trvalé mazání Undo nemá a
-  jiná zaznamenaná operace předchozí dávku nahradí.
+  jiná zaznamenaná operace předchozí dávku nahradí. **Stav:** `Action::Undo`
+  v TUI dnes obsluhuje jen tuto dávku hromadného přejmenování; Undo běžného
+  přejmenování/kopie (funkce 050) není dokončené (viz `TASKS.md` E2-T12).
 - Read-only režim (198) blokuje zápisy ve všech vrstvách včetně archivů a akcí
   spouštěných aplikací; omezení externího shellu pouze oznámí.
 
@@ -145,7 +160,10 @@ jsou normalizované, viz ADR-015.
   dočasně uvolní a po návratu obnoví. Podrobnosti viz `docs/security.md`.
 
 `rcommander-tui` je v etapě 1 závislý na `rcommander-config` (keymapa) a
-`ratatui` 0.29 s crossterm backendem. Vrstvy:
+`ratatui` 0.29 s crossterm backendem; v etapách 3–5 přibyly závislosti
+`rcommander-core`, `rcommander-archive`, `rcommander-rename` a
+`rcommander-search` (`rcommander-fs-local` je jen dev-závislost pro testy).
+Vrstvy:
 
 - `app.rs` — čistý stav (`App`): dva panely, aktivní panel, přepínač skrytých
   souborů, příznak ukončení, oznámení, režim úprav rychlého filtru a modální
@@ -153,6 +171,8 @@ jsou normalizované, viz ADR-015.
   oblíbených adresářů, informací o souboru, hledání, virtuálního panelu
   výsledků a rychlého náhledu; akce z keymapy a události myši mění stav bez
   terminálu;
+- `clipboard.rs` — kopírování názvu/cesty do schránky přes `wl-copy`/`xclip`
+  (bez OSC 52; částečná implementace E2-T11, viz `TASKS.md`);
 - `search_dialog.rs` — čistý model 15 režimů hledání/metadat
   (`SearchDialog`), parsery velikostí a dat, validace regexů a převod na
   `SearchRequest` nebo `SavedFilter`;
@@ -323,11 +343,12 @@ ADR-016…ADR-021.
   `XDG_CONFIG_HOME` se podle XDG specifikace ignoruje.
 - `ConfigStore` drží cestu, aktivní konfiguraci a její původ
   (`Defaults`/`File`). Chybějící soubor při startu znamená výchozí hodnoty.
-- Reload je explicitní volání (TUI ho vyvolá při změně souboru): `Changed`,
-  `Unchanged`, nebo `FileMissing`. Při jakékoli chybě zůstává aktivní poslední
-  úspěšně načtená konfigurace — překlep ani dočasná nepřítomnost souboru nesmí
-  změnit chování; potvrzení trvalého mazání je vždy vynucené podle `SPEC.md`
-  §6 a hodnota `general.confirm_delete = false` jej nevypíná.
+- Reload je explicitní volání `ConfigStore::reload` (TUI ho zatím automaticky
+  nevyvolává při změně souboru): `Changed`, `Unchanged`, nebo `FileMissing`.
+  Při jakékoli chybě zůstává aktivní poslední úspěšně načtená konfigurace —
+  překlep ani dočasná nepřítomnost souboru nesmí změnit chování; potvrzení
+  trvalého mazání je vždy vynucené podle `SPEC.md` §6 a hodnota
+  `general.confirm_delete = false` jej nevypíná.
 - Reload mění pouze konfiguraci; obnovení obsahu panelů není jeho součástí
   (funkce 162 a 017).
 

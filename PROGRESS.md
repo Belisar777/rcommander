@@ -15,9 +15,12 @@
   etapy 7.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
   se skutečným stavem kódu, 2026-12-21 aktualizovány po E5-T01 až E5-T07
-  (etapa 5 `DONE`) a po E6-T01 (FTP/FTPS hotové, etapa 6 `IN_PROGRESS`).
-  `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt bez
-  zužování.
+  (etapa 5 `DONE`) a po E6-T01 (FTP/FTPS hotové, etapa 6 `IN_PROGRESS`),
+  2026-12-22 po E6-T02 a při auditu všech `.md` souborů proti kódu (opraveny
+  zastaralé stavy etap, chybějící SFTP dokumentace, nepravdivé tvrzení o
+  ukládání filtrů/keybindings a dvě falešná `DONE` v etapě 2 — E2-T11 a
+  E2-T12). `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt
+  bez zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -41,14 +44,19 @@
   a konfigurační dialog. Poznámka: TUI automaticky nenaslouchá změnám
   `config.toml`, reload API existuje.
 
-### Etapa 2 — Lokální soubory (DONE)
+### Etapa 2 — Lokální soubory (DONE s výhradou)
 
 - Funkce 023–027, 030, 032–044, 049–050, 132, 202.
 - Read-only lokální backend, výpis/metadata, navigace, výběr maskou/regexem,
   vytváření, přejmenování s kolizemi, bezpečné kopírování a přesun, trvalé
-  mazání s potvrzením, symbolické a pevné odkazy, chmod/chown, schránka,
-  Undo poslední vratné operace, GIO otevření, externí editor, potvrzené
-  spuštění.
+  mazání s potvrzením, symbolické a pevné odkazy, chmod/chown, GIO otevření,
+  externí editor, potvrzené spuštění.
+- **Výhrady (audit 2026-12-22):** E2-T11 (schránka) je jen částečná —
+  `crates/tui/src/clipboard.rs` používá `wl-copy`/`xclip` místo OSC 52,
+  chyby se ignorují a nejsou testy; E2-T12 (Undo) je hotové jen pro dávku
+  hromadného přejmenování (`Action::Undo` obsluhuje pouze `batch_rename`),
+  běžné přejmenování/kopie se do journalu nezapisují a `Journal::undo` je
+  pro ně stub. Obě úlohy jsou v `TASKS.md` vedeny jako částečné/TODO.
 
 ### Etapa 3 — Hromadné přejmenování (DONE)
 
@@ -214,9 +222,9 @@
   soubor ve stejné složce s bezpečnou instalací. Offline testy používají
   vestavěný loopback FTP/FTPS server (`ftp/test_server.rs`, in-memory FS,
   volitelné vypnutí MLSD, simulovaná chyba `STOR`, `rcgen` certifikát);
-  17 testů `rcommander-fs-remote` + volitelné `#[ignore]` integrační testy
-  v `tests/ftp_integration.rs`. Dokumentace: ADR-043, `docs/security.md`,
-  `docs/architecture.md`, `README.md`.
+  13 FTP/FTPS testů (celkem 17 s 4 společnými testy `common`) + volitelné
+  `#[ignore]` integrační testy v `tests/ftp_integration.rs`. Dokumentace:
+  ADR-043, `docs/security.md`, `docs/architecture.md`, `README.md`.
 - **E6-T02** — SFTP backend, SSH klíče a agent (110, 112, 121, 122): **DONE**
   (2026-12-22). `crates/fs-remote/src/sftp.rs` implementuje `SftpBackend`
   přes `russh` 0.63 (feature `ring`) a `russh-sftp` 4.0 na vlastním
@@ -287,6 +295,14 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 - **Archive crate:** E5-T01 až E5-T05 hotové a otestované (17 unit + 5 add
   + 8 create + 14 extract + 4 integrity/password + 8 read integračních);
   TUI integrace E5-T06 a fixtures/dokumentace E5-T07 jsou hotové a testované.
+- **Etapa 2 — otevřené výhrady (audit 2026-12-22):** E2-T11 nemá OSC 52,
+  testy ani poctivé hlášení chyby schránky (`wl-copy`/`xclip` se spouští s
+  `unwrap()` na stdin a výsledek se ignoruje; navíc se při kopírování názvu/
+  cesty/marked otevře i `CopyDialog`). E2-T12 neumožňuje Undo běžného
+  přejmenování/kopie: `Action::Undo` řeší jen dávku hromadného přejmenování,
+  `Journal::record` se v produkčním kódu nevolá a `Journal::undo` je stub.
+  Tyto funkce nejsou označené jako hotové v `TASKS.md`; jejich doplnění
+  vyžaduje samostatné rozhodnutí.
 - **Etapa 4:** hotové E4-T01 až E4-T08; fmt, check, clippy, testy i release
   build procházejí.
 - **Etapa 5:** `DONE` — E5-T01 až E5-T07 hotové a otestované.
@@ -307,9 +323,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   (vrací `Unsupported`), `rename` není deklarován jako atomický.
 - **Etapy 7–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
-  `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool` a nově
-  `rg`, `fd`/`fdfind`, `7z`/`7zz`, `unrar`/`unrar-free`; chybí `rar` (tvorba
-  RAR je podle `SPEC.md` 096 zakázaná) a `smbclient` (etapa 6).
+  `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
+  `ftp`, `lftp`, `secret-tool`, `gnome-keyring-daemon`, `dbus-run-session`
+  a nově `rg`, `fd`/`fdfind`, `7z`/`7zz`, `unrar`/`unrar-free`; chybí `rar`
+  (tvorba RAR je podle `SPEC.md` 096 zakázaná), `sshd` (SFTP integrační
+  test), `smbclient`/`smbd`/`smbpasswd` (SMB, etapa 6) a `keepassxc-cli`
+  (volitelná klíčenka).
 
 ## 6. Technická rozhodnutí
 

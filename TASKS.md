@@ -317,12 +317,14 @@ označená jako **Neimplementovat** (ADR-022).
 Všechny úkoly etapy 1 (E1-T01…E1-T09) jsou **DONE**; etapa 1 je uzavřená.
 Etapa 2 nezačíná bez dalšího pokynu uživatele.
 
-## Etapa 2 — Lokální soubory (DONE)
+## Etapa 2 — Lokální soubory (DONE s výhradou)
 
 Rozsah dle `SPEC.md` §8: 023–027, 030, 032–044, 049–050, 132, 202. Etapa
 začíná backendem a výpisem adresáře, teprve potom přibývají zápisy. Každá
 operace se soubory musí mít test běžného průchodu, chybového stavu a izolaci
 přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
+**Výjimka (audit 2026-12-22):** E2-T11 a E2-T12 nesplňují akceptaci a nejsou
+`DONE`; jsou uvedeny níže jako částečně implementované.
 
 ### E2-T01 — Rozhraní backendu, výpis a metadata lokálního adresáře
 
@@ -489,7 +491,7 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
 - Funkce: 043, 044.
 - Cíl: změnit režimová práva a vlastníka s validací a bez tichého selhání.
 - Soubory: `crates/core/src/backend.rs`, `crates/fs-local/src/backend.rs`,
-  `crates/tui/src/{dialog,app,ui}.rs`.
+  `crates/tui/src/{permission_dialog,app,ui}.rs`.
 - Akceptace:
   - chmod přijímá osmičkový režim 0–7777, zobrazí výsledná práva;
   - chown přijímá číselné uid/gid a chybu oprávnění hlásí s cestou;
@@ -511,7 +513,11 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     cesta je `PathBuf` bez `.`/`..`;
   - výběr označených je seřazený a oddělený novým řádkem;
   - testy ověří kódování OSC 52, prázdný výběr a non-UTF-8 název.
-- Stav: **DONE**.
+- Stav: **TODO** (částečná implementace; audit 2026-12-22). `clipboard.rs`
+  používá `wl-copy`/`xclip` místo OSC 52, nemá testy a chybu ignoruje;
+  `open_copy_dialog` v `app.rs` navíc u CopyName/CopyPath/CopyMarked otevře
+  i `CopyDialog`, chybu schránky ignoruje a hlásí úspěch i při selhání.
+  Akceptace tedy není splněna a úkol nelze vést jako `DONE`.
 
 ### E2-T12 — Undo poslední vratné operace
 
@@ -524,7 +530,12 @@ přes `tempfile`; nikdy se netestuje na skutečných uživatelských datech.
     položky a nikdy nesáhne na původní zdroj;
   - po trvalém mazání je Undo nedostupné s poctivým oznámením;
   - testy pokryjí úspěch, konflikt při návratu, prázdný journal a mazání.
-- Stav: **DONE**.
+- Stav: **TODO** (částečná implementace; audit 2026-12-22). Undo funguje jen
+  pro dávku hromadného přejmenování (`Action::Undo` čte pouze
+  `Journal::batch_rename`); `Journal::record` se v produkčním kódu nevolá
+  (jen v testech) a `Journal::undo` pro `UndoType::Rename`/`Copy` nic
+  neprovádí (vrací `Ok(())` bez změny). Běžné přejmenování/kopie tedy Undo
+  nemají a akceptace není splněna.
 
 ### E2-T13 — Otevření přes GIO a externí editor
 
@@ -934,7 +945,8 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
 - Cíl: ověřit integritu archivů všech podporovaných formátů a otevřít
   heslem chráněné archivy, pokud to formát/backend podporuje.
 - Závislosti: E5-T01, E5-T02.
-- Soubory: `crates/archive/src/{zip,extract,error}.rs`, `docs/security.md`.
+- Soubory: `crates/archive/src/{zip,extract,error,integrity,lib}.rs`,
+  `docs/security.md`.
 - Akceptace:
   - test integrity vrací jasný výsledek pro platný i poškozený archiv a
     nepředstírá úspěch při chybě externího programu;
@@ -968,7 +980,7 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   extrahovat vybrané položky a vytvořit/testovat archiv přes explicitní akce
   a paletu, bez interního prohlížeče a bez blokování UI.
 - Závislosti: E5-T01 až E5-T05.
-- Soubory: `crates/tui/src/{app,panel,input,ui,lib}.rs`,
+- Soubory: `crates/tui/src/{app,panel,input,ui,lib,archive_panel,archive_worker}.rs`,
   `crates/config/src/{keymap,model}.rs`, `config.example.toml`.
 - Akceptace:
   - Enter na archiv otevře jeho obsah, navigace funguje bezpečně, Esc vrací
@@ -1058,9 +1070,10 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   a typované mapování chyb (`Connection`/`Authentication`/`Verification`/
   `Remote`). Rozšířeno `FileBackend` o `read_file`/`write_file` (lokální
   backend přes dočasný soubor) a `CoreError` o vzdálené varianty. Přidán
-  vestavěný loopback FTP/FTPS server pro offline testy (17 testů) a volitelné
-  `#[ignore]` integrační testy v `tests/ftp_integration.rs`. Aktualizována
-  dokumentace `docs/architecture.md`, `docs/security.md`, `docs/decisions.md`
+  vestavěný loopback FTP/FTPS server pro offline testy (13 FTP/FTPS testů,
+  celkem 17 s 4 společnými testy `common`) a volitelné `#[ignore]` integrační
+  testy v `tests/ftp_integration.rs`. Aktualizována dokumentace
+  `docs/architecture.md`, `docs/security.md`, `docs/decisions.md`
   (ADR-043) a `README.md`. Všechny povinné kontroly prošly (795 testů,
   0 selhalo; release build bez varování).
 
@@ -1070,7 +1083,8 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
 - Cíl: SFTP připojení přes SSH klíče nebo SSH agent s ověřením host key;
   nejde o samostatný terminálový SSH klient.
 - Závislosti: E6-T01 (společný remote základ), schválené závislosti.
-- Soubory: `crates/fs-remote/src/{sftp,ssh,...}.rs`, `docs/security.md`.
+- Soubory: `crates/fs-remote/src/{common,sftp,sftp/tests}.rs`,
+  `crates/fs-remote/tests/sftp_integration.rs`, `docs/security.md`.
 - Akceptace:
   - SFTP umí deklarované operace a správně mapuje chyby na typované chyby;
   - SSH klíč i agent fungují bez ukládání hesel do TOML; neznámý host key

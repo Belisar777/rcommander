@@ -1465,8 +1465,10 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   nástroji přeskočí s výpisem; offline unit testy chybějící program ověřují
   vždy.
 
-### ADR-042 — TUI integrace archivů a režim pouze pro čtení v etapě 5
+## ADR-042 — TUI integrace archivů a režim pouze pro čtení v etapě 5
 
+- **Datum:** 2026-12-21
+- **Stav:** přijato
 - **Kontext:** E5-T06 vyžaduje procházení archivu Enterem, extrakci vybraných
   položek, tvorbu, přidání a test integrity z TUI bez blokování smyčky událostí
   a s blokací zápisů v režimu pouze pro čtení. `SPEC.md` řadí plné vynucení
@@ -1504,8 +1506,10 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   cestou, klávesové mapování a malý terminál; `crates/tui/tests/acceptance.rs`
   ověřuje tvorbu, přidání, integritu a read-only blokaci.
 
-### ADR-043 — FTP/FTPS backend a společné základy vzdálených backendů
+## ADR-043 — FTP/FTPS backend a společné základy vzdálených backendů
 
+- **Datum:** 2026-12-21
+- **Stav:** přijato
 - **Kontext:** E6-T01 požaduje read/write adaptéry FTP (108) a FTPS (109)
   s poctivými schopnostmi, ověřením TLS certifikátu a bezpečným zacházením
   s přihlašovacími údaji. Vzdálené backendy potřebují společné rozšíření
@@ -1567,8 +1571,10 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   špatného jména před odesláním přihlašovacích údajů a FTPS operace.
   `cargo test --workspace` prošel (795 testů, 0 selhalo).
 
-### ADR-044 — SFTP backend, ověření SSH host key a klíče/agent
+## ADR-044 — SFTP backend, ověření SSH host key a klíče/agent
 
+- **Datum:** 2026-12-22
+- **Stav:** přijato
 - **Kontext:** E6-T02 požaduje SFTP (110), SSH klíče (112) a SSH agenta
   (121, 122) s ověřením host key, bez ukládání tajných údajů do TOML/logu
   a s poctivými schopnostmi. SFTP nemá jednotný atomický rename, chmod,

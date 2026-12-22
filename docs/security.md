@@ -1,8 +1,9 @@
-# Bezpečnost spouštění externích programů
+# Bezpečnost
 
 Tento dokument popisuje pravidla pro otevření souboru v systémové asociaci
-(funkce 202), spuštění nakonfigurovaného externího editoru (funkce 132) a
-explicitní spuštění spustitelného souboru (`Run`).
+(funkce 202), spuštění nakonfigurovaného externího editoru (funkce 132),
+explicitní spuštění spustitelného souboru (`Run`), bezpečnost archivů a
+vzdálených backendů.
 
 ## Společná pravidla
 
@@ -132,6 +133,48 @@ FTP a explicitní FTPS implementuje `crates/fs-remote` (funkce 108, 109).
   `RCOMMANDER_FTP_TEST_HOST`, `PORT`, `USER`, `PASSWORD`, `DIR` a pro FTPS
   `SERVER_NAME`, `CA_CERT` (viz komentář v souboru). Nikdy je nesměrujte na
   produkční server.
+
+## Vzdálené systémy — SFTP, SSH klíče a agent
+
+SFTP implementuje `crates/fs-remote/src/sftp.rs` (funkce 110, 112, 121,
+122) přes `russh` 0.63 a `russh-sftp` 4.0.
+
+- **Ověřování SSH host key:** klíč serveru se vždy ověřuje v
+  `Handler::check_server_key` proti souboru `known_hosts`
+  (`$HOME/.ssh/known_hosts` nebo explicitní soubor přes
+  `with_known_hosts_file`). Neznámý klíč je odmítnut jako typovaná chyba
+  `Verification` s SHA-256 fingerprintem; změněný klíč je odmítnut vždy
+  (i při zapnutém trust-on-first-use), protože může znamenat
+  man-in-the-middle útok. Host certifikáty jsou odmítnuty. Volitelný
+  `with_trust_new_host_keys(true)` nový klíč uloží a zaloguje jeho fingerprint
+  jako varování — nikdy tiše. Dva různé klíče stejného algoritmu pro stejný
+  hostitel v `known_hosts` jsou odmítnuty.
+- **Autentizace:** klíčovým souborem (`SftpAuth::KeyFile`, RSA přes
+  `HashAlg::Sha256`) nebo přes ssh-agent (`SftpAuth::Agent`,
+  `SSH_AUTH_SOCK`, `request_identities`). Hesla ani passphrase se neukládají;
+  `SftpConfig` neimplementuje `Serialize` a jeho `Debug` rediguje uživatelské
+  jméno. Chybějící klíč nebo agent je typovaná `Config`/`Authentication`
+  chyba. Hostname, uživatelské jméno a další řetězce se validují proti
+  CR/LF/NUL a řídicím znakům.
+- **Validace cest:** vzdálené cesty musí být absolutní UTF-8 bez `.`/`..`
+  složek a řídicích znaků; názvy položek procházejí stejnou validací jako u
+  FTP (žádný `/`, `.`, `..`, řídicí znaky, NUL ani non-UTF-8).
+- **Bezpečný zápis a poctivé schopnosti:** `write_file` zapisuje nejprve do
+  dočasného souboru v cílové složce a teprve potom ho instaluje; při chybě se
+  dočasná data uklidí a původní cíl zůstane nedotčený. `copy` je streamovací
+  a rekurzivní, `move_entry` v rámci složky používá `rename`, mezi složkami
+  nejprve kopíruje, ověří velikost a teprve potom smaže zdroj; `remove_entry`
+  nemaže cíle symlinků. `Capabilities` uvádějí `atomic_rename`, `chmod`,
+  `chown`, `symlink`, `hardlink`, `resume` = false a `streaming` = true;
+  nepodporované operace vrací `Unsupported` s důvodem.
+- **Testy:** offline unit testy (`crates/fs-remote/src/sftp/tests.rs`, 26
+  testů) pokrývají validaci konfigurace, redakci `Debug`, přijetí známého
+  klíče, odmítnutí neznámého/změněného klíče a dvou konkurujících klíčů,
+  trust-on-first-use zápis, port `[host]:port`, mapování atributů a chyb a
+  čištění textu serveru. Volitelný integrační test proti izolovanému `sshd`
+  je v `crates/fs-remote/tests/sftp_integration.rs`, je `#[ignore]` a
+  konfiguruje se přes `RCOMMANDER_SFTP_*` (viz komentář v souboru). Nikdy ho
+  nesměrujte na produkční server.
 
 ## Testy
 

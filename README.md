@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 4 hotová — hledání, metadata, náhledy a velikosti adresářů
+## Stav: etapa 5 hotová (s výhradami v etapě 2), etapa 6 probíhá — vzdálené systémy
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -13,7 +13,9 @@ v obou panelech (E2-T02), dávkový výběr (E2-T03), bezpečné vytváření
 adresářů a prázdných souborů (E2-T04), přejmenování s potvrzením kolizí
 (E2-T05), kopírování souborů a adresářů (E2-T06), bezpečný přesun mezi
 panely (E2-T07), trvalé mazání s potvrzením (E2-T08) a symbolické a pevné
-odkazy (E2-T09):
+odkazy (E2-T09). Audit 2026-12-22 však zjistil, že E2-T11 (schránka) a
+E2-T12 (Undo běžného přejmenování/kopie) nesplňují svou akceptaci — viz
+sekci „Co zatím není implementované“ a `TASKS.md`:
 
 - schéma TOML, výchozí hodnoty, validace, načtení
   z `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`, bezpečný reload;
@@ -85,15 +87,20 @@ odkazy (E2-T09):
   `[search]` a výsledky se vždy znovu ověřují interním enginem. `Alt+Q`
   zobrazí textový nebo metadatový rychlý náhled aktuální položky v druhém
   panelu (`Esc` nebo druhý stisk jej zavře) – bez interního prohlížeče,
-  obrázků a PDF. Uložené filtry se validují a ukládají do `[search]`.
+  obrázků a PDF. Uložené filtry se validují a ukládají do běžící
+  konfigurace `[search]` (do souboru `config.toml` se zatím nezapisují).
 
 Co zatím **není** implementované: dokončení vzdálených systémů (etapa 6
-probíhá — hotové je FTP/FTPS v `rcommander-fs-remote`; SFTP/SSH, SMB,
-profily/klíčenka a přenosy mezi servery jsou rozpracované), fronty
-a synchronizace (etapa 7; úplné vynucení read-only pro všechny zápisy),
-Linux integrace (etapa 8), stabilizace (etapa 9), ukládání změn
-z konfiguračního dialogu do souboru. Podrobný přehled je v `TASKS.md`
-a `PROGRESS.md`.
+probíhá — hotové je FTP/FTPS a SFTP v `rcommander-fs-remote`; SMB,
+profily/klíčenka, přenosy mezi servery a průběh na pozadí ještě nejsou
+začaté), fronty a synchronizace (etapa 7; úplné vynucení read-only pro
+všechny zápisy), Linux integrace (etapa 8), stabilizace (etapa 9), ukládání
+změn z konfiguračního dialogu a uložených filtrů do souboru. Dále nejsou
+dokončeny E2-T11 (kopírování do schránky: chybí OSC 52 a testy, používá se
+`wl-copy`/`xclip` a chyba se tiše ignoruje) a E2-T12 (Undo běžného
+přejmenování/kopie: `Action::Undo` obsluhuje jen dávku hromadného
+přejmenování; `Journal::undo` je pro běžné operace jen stub). Podrobný
+přehled je v `TASKS.md` a `PROGRESS.md`.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 
@@ -105,9 +112,9 @@ Co v projektu existuje:
 - konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
   s testy, včetně keymapy a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
-  030, 032–036, 041–042, 046, 049, 051–057, 059–065, 070–075, 080–089,
+  030, 032–036, 041–044, 046, 049, 051–057, 059–065, 070–075, 080–089,
   140–142, 145, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
-  105–107)
+  105–107; schránka 037, 038, 040 je jen částečná — 039 je zakázaná)
   s testy vykreslení přes `TestBackend` a korektním obnovením terminálu;
 - archivy v `rcommander-archive` (funkce 090–093, 095–096, 099–103,
   105–107): ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR (RAR jen čtení/extrakce),
@@ -115,10 +122,15 @@ Co v projektu existuje:
   hesla u podporovaných formátů, limity a read-only odmítnutí zápisů;
   v TUI `Enter` otevře read-only virtuální panel archivu, extrakce/tvorba/
   přidání/integrita jsou v keymapě i paletě a běží na pozadí;
+- vzdálené backendy v `rcommander-fs-remote`: FTP/FTPS (funkce 108, 109) a
+  SFTP s ověřením SSH host key, klíčem i ssh-agentem (funkce 110, 112, 121,
+  122); SMB (113) zatím chybí a v TUI zatím nejsou vzdálené backendy
+  napojené;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
-  `docs/keybindings.md`, `TASKS.md`, `PROGRESS.md`, `config.example.toml`;
+  `docs/keybindings.md`, `docs/security.md`, `TASKS.md`, `PROGRESS.md`,
+  `config.example.toml`;
 - CI workflow (fmt, check, clippy, test, release build).
 
 ## Požadavky
@@ -149,14 +161,18 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny testy v etapách 0–5 běží offline a nepoužívají skutečné uživatelské
-adresáře; mutující testy pracují v `tempfile` adresáři. Testy přesunu mezi
-souborovými systémy používají `/dev/shm` jen tehdy, je-li to samostatný
-souborový systém, jinak se přeskočí. Archivní testy 7z/RAR vyžadují
-nainstalované `7z`/`unrar`; pokud nástroj chybí, test se přeskočí s výpisem
-a offline testy chybějící program ověřují vždy. Fixtures archivů jsou v
-`tests/fixtures/archives/` včetně `README.md`. Vykreslení TUI se testuje přes
-`ratatui::backend::TestBackend`, bez skutečného terminálu.
+Všechny výchozí testy v etapách 0–6 běží offline a nepoužívají skutečné
+uživatelské adresáře; mutující testy pracují v `tempfile` adresáři. Výjimkou
+jsou volitelné síťové integrační testy FTP/FTPS a SFTP, které jsou ve
+výchozím stavu `#[ignore]` (2 FTP + 1 SFTP) a spouštějí se jen proti
+izolovanému lokálnímu serveru podle proměnných prostředí popsaných v
+`docs/security.md`. Testy přesunu mezi souborovými systémy používají
+`/dev/shm` jen tehdy, je-li to samostatný souborový systém, jinak se
+přeskočí. Archivní testy 7z/RAR vyžadují nainstalované `7z`/`unrar`; pokud
+nástroj chybí, test se přeskočí s výpisem a offline testy chybějící program
+ověřují vždy. Fixtures archivů jsou v `tests/fixtures/archives/` včetně
+`README.md`. Vykreslení TUI se testuje přes `ratatui::backend::TestBackend`,
+bez skutečného terminálu.
 
 ## Konfigurace
 
@@ -185,6 +201,8 @@ běžící relaci a `config.toml` nikdy nezapisuje.
   hledání/náhledů;
 - [`docs/decisions.md`](docs/decisions.md) — technická rozhodnutí;
 - [`docs/keybindings.md`](docs/keybindings.md) — výchozí klávesy a dialogy;
+- [`docs/security.md`](docs/security.md) — bezpečnost externích programů,
+  archivů a vzdálených backendů;
 - [`TASKS.md`](TASKS.md) — etapy, úkoly a stav;
 - [`PROGRESS.md`](PROGRESS.md) — aktuální stav a výsledky testů.
 

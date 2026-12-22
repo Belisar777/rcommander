@@ -34,6 +34,7 @@ odmítne s názvem obsazené akce.
 | `Ctrl+R` / `Ctrl+Shift+R` | přejmenování / hromadné přejmenování |
 | `Ctrl+Z` | Undo poslední vratné dávky |
 | `Alt+D` / `Alt+P` / `Delete` | kopie / přesun / trvalé mazání |
+| `Alt+Shift+C` / `Alt+Shift+P` / `Alt+Shift+M` | kopírovat název / absolutní cestu / názvy označených do schránky (částečná implementace: `wl-copy`/`xclip` místo OSC 52, chyby se hlásí jako úspěch — viz `TASKS.md` E2-T11) |
 | `Ctrl+L` / `Alt+L` | symbolický / pevný odkaz |
 | `Alt+X` / `Alt+O` | oprávnění / vlastník |
 | `Ctrl+E` | otevřít v externím editoru |
@@ -93,7 +94,8 @@ kurzorem i rychlým filtrem.
 - `Backspace`: smazání posledního znaku aktivního textového pole.
 - `Enter`: validace a spuštění požadavku v pracovním vlákně.
 - `Ctrl+S`: validace a uložení filtru jako `SavedFilter` do běžící
-  konfigurace (do TOML se zapíše při jejím uložení).
+  konfigurace (`[search].saved_filters`); do souboru `config.toml` se změna
+  zatím nezapisuje (platí jen pro běžící relaci).
 - `Esc`: zavření dialogu bez spuštění.
 
 V dialogu nelze použít `F1`–`F10`; neplatný regex, prázdný dotaz nebo

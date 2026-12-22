@@ -8,7 +8,8 @@
 # Neznámé klíče jsou odmítnuty s chybou.
 #
 # Zásady:
-# - žádná hesla ani tokeny v tomto souboru (řeší se přes systémovou klíčenku);
+# - žádná hesla ani tokeny v tomto souboru (budou se řešit přes systémovou
+#   klíčenku v etapě 6);
 # - příkazy se ukládají jako program + pole argumentů, nikoli jako `sh -c`;
 # - `{path}` se předává jako samostatný argument, nikdy jako shellový řetězec.
 
@@ -17,7 +18,8 @@
 show_hidden = true
 # Vyžadovat potvrzení před trvalým smazáním (mazání nemá koš ani Undo).
 confirm_delete = true
-# Režim pouze pro čtení: blokuje zápisy do archivů a další zápisové operace.
+# Režim pouze pro čtení: v etapě 5 blokuje zápisy do archivů; úplné vynucení
+# pro všechny zápisové operace dokončí etapa 7 (funkce 198).
 read_only = false
 
 [panels]
@@ -44,7 +46,7 @@ create_directory = "Alt+N"
 rename = "Ctrl+R"
 # Hromadné přejmenování označených nebo aktuální položky (Ctrl+Shift+R).
 batch_rename = "Ctrl+Shift+R"
-# Undo poslední vratné operace, např. hromadného přejmenování (Ctrl+Z).
+# Undo poslední vratné operace (v současnosti dávky hromadného přejmenování; Ctrl+Z).
 undo = "Ctrl+Z"
 # Kopírování vybrané položky vedle ní pod novým názvem (Alt+D).
 copy = "Alt+D"
