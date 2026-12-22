@@ -16,8 +16,9 @@ are never written to, renamed or deleted.
 
 Planned fixtures for later stages (do not add before the owning stage):
 
-- stage 6: local SMB test server configuration, never real servers. FTP/FTPS
-  and SFTP offline tests use the built-in loopback server in
+- stage 6: SMB integration tests are gated by `#[ignore]` and environment
+  variables (`RCOMMANDER_SMB_TEST_*`) against an isolated local Samba server.
+  FTP/FTPS and SFTP offline tests use the built-in loopback server in
   `crates/fs-remote` and isolated `sshd`/FTP integration tests gated by
   `#[ignore]` and environment variables; no network fixture files are
   committed.

@@ -69,6 +69,21 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   (`atomic_rename`, `chmod`, `chown`, `symlink`, `hardlink`, `resume` =
   false, `streaming` = true); nepodporované operace vrací `Unsupported`.
   Podrobnosti: ADR-044 a `docs/security.md`.
+- SMB/Samba (`crates/fs-remote/src/smb.rs`, funkce 113) je třetí vzdálený
+  backend: `smb2` 0.44 (čistě Rust, SMB 2/3, NTLM, podepisování, volitelné
+  šifrování) na vlastním current-thread Tokio runtime. Používá jen
+  pojmenované účty, odmítá host/anonymní session a nepodepsané odpovědi,
+  nepoužívá DFS ani automatický reconnect. `SmbCredentials`/`SmbConfig`
+  neimplementují `Serialize` a jejich `Debug` rediguje uživatelské jméno,
+  heslo i doménu. Implementuje `list`/`stat` (zahazuje `.`/`..`, ověřuje
+  názvy), `create_dir`, `create_file` (create-new), `read_file`, bezpečný
+  `write_file` přes dočasný soubor, `rename`, streamovací rekurzivní `copy`
+  přes ověřený dočasný strom, `move_entry` (v rámci složky rename, mezi
+  složkami kopie → ověření → smazání zdroje) a rekurzivní `remove_entry`
+  bez následování odkazů. Schopnosti jsou poctivé (`atomic_rename`,
+  `chmod`, `chown`, `symlink`, `hardlink`, `resume` = false, `streaming` =
+  true); nepodporované operace vrací `Unsupported`. Podrobnosti: ADR-045
+  a `docs/security.md`.
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.

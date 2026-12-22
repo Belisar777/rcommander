@@ -1624,3 +1624,99 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `cargo test --workspace` prošel (821 testů, 0 selhalo; 3 síťové
   integrační `#[ignore]`). SFTP integrační test proti izolovanému `sshd`
   nebyl spuštěn, protože `sshd` v prostředí chybí.
+
+## ADR-045 — SMB/Samba backend
+
+- **Datum:** 2026-12-22
+- **Stav:** přijato
+- **Kontext:** E6-T03 požaduje SMB/Samba backend (funkce 113) s poctivými
+  schopnostmi, bezpečným ověřováním přihlášení, bez tajných údajů v TOML
+  a logu a s offline testy; volitelné integrační testy smějí mluvit jen
+  s izolovaným lokálním Samba serverem. SMB nezaručuje atomický rename,
+  chmod, chown, symlinky ani resume a backend nesmí předstírat, že je
+  lokální souborový systém.
+- **Rozhodnutí:**
+  - Používá se `smb2` 0.44.0 (čistě Rust, licence MIT OR Apache-2.0,
+    výchozí feature `tokio`) pro SMB 2/3 včetně NTLM přihlášení, podepisování
+    a volitelného šifrování. Verze 0.34.1 byla zamítnuta, protože pinuje
+    `ctutils >=0.4.2, <0.4.3`, což koliduje se zamčeným stromem `russh`
+    (`crypto-bigint` vyžaduje `ctutils >=0.4.5`); 0.44.0 tuto vazbu uvolňuje.
+  - Backend vlastní vlastní current-thread Tokio runtime; synchronní
+    `FileBackend` API volá `Runtime::block_on`. `ClientConfig` používá
+    `auto_reconnect = false`, `dfs_enabled = false` (žádné skryté připojení
+    a předávání přihlašovacích údajů na jiný server podle DFS referalu),
+    `compression = true` a nakonfigurovaný timeout. `require_encryption`
+    zůstává `false`: pojmenované účty v `smb2` vždy podepisují všechny
+    požadavky a odpovědi a nepodepsaná odpověď je odmítnuta jako
+    `SignatureInvalid`; šifrování se aktivuje, když ho server nebo share
+    vyžaduje. Vynucení šifrování by znemožnilo připojení k serverům bez
+    SMB3 šifrování, proto není výchozí.
+  - Prázdné uživatelské jméno je odmítnuto a host ani anonymní session se
+    nepoužívají; `smb2` navíc odmítne, když server na pojmenovaný účet
+    odpoví host nebo anonymní session (`GuestSessionRefused`). Chyby
+    přihlášení jsou typované `Authentication`, ověření podpisu/negotiate
+    `Verification`.
+  - `SmbCredentials` a `SmbConfig` mají ruční `Debug` s `<redacted>` pro
+    uživatelské jméno, heslo i doménu a neimplementují `Serialize`, takže se
+    nemohou dostat do TOML. CR/LF/NUL v přihlašovacích údajích, prázdný nebo
+    řídicí znaky obsahující host, neplatný název share (prázdný, `.`, `..`,
+    `/`, `\`, řídicí znaky), port 0 a nulový timeout jsou odmítnuty před
+    jakýmkoli síťovým spojením. Chybové zprávy obsahují jen server, operaci
+    a bezpečný důvod, nikdy přihlašovací údaje.
+  - Vzdálené cesty jsou absolutní UTF-8 bez `.`/`..` složek a řídicích
+    znaků; názvy položek procházejí společnou validací (žádný `/`, `.`, `..`,
+    řídicí znaky, NUL ani non-UTF-8). SMB cesta je relativní vůči share:
+    `/` se mapuje na `""` a `/a/b` na `"a/b"`; `\` zůstává běžným znakem
+    názvu. Výpis ze serveru zahazuje `.` a `..` a každý název znovu
+    validuje.
+  - `Capabilities` uvádějí `atomic_rename`, `chmod`, `chown`, `symlink`,
+    `hardlink`, `resume` = `false` a `streaming` = `true`;
+    `create_symlink`, `create_hardlink`, `chmod` a `chown` vrací
+    `Unsupported`. Metadata neinventují POSIX práva ani uid/gid (zůstávají
+    0); příznak read-only se na mode nepřekládá. Odkazy se mapují na
+    `FileKind::Symlink` a `target_is_directory` podle serveru.
+  - `FileBackend` je implementováno pro `list`, `stat`, `create_dir`,
+    `create_file` (create-new přes `create_file_writer_exclusive`),
+    `read_file` (pipelined čtení), `write_file`, `rename`, streamovací
+    rekurzivní `copy`, `move_entry` a rekurzivní `remove_entry`.
+    `write_file` zapisuje do unikátního dočasného souboru
+    `.rcommander_tmp_<pid>_<counter>` ve stejné složce, pak ho nainstaluje
+    přes `rename_with` s `replace_if_exists` podle potvrzení a při chybě
+    dočasný soubor uklidí, takže původní cíl zůstane nedotčený. Kopie
+    adresáře používají dočasný strom `.rcommander_copy_...`, po zkopírování
+    ověří názvy, typy a velikosti a teprve pak strom nainstalují; při chybě
+    ho uklidí. Přesun v rámci složky používá rename, mezi složkami nejprve
+    zkopíruje a ověří cíl a teprve potom smaže zdroj (selhání mazání zdroj
+    zachová a obě strany zůstanou konzistentní). Rekurzivní mazání jde
+    zdola nahoru a odkazy maže přes `delete_link` bez následování cíle;
+    kopie a přesun odkazu mezi složkami jsou odmítnuty jako `Unsupported`.
+  - Chyby `smb2` se mapují na typované `CoreError`: `AuthRequired`,
+    `SigningRequired` a `GuestSessionRefused` na `Authentication`;
+    `SignatureInvalid` a `NegotiateValidationFailed` na `Verification`;
+    `AccessDenied`, `NotFound` a `AlreadyExists` na `Io` s odpovídajícím
+    druhem; `InvalidName` na `Refused`; `Unsupported` na `Unsupported`;
+    `ConnectionLost`, `TimedOut` a `SessionExpired` na `Connection`;
+    ostatní na `Remote` s očištěným a na 200 znaků omezeným textem.
+    Neexistující share při připojení je `Config`.
+  - Offline testy používají interní seam `SmbOps` (skutečná implementace nad
+    `smb2` a in-memory fake souborový systém pro testy), protože `smb2`
+    neumožňuje veřejně spustit `SmbClient` nad mock transportem. Volitelný
+    integrační test proti izolovanému lokálnímu Samba serveru je
+    v `crates/fs-remote/tests/smb_integration.rs`, je `#[ignore]` a čte
+    konfiguraci z `RCOMMANDER_SMB_TEST_*`; žádný reálný server ani fixture
+    soubory se necommitují.
+- **Důsledky:** SMB backend je čistě Rust bez externího `smbclient`,
+  testovatelný offline a bez ukládání tajných údajů. Host/anonymní přístup
+  není podporován (vědomé bezpečnostní omezení); šifrování není vynucené,
+  pouze podepisování pojmenovaných účtů. SMB odkazy nelze přenášet mezi
+  složkami a `rename` není deklarován jako atomický.
+- **Ověření:** `cargo test -p rcommander-fs-remote --lib` (37 SMB unit
+  testů, celkem 80 unit testů `fs-remote`) pokrývá validaci konfigurace,
+  redakci `Debug`, mapování chyb a metadat, `list`/`stat`/`read_file`,
+  `create_dir`/`create_file`, bezpečný zápis včetně úklidu při selhání a
+  zachování cíle, `rename`, kopie souborů i adresářů včetně odmítnutí
+  odkazů a úklidu, přesun v rámci i mezi složkami, mazání stromu bez
+  následování odkazů a nepodporované operace. `cargo test --workspace`
+  prošel (858 testů, 0 selhalo; 4 síťové integrační `#[ignore]`). SMB
+  integrační test proti izolovanému Samba serveru nebyl spuštěn, protože
+  v prostředí chybí `smbd`/`smbclient`/`smbpasswd`.

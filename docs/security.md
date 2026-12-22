@@ -176,6 +176,55 @@ SFTP implementuje `crates/fs-remote/src/sftp.rs` (funkce 110, 112, 121,
   konfiguruje se přes `RCOMMANDER_SFTP_*` (viz komentář v souboru). Nikdy ho
   nesměrujte na produkční server.
 
+## Vzdálené systémy — SMB/Samba
+
+SMB backend implementuje `crates/fs-remote/src/smb.rs` (funkce 113) přes
+čistě Rust knihovnu `smb2` 0.44 (SMB 2/3, NTLM, podepisování, volitelné
+šifrování).
+
+- **Přihlášení a ověření:** používají se jen pojmenované účty; prázdné
+  uživatelské jméno je odmítnuto a host/anonymní session se nepoužívají.
+  Knihovna pro pojmenovaný účet vždy aktivuje podepisování požadavků i
+  odpovědí a nepodepsanou nebo změněnou odpověď odmítne jako
+  `SignatureInvalid`; selhání ověření negotiation je `Verification`.
+  Pokud server na pojmenovaný účet odpoví host nebo anonymní session
+  (například Samba s `map to guest = bad user` při špatném heslu), klient
+  ji odmítne jako `Authentication`. Šifrování SMB3 se použije, když ho
+  server nebo share vyžaduje; vynucené šifrování není zapnuté, aby se
+  backend připojil i k serverům bez SMB3 šifrování. `dfs_enabled = false`
+  brání skrytému připojení a předání přihlašovacích údajů na jiný server
+  podle DFS referalu.
+- **Přihlašovací údaje:** `SmbCredentials` a `SmbConfig` neimplementují
+  `Serialize` a jejich `Debug` zobrazuje uživatelské jméno, heslo i doménu
+  jako `<redacted>`. CR/LF/NUL v údajích, prázdný nebo řídicí znaky
+  obsahující host, neplatný název share, port 0 a nulový timeout se odmítnou
+  před síťovým spojením. Chyby obsahují jen server, operaci a bezpečný
+  důvod, nikdy přihlašovací údaje.
+- **Validace cest a názvů:** vzdálené cesty musí být absolutní UTF-8 bez
+  `.`/`..` složek a řídicích znaků; názvy položek procházejí stejnou
+  validací jako u FTP (žádný `/`, `.`, `..`, řídicí znaky, NUL ani non-UTF-8).
+  Výpis ze serveru zahazuje `.` a `..` a každý název znovu ověří.
+- **Bezpečný zápis a poctivé schopnosti:** `write_file` zapisuje nejprve do
+  dočasného souboru `.rcommander_tmp_<pid>_<counter>` v cílové složce a
+  teprve potom ho nainstaluje přes SMB rename; při chybě se dočasná data
+  uklidí a původní cíl zůstane nedotčený. `copy` je streamovací a rekurzivní
+  přes dočasný strom, který se před instalací ověří; `move_entry` v rámci
+  složky používá rename, mezi složkami nejprve kopíruje a ověřuje a teprve
+  potom maže zdroj; `remove_entry` maže strom zdola nahoru a odkazy
+  odstraňuje přes `delete_link` bez následování cíle. `Capabilities` uvádějí
+  `atomic_rename`, `chmod`, `chown`, `symlink`, `hardlink`, `resume` = false
+  a `streaming` = true; nepodporované operace vrací `Unsupported` s důvodem.
+  Metadata neinventují POSIX práva ani uid/gid.
+- **Testy:** offline unit testy (`crates/fs-remote/src/smb/tests.rs`, 37
+  testů) používají in-memory fake interního seamu `SmbOps` a pokrývají
+  validaci konfigurace, redakci `Debug`, mapování chyb a metadat, všechny
+  `FileBackend` operace, bezpečný zápis, úklid při selhání, kopie, přesun,
+  mazání bez následování odkazů a nepodporované operace. Volitelný
+  integrační test proti izolovanému lokálnímu Samba serveru je v
+  `crates/fs-remote/tests/smb_integration.rs`, je `#[ignore]` a konfiguruje
+  se přes `RCOMMANDER_SMB_TEST_*` (viz komentář v souboru). Nikdy ho
+  nesměrujte na produkční server ani reálná data.
+
 ## Testy
 
 `crates/app/src/launch.rs` testuje s falešnými skripty `gio` a editoru

@@ -91,7 +91,7 @@ sekci „Co zatím není implementované“ a `TASKS.md`:
   konfigurace `[search]` (do souboru `config.toml` se zatím nezapisují).
 
 Co zatím **není** implementované: dokončení vzdálených systémů (etapa 6
-probíhá — hotové je FTP/FTPS a SFTP v `rcommander-fs-remote`; SMB,
+probíhá — hotové je FTP/FTPS, SFTP a SMB v `rcommander-fs-remote`;
 profily/klíčenka, přenosy mezi servery a průběh na pozadí ještě nejsou
 začaté), fronty a synchronizace (etapa 7; úplné vynucení read-only pro
 všechny zápisy), Linux integrace (etapa 8), stabilizace (etapa 9), ukládání
@@ -122,10 +122,11 @@ Co v projektu existuje:
   hesla u podporovaných formátů, limity a read-only odmítnutí zápisů;
   v TUI `Enter` otevře read-only virtuální panel archivu, extrakce/tvorba/
   přidání/integrita jsou v keymapě i paletě a běží na pozadí;
-- vzdálené backendy v `rcommander-fs-remote`: FTP/FTPS (funkce 108, 109) a
+- vzdálené backendy v `rcommander-fs-remote`: FTP/FTPS (funkce 108, 109),
   SFTP s ověřením SSH host key, klíčem i ssh-agentem (funkce 110, 112, 121,
-  122); SMB (113) zatím chybí a v TUI zatím nejsou vzdálené backendy
-  napojené;
+  122) a SMB/Samba (funkce 113, čistě Rust `smb2`, jen pojmenované účty,
+  podepisování, bezpečný zápis přes dočasný soubor); v TUI zatím nejsou
+  vzdálené backendy napojené;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,

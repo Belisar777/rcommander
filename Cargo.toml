@@ -35,6 +35,7 @@ rustls-pemfile = "2"
 webpki-roots = "1"
 russh = { version = "0.63", default-features = false, features = ["ring"] }
 russh-sftp = "4.0"
+smb2 = "0.44"
 
 rcommander-core = { path = "crates/core" }
 rcommander-fs-local = { path = "crates/fs-local" }

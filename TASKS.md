@@ -1113,7 +1113,17 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   - citlivé údaje se neukládají do TOML ani logu;
   - offline testy + volitelné integrační testy proti izolovanému lokálnímu
     Samba serveru (žádný reálný server).
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-22) — `crates/fs-remote/src/smb.rs`
+  (`smb2` 0.44.0, čistě Rust SMB 2/3, NTLM, podepisování, volitelné
+  šifrování, vlastní Tokio runtime; jen pojmenované účty, odmítnutí
+  host/anonymní session a nepodepsaných odpovědí, bez DFS a auto-reconnectu;
+  `SmbCredentials`/`SmbConfig` bez `Serialize` s redigovaným `Debug`;
+  poctivé schopnosti, bezpečný zápis přes dočasný soubor, rekurzivní
+  kopie/přesun/mazání bez následování odkazů, typované chyby); 37 offline
+  unit testů v `smb/tests.rs` (in-memory fake interního `SmbOps` seamu) +
+  1 `#[ignore]` integrační test v `tests/smb_integration.rs` proti
+  izolovanému lokálnímu Samba serveru (`RCOMMANDER_SMB_TEST_*`; neběžel,
+  `smbd`/`smbclient`/`smbpasswd` v prostředí chybí). ADR-045.
 
 ### E6-T04 — Uložené profily připojení a klíčenka
 

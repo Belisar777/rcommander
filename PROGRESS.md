@@ -3,12 +3,13 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E6-T02 — SFTP backend, SSH klíče a agent;
-  předtím E6-T01 (FTP/FTPS), E5-T07 (etapa 5 **DONE**) a etapa 4 **DONE**.
-- **Rozpracovaný úkol:** žádný; E6-T02 je hotový (skutečná implementace
-  `russh`/`russh-sftp`, 26 offline unit testů + 1 volitelný `#[ignore]`
-  integrační test, ověření host key proti `known_hosts`).
-- **Další úkoly etapy:** E6-T03 (SMB), E6-T04 (profily/klíčenka), E6-T05
+- **Poslední ověřený hotový úkol:** E6-T03 — SMB/Samba backend;
+  předtím E6-T02 (SFTP), E6-T01 (FTP/FTPS), E5-T07 (etapa 5 **DONE**)
+  a etapa 4 **DONE**.
+- **Rozpracovaný úkol:** žádný; E6-T03 je hotový (skutečná implementace
+  `smb2` 0.44.0, 37 offline unit testů + 1 volitelný `#[ignore]`
+  integrační test, jen pojmenované účty a podepisování).
+- **Další úkoly etapy:** E6-T04 (profily/klíčenka), E6-T05
   (přenos mezi servery), E6-T06 (průběh/pozadí), E6-T07 (akceptace/dokumentace).
 - **Režim schvalování:** uživatel schválil etapu 6; uvnitř etapy se úkoly
   plní průběžně, po dokončení celé etapy 6 se zastaví a vyžádá schválení
@@ -16,7 +17,8 @@
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
   se skutečným stavem kódu, 2026-12-21 aktualizovány po E5-T01 až E5-T07
   (etapa 5 `DONE`) a po E6-T01 (FTP/FTPS hotové, etapa 6 `IN_PROGRESS`),
-  2026-12-22 po E6-T02 a při auditu všech `.md` souborů proti kódu (opraveny
+  2026-12-22 po E6-T02, po E6-T03 (SMB) a při auditu všech `.md` souborů
+  proti kódu (opraveny
   zastaralé stavy etap, chybějící SFTP dokumentace, nepravdivé tvrzení o
   ukládání filtrů/keybindings a dvě falešná `DONE` v etapě 2 — E2-T11 a
   E2-T12). `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt
@@ -248,19 +250,38 @@
   konfigurace, ověření host key včetně TOFU/změny/portu, mapování atributů a
   chyb) + 1 `#[ignore]` integrační test (`tests/sftp_integration.rs` proti
   izolovanému `sshd` přes `RCOMMANDER_SFTP_*`). ADR-044.
+- **E6-T03** — SMB/Samba backend (113): **DONE** (2026-12-22).
+  `crates/fs-remote/src/smb.rs` implementuje `SmbBackend` přes `smb2`
+  0.44.0 (čistě Rust SMB 2/3, NTLM, podepisování, volitelné šifrování) na
+  vlastním current-thread Tokio runtime; `dfs_enabled = false`,
+  `auto_reconnect = false`. Jen pojmenované účty (prázdné uživatelské jméno
+  odmítnuto, host/anonymní session odmítnuty jako `Authentication`,
+  nepodepsané odpovědi jako `Verification`). `SmbCredentials`/`SmbConfig`
+  neimplementují `Serialize` a jejich `Debug` rediguje uživatele, heslo i
+  doménu. `FileBackend`: `list`/`stat` (zahazují `.`/`..`, validují názvy),
+  `create_dir`, `create_file`, `read_file`, bezpečný `write_file` přes
+  dočasný soubor, `rename`, streamovací rekurzivní `copy` přes ověřený
+  dočasný strom, `move_entry` (v rámci složky rename, mezi složkami kopie +
+  ověření + smazání zdroje), rekurzivní `remove_entry` bez následování
+  odkazů; `create_symlink`/`create_hardlink`/`chmod`/`chown` vrací
+  `Unsupported`. `Capabilities`: `atomic_rename`, `chmod`, `chown`,
+  `symlink`, `hardlink`, `resume` = false, `streaming` = true. Offline
+  testy: 37 unit testů (`smb/tests.rs` přes interní `SmbOps` seam s
+  in-memory fake FS) + 1 `#[ignore]` integrační test
+  (`tests/smb_integration.rs` proti izolovanému lokálnímu Samba serveru přes
+  `RCOMMANDER_SMB_TEST_*`; neběžel, Samba v prostředí chybí). ADR-045.
 
 ### Etapy 7–9 (TODO)
 
 - Nezačato. Chybí fronty a synchronizace (etapa 7), úplné vynucení
   read-only (198), Linux integrace (etapa 8), stabilizace (etapa 9),
-  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T03 až E6-T07
-  (SMB, profily/klíčenka, přenosy mezi servery, průběh na pozadí,
-  akceptace).
+  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T04 až E6-T07
+  (profily/klíčenka, přenosy mezi servery, průběh na pozadí, akceptace).
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E6-T02 je dokončen a dalším krokem je
-  E6-T03 v rámci schválené etapy 6.
+- Žádný úkol není rozpracovaný; E6-T03 je dokončen a dalším krokem je
+  E6-T04 v rámci schválené etapy 6.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -270,14 +291,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-22, po dokončení E6-T02 (SFTP backend).
+bez `rustup`). Datum: 2026-12-22, po dokončení E6-T03 (SMB backend).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 821 testů, 0 selhalo** (3 ignorované síťové integrační: 2 FTP + 1 SFTP); `fs-remote` 43 unit testů (4 common + 13 FTP + 26 SFTP) + 3 ignored integrační. |
+| `cargo test --workspace` | **Prošlo: 858 testů, 0 selhalo** (4 ignorované síťové integrační: 2 FTP + 1 SFTP + 1 SMB); `fs-remote` 80 unit testů (4 common + 13 FTP + 26 SFTP + 37 SMB) + 4 ignored integrační. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -291,7 +312,8 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 - **Prostředí:** `rustfmt`/`clippy`, `rg`, `fd`/`fdfind`, `7z`/`7zz` a
   `unrar`/`unrar-free` jsou nainstalované lokálně v `~/.local` (bez rootu,
-  úpravy systému nebyly provedeny). `smbclient` stále chybí (pro etapu 6).
+  úpravy systému nebyly provedeny). `smbd`/`smbclient`/`smbpasswd` stále
+  chybí (SMB integrační test etapy 6 proto neběžel).
 - **Archive crate:** E5-T01 až E5-T05 hotové a otestované (17 unit + 5 add
   + 8 create + 14 extract + 4 integrity/password + 8 read integračních);
   TUI integrace E5-T06 a fixtures/dokumentace E5-T07 jsou hotové a testované.
@@ -313,14 +335,19 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   ne o falešně označenou hotovou funkci; úplné vynucení read-only pro
   všechny zápisy patří do etapy 7 (198).
 - **Etapa 6:** `IN_PROGRESS` — E6-T01 (FTP/FTPS, 13 offline testů + 2
-  `#[ignore]` integrační) a E6-T02 (SFTP, 26 offline testů + 1 `#[ignore]`
-  integrační) jsou hotové a otestované. SMB, profily/klíčenka, přenosy mezi
-  servery, průběh na pozadí a akceptace (E6-T03 až E6-T07) zatím nejsou
-  hotové. Implicitní FTPS není podporován (jen explicitní `AUTH TLS`); síťové
-  integrační testy vyžadují izolovaný lokální server (`sshd` v prostředí není
-  nainstalovaný, takže SFTP integrační test nebyl spuštěn) a jsou ve výchozím
-  stavu vypnuté. SFTP nepodporuje `chmod`/`chown`/symlinky/hardlinky/resume
-  (vrací `Unsupported`), `rename` není deklarován jako atomický.
+  `#[ignore]` integrační), E6-T02 (SFTP, 26 offline testů + 1 `#[ignore]`
+  integrační) a E6-T03 (SMB, 37 offline testů + 1 `#[ignore]` integrační)
+  jsou hotové a otestované. Profily/klíčenka, přenosy mezi servery, průběh
+  na pozadí a akceptace (E6-T04 až E6-T07) zatím nejsou hotové. Implicitní
+  FTPS není podporován (jen explicitní `AUTH TLS`); SMB používá jen
+  pojmenované účty, nepoužívá DFS ani automatický reconnect a nevynucuje
+  šifrování (podepisování pojmenovaných účtů je vždy aktivní). Síťové
+  integrační testy vyžadují izolovaný lokální server (`sshd` ani
+  `smbd`/`smbclient` nejsou v prostředí nainstalované, takže SFTP a SMB
+  integrační testy nebyly spuštěny) a jsou ve výchozím stavu vypnuté.
+  SFTP nepodporuje `chmod`/`chown`/symlinky/hardlinky/resume (vrací
+  `Unsupported`), `rename` není deklarován jako atomický; totéž platí pro
+  SMB.
 - **Etapy 7–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
@@ -369,6 +396,13 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   `chown`/`symlink`/`hardlink`/`resume = false`, `streaming = true`);
   bezpečný zápis a kopie přes dočasný soubor, rekurzivní operace bez
   následování symlinků.
+  ADR-045 — SMB backend: `smb2` 0.44.0 (čistě Rust SMB 2/3, NTLM,
+  podepisování, volitelné šifrování) na vlastním Tokio runtime; jen
+  pojmenované účty bez host/anonymní session, odmítnutí nepodepsaných
+  odpovědí, bez DFS a auto-reconnectu; redigované přihlašovací údaje bez
+  `Serialize`; poctivé schopnosti, bezpečný zápis přes dočasný soubor,
+  rekurzivní kopie/přesun/mazání bez následování odkazů, typované chyby
+  a offline testy přes interní `SmbOps` seam.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -378,10 +412,8 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E6-T03 — SMB/Samba backend** (funkce 113): zvolit a ověřit
-  vhodnou síťovou závislost (s ohledem na `smbclient`, který v prostředí
-  chybí), implementovat `FileBackend` s poctivými schopnostmi, bezpečným
-  ověřováním přihlášení a bez tajných údajů v TOML/logu, offline testy +
-  volitelné `#[ignore]` integrační testy proti izolovanému Samba serveru;
-  poté povinné kontroly a commit.
+- Pokračovat **E6-T04 — Uložené profily připojení a klíčenka** (funkce
+  120, 123): bezpečně ukládat a načítat profily připojení, hesla jen přes
+  systémovou klíčenku (nikdy v plaintextu v TOML ani logu), offline testy,
+  dokumentace a povinné kontroly; poté commit.
 - Po dokončení celé etapy 6 (E6-T07) se zastavit a vyžádat schválení etapy 7.

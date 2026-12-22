@@ -8,6 +8,8 @@
 mod common;
 pub mod ftp;
 pub mod sftp;
+pub mod smb;
 
 pub use ftp::{FtpBackend, FtpConfig, FtpCredentials, FtpSecurity};
 pub use sftp::{SftpAuth, SftpBackend, SftpConfig};
+pub use smb::{SmbBackend, SmbConfig, SmbCredentials};
