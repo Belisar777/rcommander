@@ -12,13 +12,16 @@
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use thiserror::Error;
 
 use crate::error::ConfigError;
 use crate::model::Config;
+
+static SAVE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Directory below the config home used by this project.
 const APP_DIRECTORY: &str = "rcommander";
@@ -107,6 +110,44 @@ pub enum ConfigLoadError {
     },
 }
 
+/// Failure while saving configuration.
+#[derive(Debug, Error)]
+pub enum ConfigSaveError {
+    /// The configuration is invalid or could not be serialized.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+
+    /// The configuration directory could not be created.
+    #[error("cannot create configuration directory {}: {source}", path.display())]
+    CreateDirectory {
+        /// Directory that could not be created.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+
+    /// The temporary configuration file could not be written.
+    #[error("cannot write configuration {}: {source}", path.display())]
+    Write {
+        /// Target path named in the error.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+
+    /// The temporary file could not be moved into place.
+    #[error("cannot install configuration {}: {source}", path.display())]
+    Install {
+        /// Target path that could not be replaced.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+}
+
 impl ConfigLoadError {
     /// Returns the path involved in this error, if known.
     pub fn path(&self) -> Option<&Path> {
@@ -180,6 +221,115 @@ impl ConfigStore {
             Ok(ReloadOutcome::Changed)
         }
     }
+
+    /// Validates and atomically saves the active configuration.
+    ///
+    /// The document is written to a temporary sibling with mode `0600` and
+    /// moved into place only after a complete write. The schema contains no
+    /// password or token fields, and sensitive keys in connection profiles
+    /// are rejected before writing, so secrets never reach the TOML file.
+    pub fn save(&self) -> Result<(), ConfigSaveError> {
+        write_config_file(&self.path, &self.config)
+    }
+
+    /// Validates, atomically saves and activates `config`.
+    ///
+    /// On any validation or I/O error the previously active configuration and
+    /// the file on disk stay unchanged.
+    pub fn save_config(&mut self, config: Config) -> Result<(), ConfigSaveError> {
+        write_config_file(&self.path, &config)?;
+        self.config = config;
+        self.source = ConfigSource::File;
+        Ok(())
+    }
+}
+
+/// Atomically writes a validated configuration file.
+fn write_config_file(path: &Path, config: &Config) -> Result<(), ConfigSaveError> {
+    config.validate()?;
+    let text = config.to_toml_string()?;
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            create_config_directory(parent)?;
+        }
+    }
+
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| ConfigSaveError::Write {
+            path: path.to_path_buf(),
+            source: io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"),
+        })?
+        .to_string_lossy();
+    let pid = std::process::id();
+    let (temp_path, mut file) = loop {
+        let counter = SAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = match parent {
+            Some(parent) => parent.join(format!(".{file_name}.tmp.{pid}.{counter}")),
+            None => PathBuf::from(format!(".{file_name}.tmp.{pid}.{counter}")),
+        };
+        match open_private_file(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(source) => {
+                return Err(ConfigSaveError::Write {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+        }
+    };
+
+    let write_result = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(source) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(ConfigSaveError::Write {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+
+    if let Err(source) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(ConfigSaveError::Install {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+    Ok(())
+}
+
+fn create_config_directory(path: &Path) -> Result<(), ConfigSaveError> {
+    #[cfg(unix)]
+    let result = {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    };
+    #[cfg(not(unix))]
+    let result = fs::create_dir_all(path);
+    result.map_err(|source| ConfigSaveError::CreateDirectory {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn open_private_file(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 /// Reads and validates one configuration file.

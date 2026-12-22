@@ -1720,3 +1720,77 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   prošel (858 testů, 0 selhalo; 4 síťové integrační `#[ignore]`). SMB
   integrační test proti izolovanému Samba serveru nebyl spuštěn, protože
   v prostředí chybí `smbd`/`smbclient`/`smbpasswd`.
+
+## ADR-046 — Uložené profily připojení a systémová klíčenka
+
+- **Datum:** 2026-12-22
+- **Stav:** přijato
+- **Kontext:** E6-T04 požaduje ukládat a načítat profily vzdálených
+  připojení (funkce 120) a hesla ukládat pouze do systémové klíčenky
+  (funkce 123). TOML nesmí obsahovat hesla ani tokeny, validace musí
+  odmítnout citlivé klíče a chybná pole s názvem pole, chybějící klíčenka
+  musí být srozumitelná chyba bez pádu a bez plaintextového fallbacku a
+  logy nesmí obsahovat tajné údaje.
+- **Rozhodnutí:**
+  - Schéma `[connections] profiles` v `crates/config/src/model.rs` používá
+    `ConnectionProfile` s poli `name`, `kind` (`ftp`/`ftps`/`sftp`/`smb`),
+    `host`, volitelný `port`, `username` a volitelnými protokolovými
+    parametry (`share`/`domain` pro SMB, `tls_server_name`/`ca_cert_file`
+    pro FTPS, `auth`/`key_file`/`known_hosts_file`/`trust_new_host_keys`
+    pro SFTP). Výchozí porty jsou 21, 22 a 445. Názvy profilů jsou
+    jedinečné, bez řídicích znaků; host, uživatel, share, doména, TLS jméno
+    i cesty se validují s přesnou cestou pole. Pole patřící jinému
+    protokolu jsou odmítnuta, plain FTP nepřijímá TLS pole, SFTP `auth =
+    "key"` vyžaduje absolutní `key_file`, `auth = "agent"` jej odmítá.
+  - Před deserializací `Config::from_toml_str` rekurzivně skenuje celou
+    sekci `[connections]` (včetně profilů) přes `toml::Value`; klíč
+    normalizovaný na malá písmena bez `_`/`-` obsahující `password`,
+    `passphrase`, `secret` nebo `token`, případně přesně `passwd`, `apikey`,
+    `accesskey`, `privatekey` nebo `credentials`, vrací
+    `ConfigError::Invalid` s cestou pole (např.
+    `connections.profiles[0].password`) a hodnotu nikdy neopakuje.
+  - Systémová klíčenka je v `crates/fs-remote/src/keyring.rs`: `SecretStore`
+    trait (`store_password`/`load_password`/`delete_password`), produkční
+    `SystemKeyring` nad crate `keyring` 3.6.3 s `default-features = false`,
+    `async-secret-service` a `crypto-rust` (čistě Rust D-Bus/zbus klient
+    Secret Service, licence MIT OR Apache-2.0; synchronní
+    `dbus-secret-service` vyžaduje `pkg-config`/`libdbus-1` hlavičky, které
+    v prostředí nejsou). Služba je `rcommander`, účet je název profilu.
+    Chybějící služba nebo zamčená kolekce se mapuje na typovanou
+    `KeyringError::Unavailable`, chybějící položka na `NotFound`, chyby
+    platformy na bezpečně shrnuté `Storage`/`Unavailable` bez surových dat.
+    Neexistuje mock ani plaintextový fallback; testy injectují vlastní fake
+    `SecretStore`.
+  - `crates/fs-remote/src/profile.rs` poskytuje `resolve_profile` a
+    `connect_profile`: profil se nejprve zvaliduje, pro FTP/FTPS/SMB se
+    teprve potom načte heslo z klíčenky a sestaví `FtpConfig`/`SmbConfig`,
+    SFTP klíčenku vůbec nepoužívá. `ProfileBackendConfig` i konfigurace
+    backendů redigují přihlašovací údaje v `Debug` a neimplementují
+    `Serialize`. Chyby jsou `CoreError::Config` s názvem profilu a bez
+    hesla nebo uživatelského jména.
+  - `ConfigStore::save`/`save_config` v `crates/config/src/load.rs` zapisují
+    validovanou konfiguraci atomicky přes dočasný soubor s mode `0600`;
+    nevalidní profil nebo citlivý klíč soubor nezmění. `config.example.toml`
+    obsahuje zakomentovaný příklad všech čtyř typů profilů a prázdné
+    `profiles = []`.
+- **Důsledky:** Profily jsou čitelné a přenositelné v TOML bez tajemství;
+  hesla jsou vázaná na název profilu v systémové klíčence, takže po
+  přejmenování profilu je nutné heslo uložit znovu. Bez běžícího Secret
+  Service nelze FTP/FTPS/SMB profil připojit (SFTP s klíčem/agentem funguje
+  nezávisle), ale aplikace nespadne a nabídne srozumitelnou chybu. TUI
+  napojení vzdálených backendů a správa profilů nejsou součástí tohoto
+  úkolu.
+- **Ověření:** `crates/config` testuje parsování a roundtrip všech čtyř
+  typů profilů, citlivé klíče v profilu i v `[connections]` včetně
+  neopakování hodnoty, chyby názvu/hostu/uživatele/portu/share/domény/
+  auth/cest s názvem pole, ukládání bez tajemství s mode `0600` a
+  zachování původního souboru při nevalidním profilu. `crates/fs-remote`
+  testuje mapování chyb klíčenky, validaci profilů, fake `SecretStore`,
+  chybějící službu/heslo, nepoužití klíčenky u SFTP agenta, redakci
+  `Debug` a zachycení logů bez tajemství. Integrační test
+  `tests/keyring_integration.rs` ověřuje skutečný `SystemKeyring` v
+  izolovaném podprocesu s neplatnou D-Bus adresou (srozumitelná chyba bez
+  pádu); skutečný roundtrip je `#[ignore]` s `RCOMMANDER_KEYRING_TEST=1`
+  a nebyl spuštěn, protože prostředí nemá izolovaně spuštěnou Secret
+  Service. `cargo test --workspace` prošel (0 selhalo); podrobné počty jsou
+  v `PROGRESS.md`.

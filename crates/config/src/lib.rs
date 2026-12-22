@@ -16,11 +16,11 @@ pub mod model;
 pub use error::ConfigError;
 pub use keymap::{Action, Binding, Key, KeyChord, Keymap, KeymapError, Modifiers};
 pub use load::{
-    ConfigLoadError, ConfigSource, ConfigStore, ReloadOutcome, config_file_path,
+    ConfigLoadError, ConfigSaveError, ConfigSource, ConfigStore, ReloadOutcome, config_file_path,
     default_config_path,
 };
 pub use model::{
-    Column, Config, External, Favorite, Favorites, General, KeyProfile, Keybindings, Layout,
-    MAX_CONCURRENCY, PATH_PLACEHOLDER, Panels, SavedFilter, SavedFilterMode, SearchConfig, SortKey,
-    Transfers,
+    Column, Config, ConnectionKind, ConnectionProfile, Connections, External, Favorite, Favorites,
+    General, KeyProfile, Keybindings, Layout, MAX_CONCURRENCY, PATH_PLACEHOLDER, Panels,
+    ProfileSftpAuth, SavedFilter, SavedFilterMode, SearchConfig, SortKey, Transfers,
 };

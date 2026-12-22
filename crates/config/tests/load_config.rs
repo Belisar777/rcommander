@@ -219,3 +219,96 @@ fn config_store_path_is_reported() {
 
     assert_eq!(store.path(), Path::new(&path));
 }
+
+#[test]
+fn saving_connection_profiles_writes_no_secrets_and_roundtrips() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let path = temp.path().join("config").join("config.toml");
+    let mut store = ConfigStore::load(&path).expect("missing config uses defaults");
+
+    let mut config = rcommander_config::Config::default();
+    config.connections.profiles.push(rcommander_config::ConnectionProfile {
+        name: "nas".to_owned(),
+        kind: rcommander_config::ConnectionKind::Smb,
+        host: "smb.example.test".to_owned(),
+        port: Some(1445),
+        username: "alice".to_owned(),
+        share: Some("Documents".to_owned()),
+        domain: Some("WORKGROUP".to_owned()),
+        tls_server_name: None,
+        ca_cert_file: None,
+        auth: None,
+        key_file: None,
+        known_hosts_file: None,
+        trust_new_host_keys: None,
+    });
+    store.save_config(config.clone()).expect("save profiles");
+
+    let text = fs::read_to_string(&path).expect("saved config readable");
+    assert!(text.contains("connections.profiles"), "{text}");
+    assert!(text.contains("smb.example.test"), "{text}");
+    for forbidden in ["password", "passphrase", "token", "secret"] {
+        assert!(!text.contains(forbidden), "{text}");
+    }
+
+    let reloaded = ConfigStore::load(&path).expect("saved config reloads");
+    assert_eq!(reloaded.config(), &config);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&path)
+            .expect("saved config metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn saving_an_invalid_profile_keeps_the_previous_file_unchanged() {
+    let (_temp, path) = config_home(Some("[general]\nshow_hidden = true\n"));
+    let mut store = ConfigStore::load(&path).expect("configuration must load");
+    let original = fs::read_to_string(&path).expect("read original config");
+
+    let mut invalid = rcommander_config::Config::default();
+    invalid.connections.profiles.push(rcommander_config::ConnectionProfile {
+        name: "broken".to_owned(),
+        kind: rcommander_config::ConnectionKind::Sftp,
+        host: "sftp.example.test".to_owned(),
+        port: None,
+        username: "alice".to_owned(),
+        share: None,
+        domain: None,
+        tls_server_name: None,
+        ca_cert_file: None,
+        auth: Some(rcommander_config::ProfileSftpAuth::Key),
+        key_file: None,
+        known_hosts_file: None,
+        trust_new_host_keys: None,
+    });
+
+    let error = store
+        .save_config(invalid)
+        .expect_err("missing key_file must reject the profile");
+    let message = error.to_string();
+    assert!(message.contains("connections.profiles[0].key_file"), "{message}");
+    assert_eq!(
+        fs::read_to_string(&path).expect("original config still readable"),
+        original
+    );
+    assert!(store.config().general.show_hidden);
+}
+
+#[test]
+fn loading_a_profile_with_a_password_fails_and_names_the_field() {
+    let (_temp, path) = config_home(Some(
+        "[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"h\"\nusername = \"u\"\npassword = \"top-secret\"\n",
+    ));
+
+    let error = ConfigStore::load(&path).expect_err("sensitive key must be rejected");
+    let message = error.to_string();
+    assert!(message.contains("connections.profiles[0].password"), "{message}");
+    assert!(!message.contains("top-secret"), "{message}");
+}

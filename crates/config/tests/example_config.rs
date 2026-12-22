@@ -97,6 +97,7 @@ fn example_config_parses_and_validates() {
     assert_eq!(config.search.ripgrep, None);
     assert_eq!(config.search.fd, None);
     assert!(config.search.saved_filters.is_empty());
+    assert!(config.connections.profiles.is_empty());
 }
 
 #[test]

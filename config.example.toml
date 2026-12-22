@@ -8,8 +8,8 @@
 # Neznámé klíče jsou odmítnuty s chybou.
 #
 # Zásady:
-# - žádná hesla ani tokeny v tomto souboru (budou se řešit přes systémovou
-#   klíčenku v etapě 6);
+# - žádná hesla ani tokeny v tomto souboru; hesla vzdálených připojení se
+#   ukládají do systémové klíčenky (Secret Service, funkce 123);
 # - příkazy se ukládají jako program + pole argumentů, nikoli jako `sh -c`;
 # - `{path}` se předává jako samostatný argument, nikdy jako shellový řetězec.
 
@@ -125,3 +125,22 @@ concurrency = 2
 # Uložené pojmenované filtry (funkce 086). Názvy musí být jedinečné a neprázdné,
 # dotaz nesmí být prázdný ani obsahovat řídicí znaky.
 saved_filters = []
+
+[connections]
+# Uložené profily vzdálených připojení (funkce 120, 123). Názvy musí být
+# jedinečné; hesla a tokeny sem nikdy nepatří a jejich klíče jsou odmítnuty
+# s názvem pole. Hesla pro FTP/FTPS/SMB se ukládají do systémové klíčenky
+# (Secret Service) pod názvem profilu, SFTP používá klíčový soubor nebo
+# ssh-agent. Příklad:
+# profiles = [
+#   { name = "nas-ftp", kind = "ftp", host = "ftp.example.test", username = "alice" },
+#   { name = "nas-ftps", kind = "ftps", host = "ftp.example.test", port = 2121,
+#     username = "alice", tls_server_name = "ftp.example.test",
+#     ca_cert_file = "/etc/ssl/certs/custom-ca.pem" },
+#   { name = "nas-sftp", kind = "sftp", host = "sftp.example.test", username = "alice",
+#     auth = "key", key_file = "/home/user/.ssh/id_ed25519",
+#     known_hosts_file = "/home/user/.ssh/known_hosts" },
+#   { name = "nas-smb", kind = "smb", host = "smb.example.test", username = "alice",
+#     share = "Documents", domain = "WORKGROUP" },
+# ]
+profiles = []

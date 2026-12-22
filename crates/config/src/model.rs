@@ -35,6 +35,8 @@ pub struct Config {
     pub transfers: Transfers,
     /// Search tool integration and saved filters (features 086, 088, 089).
     pub search: SearchConfig,
+    /// Saved remote connection profiles (features 120, 123).
+    pub connections: Connections,
 }
 
 impl Config {
@@ -43,8 +45,14 @@ impl Config {
     /// Every section is optional; the returned value always satisfies
     /// [`Config::validate`].
     pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
-        let config: Self = toml::from_str(text).map_err(|error| ConfigError::Parse {
+        let value: toml::Value = toml::from_str(text).map_err(|error| ConfigError::Parse {
             message: error.to_string(),
+        })?;
+        reject_sensitive_connection_keys(&value)?;
+        let config: Self = value.try_into().map_err(|error: toml::de::Error| {
+            ConfigError::Parse {
+                message: error.to_string(),
+            }
         })?;
         config.validate()?;
         Ok(config)
@@ -64,6 +72,7 @@ impl Config {
         self.favorites.validate()?;
         self.transfers.validate()?;
         self.search.validate()?;
+        self.connections.validate()?;
         self.keymap()?;
         Ok(())
     }
@@ -894,6 +903,386 @@ pub struct SavedFilter {
     pub include_hidden: bool,
 }
 
+/// Saved remote connection profiles (features 120, 123).
+///
+/// Passwords and tokens are never part of this schema. They are stored in the
+/// system keyring through `rcommander-fs-remote`; a TOML document that puts a
+/// password or token into a profile is rejected with the offending field path.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Connections {
+    /// Connection profiles in configuration order.
+    pub profiles: Vec<ConnectionProfile>,
+}
+
+impl Connections {
+    /// Validates every profile and rejects duplicate names.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let mut names = std::collections::BTreeSet::new();
+        for (index, profile) in self.profiles.iter().enumerate() {
+            let base = format!("connections.profiles[{index}]");
+            profile.validate_at(&base)?;
+            if !names.insert(profile.name.as_str()) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.name"),
+                    format!("duplicate connection profile \"{}\"", profile.name),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Remote protocol of a saved connection profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionKind {
+    /// Plain FTP (feature 108).
+    Ftp,
+    /// Explicit FTPS with verified TLS (feature 109).
+    Ftps,
+    /// SFTP with SSH host key verification (features 110, 112).
+    Sftp,
+    /// SMB/Samba (feature 113).
+    Smb,
+}
+
+impl ConnectionKind {
+    /// Default TCP port when the profile does not specify one.
+    #[must_use]
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Ftp | Self::Ftps => 21,
+            Self::Sftp => 22,
+            Self::Smb => 445,
+        }
+    }
+}
+
+/// SFTP authentication method stored in a profile (features 112, 121, 122).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileSftpAuth {
+    /// Private key file on disk; encrypted keys must be unlocked in an agent.
+    Key,
+    /// Keys offered by the running ssh-agent through `SSH_AUTH_SOCK`.
+    Agent,
+}
+
+/// One saved remote connection profile (feature 120).
+///
+/// The profile contains only non-secret connection parameters. Passwords for
+/// FTP/FTPS/SMB are looked up in the system keyring by profile name, and SFTP
+/// authenticates with a key file or the ssh-agent. Field-specific options are
+/// validated against `kind`, so a typo or a TLS option on plain FTP is reported
+/// with its exact field path instead of being silently ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionProfile {
+    /// Unique non-empty profile name used as the keyring account.
+    pub name: String,
+    /// Remote protocol.
+    pub kind: ConnectionKind,
+    /// Server host name or address.
+    pub host: String,
+    /// TCP port; defaults to the protocol's standard port when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Login user name.
+    pub username: String,
+    /// SMB share name (required for `kind = "smb"` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<String>,
+    /// SMB domain or workgroup (optional, `smb` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// TLS server name override (`ftps` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_server_name: Option<String>,
+    /// Extra CA certificate PEM file for FTPS verification (`ftps` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert_file: Option<String>,
+    /// SFTP authentication method (required for `kind = "sftp"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ProfileSftpAuth>,
+    /// SFTP private key file (`auth = "key"` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_file: Option<String>,
+    /// Explicit SFTP `known_hosts` file (`sftp` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_hosts_file: Option<String>,
+    /// Explicit trust-on-first-use switch (`sftp` only; defaults to false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_new_host_keys: Option<bool>,
+}
+
+impl ConnectionProfile {
+    /// Effective TCP port, applying the protocol default when `port` is unset.
+    #[must_use]
+    pub fn effective_port(&self) -> u16 {
+        self.port.unwrap_or_else(|| self.kind.default_port())
+    }
+
+    fn validate_at(&self, base: &str) -> Result<(), ConfigError> {
+        if self.name.trim().is_empty() {
+            return Err(ConfigError::invalid(
+                format!("{base}.name"),
+                "must not be empty",
+            ));
+        }
+        if self.name.chars().any(char::is_control) {
+            return Err(ConfigError::invalid(
+                format!("{base}.name"),
+                "must not contain control characters",
+            ));
+        }
+        if self.host.trim().is_empty() {
+            return Err(ConfigError::invalid(
+                format!("{base}.host"),
+                "must not be empty",
+            ));
+        }
+        if self
+            .host
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+        {
+            return Err(ConfigError::invalid(
+                format!("{base}.host"),
+                "must not contain whitespace or control characters",
+            ));
+        }
+        if self.username.trim().is_empty() {
+            return Err(ConfigError::invalid(
+                format!("{base}.username"),
+                "must not be empty",
+            ));
+        }
+        if self.username.chars().any(char::is_control) {
+            return Err(ConfigError::invalid(
+                format!("{base}.username"),
+                "must not contain control characters",
+            ));
+        }
+        if self.port == Some(0) {
+            return Err(ConfigError::invalid(
+                format!("{base}.port"),
+                "must be between 1 and 65535",
+            ));
+        }
+
+        match self.kind {
+            ConnectionKind::Smb => self.validate_smb(base),
+            ConnectionKind::Sftp => self.validate_sftp(base),
+            ConnectionKind::Ftp => self.validate_ftp(base, false),
+            ConnectionKind::Ftps => self.validate_ftp(base, true),
+        }
+    }
+
+    fn validate_smb(&self, base: &str) -> Result<(), ConfigError> {
+        let Some(share) = &self.share else {
+            return Err(ConfigError::invalid(
+                format!("{base}.share"),
+                "must be set for an SMB profile",
+            ));
+        };
+        if share.is_empty() {
+            return Err(ConfigError::invalid(
+                format!("{base}.share"),
+                "must not be empty",
+            ));
+        }
+        if share == "." || share == ".." {
+            return Err(ConfigError::invalid(
+                format!("{base}.share"),
+                "must not be '.' or '..'",
+            ));
+        }
+        if share.contains('/') || share.contains('\\') || share.chars().any(char::is_control) {
+            return Err(ConfigError::invalid(
+                format!("{base}.share"),
+                "must not contain path separators or control characters",
+            ));
+        }
+        if let Some(domain) = &self.domain {
+            if domain.chars().any(char::is_control) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.domain"),
+                    "must not contain control characters",
+                ));
+            }
+        }
+        self.reject_set(
+            base,
+            &[
+                ("tls_server_name", self.tls_server_name.is_some()),
+                ("ca_cert_file", self.ca_cert_file.is_some()),
+                ("auth", self.auth.is_some()),
+                ("key_file", self.key_file.is_some()),
+                ("known_hosts_file", self.known_hosts_file.is_some()),
+                ("trust_new_host_keys", self.trust_new_host_keys.is_some()),
+            ],
+            "smb",
+        )
+    }
+
+    fn validate_sftp(&self, base: &str) -> Result<(), ConfigError> {
+        let Some(auth) = self.auth else {
+            return Err(ConfigError::invalid(
+                format!("{base}.auth"),
+                "must be \"key\" or \"agent\" for an SFTP profile",
+            ));
+        };
+        match auth {
+            ProfileSftpAuth::Key => {
+                let Some(key_file) = &self.key_file else {
+                    return Err(ConfigError::invalid(
+                        format!("{base}.key_file"),
+                        "must be set when auth = \"key\"",
+                    ));
+                };
+                validate_absolute_path(&format!("{base}.key_file"), key_file)?;
+            }
+            ProfileSftpAuth::Agent => {
+                if self.key_file.is_some() {
+                    return Err(ConfigError::invalid(
+                        format!("{base}.key_file"),
+                        "must not be set when auth = \"agent\"",
+                    ));
+                }
+            }
+        }
+        if let Some(path) = &self.known_hosts_file {
+            validate_absolute_path(&format!("{base}.known_hosts_file"), path)?;
+        }
+        self.reject_set(
+            base,
+            &[
+                ("share", self.share.is_some()),
+                ("domain", self.domain.is_some()),
+                ("tls_server_name", self.tls_server_name.is_some()),
+                ("ca_cert_file", self.ca_cert_file.is_some()),
+            ],
+            "sftp",
+        )
+    }
+
+    fn validate_ftp(&self, base: &str, secure: bool) -> Result<(), ConfigError> {
+        let kind = if secure { "ftps" } else { "ftp" };
+        if secure {
+            if let Some(server_name) = &self.tls_server_name {
+                if server_name.trim().is_empty()
+                    || server_name
+                        .chars()
+                        .any(|character| character.is_whitespace() || character.is_control())
+                {
+                    return Err(ConfigError::invalid(
+                        format!("{base}.tls_server_name"),
+                        "must not be empty or contain whitespace or control characters",
+                    ));
+                }
+            }
+            if let Some(path) = &self.ca_cert_file {
+                validate_absolute_path(&format!("{base}.ca_cert_file"), path)?;
+            }
+        }
+        self.reject_set(
+            base,
+            &[
+                ("share", self.share.is_some()),
+                ("domain", self.domain.is_some()),
+                ("tls_server_name", !secure && self.tls_server_name.is_some()),
+                ("ca_cert_file", !secure && self.ca_cert_file.is_some()),
+                ("auth", self.auth.is_some()),
+                ("key_file", self.key_file.is_some()),
+                ("known_hosts_file", self.known_hosts_file.is_some()),
+                ("trust_new_host_keys", self.trust_new_host_keys.is_some()),
+            ],
+            kind,
+        )
+    }
+
+    fn reject_set(
+        &self,
+        base: &str,
+        fields: &[(&str, bool)],
+        kind: &str,
+    ) -> Result<(), ConfigError> {
+        if let Some((field, _)) = fields.iter().find(|(_, present)| *present) {
+            return Err(ConfigError::invalid(
+                format!("{base}.{field}"),
+                format!("is only valid for matching protocol profiles, not {kind}"),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn validate_absolute_path(field: &str, value: &str) -> Result<(), ConfigError> {
+    if value.is_empty() {
+        return Err(ConfigError::invalid(field, "must not be empty"));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(ConfigError::invalid(
+            field,
+            "must not contain control characters",
+        ));
+    }
+    if !std::path::Path::new(value).is_absolute() {
+        return Err(ConfigError::invalid(field, "must be an absolute path"));
+    }
+    Ok(())
+}
+
+/// Rejects password/token keys inside connection profiles before serde
+/// silently ignores them or a future field accidentally accepts them.
+fn reject_sensitive_connection_keys(value: &toml::Value) -> Result<(), ConfigError> {
+    if let Some(connections) = value.get("connections") {
+        scan_sensitive_keys(connections, "connections")?;
+    }
+    Ok(())
+}
+
+fn scan_sensitive_keys(value: &toml::Value, path: &str) -> Result<(), ConfigError> {
+    match value {
+        toml::Value::Table(table) => {
+            for (key, nested) in table {
+                let field = format!("{path}.{key}");
+                if is_sensitive_key(key) {
+                    return Err(ConfigError::invalid(
+                        field,
+                        "passwords and tokens must not be stored in TOML; use the system keyring",
+                    ));
+                }
+                scan_sensitive_keys(nested, &field)?;
+            }
+        }
+        toml::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                scan_sensitive_keys(item, &format!("{path}[{index}]"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn is_sensitive_key(key: &str) -> bool {
+    let normalized: String = key
+        .chars()
+        .filter(|character| *character != '_' && *character != '-')
+        .flat_map(char::to_lowercase)
+        .collect();
+    normalized.contains("password")
+        || normalized.contains("passphrase")
+        || normalized.contains("secret")
+        || normalized.contains("token")
+        || matches!(
+            normalized.as_str(),
+            "passwd" | "apikey" | "accesskey" | "privatekey" | "credentials"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1506,5 +1895,217 @@ mod tests {
         assert!(bad_tool.contains("search.ripgrep"), "{bad_tool}");
         let control = parse_error("[search]\nfd = \"f\\u0001d\"\n");
         assert!(control.contains("search.fd"), "{control}");
+    }
+
+    #[test]
+    fn connection_profiles_parse_for_every_protocol_and_roundtrip() {
+        let config = parse(
+            r#"
+            [[connections.profiles]]
+            name = "plain-ftp"
+            kind = "ftp"
+            host = "ftp.example.test"
+            username = "alice"
+
+            [[connections.profiles]]
+            name = "secure-ftp"
+            kind = "ftps"
+            host = "ftp.example.test"
+            port = 2121
+            username = "alice"
+            tls_server_name = "ftp.example.test"
+            ca_cert_file = "/etc/ssl/certs/custom.pem"
+
+            [[connections.profiles]]
+            name = "key-sftp"
+            kind = "sftp"
+            host = "sftp.example.test"
+            username = "alice"
+            auth = "key"
+            key_file = "/home/test/.ssh/id_ed25519"
+            known_hosts_file = "/home/test/.ssh/known_hosts"
+            trust_new_host_keys = true
+
+            [[connections.profiles]]
+            name = "agent-sftp"
+            kind = "sftp"
+            host = "sftp.example.test"
+            username = "alice"
+            auth = "agent"
+
+            [[connections.profiles]]
+            name = "nas-smb"
+            kind = "smb"
+            host = "smb.example.test"
+            port = 1445
+            username = "alice"
+            share = "Documents"
+            domain = "WORKGROUP"
+            "#,
+        );
+
+        assert_eq!(config.connections.profiles.len(), 5);
+        assert_eq!(config.connections.profiles[0].effective_port(), 21);
+        assert_eq!(config.connections.profiles[1].effective_port(), 2121);
+        assert_eq!(config.connections.profiles[2].effective_port(), 22);
+        assert_eq!(
+            config.connections.profiles[2].auth,
+            Some(ProfileSftpAuth::Key)
+        );
+        assert_eq!(
+            config.connections.profiles[2].trust_new_host_keys,
+            Some(true)
+        );
+        assert_eq!(
+            config.connections.profiles[3].auth,
+            Some(ProfileSftpAuth::Agent)
+        );
+        assert_eq!(config.connections.profiles[4].effective_port(), 1445);
+        assert_eq!(config.connections.profiles[4].share.as_deref(), Some("Documents"));
+
+        let text = config.to_toml_string().expect("serialize");
+        for forbidden in ["password", "passphrase", "token", "secret"] {
+            assert!(!text.contains(forbidden), "unexpected {forbidden}: {text}");
+        }
+        assert_eq!(parse(&text), config);
+    }
+
+    #[test]
+    fn sensitive_keys_in_profiles_are_rejected_with_their_field_name() {
+        let cases = [
+            (
+                "password",
+                "[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"h\"\nusername = \"u\"\npassword = \"s3cret-value\"\n",
+                "connections.profiles[0].password",
+            ),
+            (
+                "passphrase",
+                "[[connections.profiles]]\nname = \"nas\"\nkind = \"sftp\"\nhost = \"h\"\nusername = \"u\"\npassphrase = \"s3cret-value\"\n",
+                "connections.profiles[0].passphrase",
+            ),
+            (
+                "token",
+                "[[connections.profiles]]\nname = \"nas\"\nkind = \"smb\"\nhost = \"h\"\nusername = \"u\"\nshare = \"s\"\ntoken = \"s3cret-value\"\n",
+                "connections.profiles[0].token",
+            ),
+            (
+                "nested secret",
+                "[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"h\"\nusername = \"u\"\nextra = { client_secret = \"s3cret-value\" }\n",
+                "connections.profiles[0].extra.client_secret",
+            ),
+        ];
+        for (label, document, field) in cases {
+            let message = parse_error(document);
+            assert!(message.contains(field), "{label}: {message}");
+            assert!(message.contains("keyring"), "{label}: {message}");
+            assert!(!message.contains("s3cret-value"), "{label}: {message}");
+        }
+
+        let section_secret = parse_error("[connections]\npassword = \"s3cret-value\"\n");
+        assert!(
+            section_secret.contains("connections.password"),
+            "{section_secret}"
+        );
+        assert!(!section_secret.contains("s3cret-value"), "{section_secret}");
+    }
+
+    #[test]
+    fn invalid_profile_names_hosts_and_credentials_report_their_fields() {
+        let base = "[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"ftp.example.test\"\nusername = \"alice\"\n";
+        let empty_name = parse_error(&base.replace("name = \"nas\"", "name = \" \""));
+        assert!(empty_name.contains("connections.profiles[0].name"), "{empty_name}");
+        let control_name = parse_error(&base.replace("name = \"nas\"", "name = \"a\\u0001b\""));
+        assert!(control_name.contains("connections.profiles[0].name"), "{control_name}");
+        let empty_host = parse_error(&base.replace("host = \"ftp.example.test\"", "host = \"\""));
+        assert!(empty_host.contains("connections.profiles[0].host"), "{empty_host}");
+        let spaced_host =
+            parse_error(&base.replace("host = \"ftp.example.test\"", "host = \"bad host\""));
+        assert!(spaced_host.contains("connections.profiles[0].host"), "{spaced_host}");
+        let empty_user = parse_error(&base.replace("username = \"alice\"", "username = \"\""));
+        assert!(empty_user.contains("connections.profiles[0].username"), "{empty_user}");
+        let control_user =
+            parse_error(&base.replace("username = \"alice\"", "username = \"a\\nb\""));
+        assert!(control_user.contains("connections.profiles[0].username"), "{control_user}");
+        let zero_port = parse_error(&format!("{base}port = 0\n"));
+        assert!(zero_port.contains("connections.profiles[0].port"), "{zero_port}");
+
+        let duplicate = parse_error(&format!(
+            "{base}\n[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"h\"\nusername = \"u\"\n"
+        ));
+        assert!(duplicate.contains("connections.profiles[1].name"), "{duplicate}");
+        assert!(duplicate.contains("duplicate connection profile"), "{duplicate}");
+    }
+
+    #[test]
+    fn smb_profile_validation_names_share_domain_and_protocol_fields() {
+        let smb = "[[connections.profiles]]\nname = \"nas\"\nkind = \"smb\"\nhost = \"h\"\nusername = \"u\"\n";
+        let missing_share = parse_error(smb);
+        assert!(missing_share.contains("connections.profiles[0].share"), "{missing_share}");
+
+        for share in ["", ".", "..", "a/b", "a\\\\b", "bad\\nshare"] {
+            let document = format!("{smb}share = \"{share}\"\n");
+            let message = parse_error(&document);
+            assert!(
+                message.contains("connections.profiles[0].share"),
+                "share {share:?}: {message}"
+            );
+        }
+        let bad_domain = parse_error(&format!("{smb}share = \"Docs\"\ndomain = \"bad\\ndomain\"\n"));
+        assert!(bad_domain.contains("connections.profiles[0].domain"), "{bad_domain}");
+
+        let tls = parse_error(&format!(
+            "{smb}share = \"Docs\"\ntls_server_name = \"smb.example.test\"\n"
+        ));
+        assert!(tls.contains("connections.profiles[0].tls_server_name"), "{tls}");
+        let auth = parse_error(&format!("{smb}share = \"Docs\"\nauth = \"agent\"\n"));
+        assert!(auth.contains("connections.profiles[0].auth"), "{auth}");
+    }
+
+    #[test]
+    fn sftp_profile_validation_requires_auth_and_absolute_paths() {
+        let sftp = "[[connections.profiles]]\nname = \"nas\"\nkind = \"sftp\"\nhost = \"h\"\nusername = \"u\"\n";
+        let missing_auth = parse_error(sftp);
+        assert!(missing_auth.contains("connections.profiles[0].auth"), "{missing_auth}");
+
+        let missing_key = parse_error(&format!("{sftp}auth = \"key\"\n"));
+        assert!(missing_key.contains("connections.profiles[0].key_file"), "{missing_key}");
+
+        let relative_key =
+            parse_error(&format!("{sftp}auth = \"key\"\nkey_file = \"id_ed25519\"\n"));
+        assert!(relative_key.contains("connections.profiles[0].key_file"), "{relative_key}");
+        assert!(relative_key.contains("absolute path"), "{relative_key}");
+
+        let agent_key = parse_error(&format!(
+            "{sftp}auth = \"agent\"\nkey_file = \"/tmp/key\"\n"
+        ));
+        assert!(agent_key.contains("connections.profiles[0].key_file"), "{agent_key}");
+
+        let relative_known_hosts = parse_error(&format!(
+            "{sftp}auth = \"agent\"\nknown_hosts_file = \"known_hosts\"\n"
+        ));
+        assert!(
+            relative_known_hosts.contains("connections.profiles[0].known_hosts_file"),
+            "{relative_known_hosts}"
+        );
+
+        let share = parse_error(&format!("{sftp}auth = \"agent\"\nshare = \"Docs\"\n"));
+        assert!(share.contains("connections.profiles[0].share"), "{share}");
+    }
+
+    #[test]
+    fn ftp_profile_validation_rejects_tls_fields_and_bad_paths() {
+        let ftp = "[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"h\"\nusername = \"u\"\n";
+        let plain_tls = parse_error(&format!("{ftp}tls_server_name = \"ftp.example.test\"\n"));
+        assert!(plain_tls.contains("connections.profiles[0].tls_server_name"), "{plain_tls}");
+        let plain_ca = parse_error(&format!("{ftp}ca_cert_file = \"/tmp/ca.pem\"\n"));
+        assert!(plain_ca.contains("connections.profiles[0].ca_cert_file"), "{plain_ca}");
+        let plain_auth = parse_error(&format!("{ftp}auth = \"agent\"\n"));
+        assert!(plain_auth.contains("connections.profiles[0].auth"), "{plain_auth}");
+
+        let ftps = ftp.replace("kind = \"ftp\"", "kind = \"ftps\"");
+        let relative_ca = parse_error(&format!("{ftps}ca_cert_file = \"ca.pem\"\n"));
+        assert!(relative_ca.contains("connections.profiles[0].ca_cert_file"), "{relative_ca}");
+        let bad_name = parse_error(&format!("{ftps}tls_server_name = \"bad name\"\n"));
+        assert!(bad_name.contains("connections.profiles[0].tls_server_name"), "{bad_name}");
     }
 }

@@ -225,6 +225,56 @@ SMB backend implementuje `crates/fs-remote/src/smb.rs` (funkce 113) přes
   se přes `RCOMMANDER_SMB_TEST_*` (viz komentář v souboru). Nikdy ho
   nesměrujte na produkční server ani reálná data.
 
+## Vzdálené systémy — uložené profily a klíčenka
+
+Profily připojení jsou uložené v `[connections] profiles` v
+`config.toml` (funkce 120, 123). Obsahují jen neřestné parametry připojení;
+hesla a tokeny se do TOML nikdy neukládají.
+
+- **Žádná tajemství v TOML:** schéma `ConnectionProfile` nemá pole pro
+  heslo, passphrase, token ani klíč. Před deserializací se navíc rekurzivně
+  kontroluje celá sekce `[connections]`; klíč obsahující `password`,
+  `passphrase`, `secret`, `token`, případně `passwd`, `apikey`, `accesskey`,
+  `privatekey` nebo `credentials` je odmítnut chybou s přesnou cestou pole
+  (např. `connections.profiles[0].password`). Hodnota odmítnutého klíče se
+  nikdy neobjeví v chybové zprávě ani logu.
+- **Validace profilů:** název musí být neprázdný, bez řídicích znaků a
+  jedinečný; host nesmí být prázdný ani obsahovat mezery/řídicí znaky;
+  uživatelské jméno musí být neprázdné a bez řídicích znaků; port 0 je
+  odmítnut (výchozí je 21 pro FTP/FTPS, 22 pro SFTP a 445 pro SMB).
+  `kind = "smb"` vyžaduje platný `share` (bez `/`, `\`, `.`/`..` a řídicích
+  znaků) a volitelný `domain`; `kind = "sftp"` vyžaduje `auth = "key"` s
+  absolutní cestou `key_file`, nebo `auth = "agent"` bez `key_file`, a
+  volitelné absolutní `known_hosts_file`; `trust_new_host_keys` je ve
+  výchozím stavu vypnuté. `kind = "ftps"` přijímá `tls_server_name` a
+  absolutní `ca_cert_file`; plain FTP je odmítne. Pole patřící jinému
+  protokolu jsou odmítnuta s názvem pole, nikdy tiše ignorována.
+- **Klíčenka:** hesla pro FTP/FTPS/SMB se ukládají a načítají pouze přes
+  systémovou klíčenku Secret Service (`rcommander-fs-remote::keyring`,
+  služba `rcommander`, účet = název profilu). SFTP klíčenku nepoužívá a
+  autentizuje se klíčovým souborem nebo ssh-agentem. Implementace nemá
+  plaintextový ani mock fallback: chybějící, zamčená nebo nedostupná služba
+  vrátí typovanou `KeyringError::Unavailable` s jasným vysvětlením a
+  žádným pádem. Chyby platformy se shrnou bezpečným textem, nikdy nepředávají
+  surová data ani heslo.
+- **Připojení z profilu:** `resolve_profile` nejprve profil zvaliduje,
+  teprve potom načte heslo z klíčenky a sestaví konfiguraci backendu;
+  `connect_profile` otevře síťové spojení. Chybějící heslo nebo chybějící
+  služba je chyba `CoreError::Config` ještě před jakýmkoli síťovým
+  požadavkem. Konfigurace backendu i `ProfileBackendConfig` redigují
+  přihlašovací údaje v `Debug` a neimplementují `Serialize`; logy ani chyby
+  neobsahují heslo ani uživatelské jméno.
+- **Ukládání konfigurace:** `ConfigStore::save`/`save_config` zapisují TOML
+  atomicky přes dočasný soubor s mode `0600`; nevalidní profil nebo citlivý
+  klíč soubor nezmění.
+- **Testy:** offline testy používají fake klient `SecretStore` (ukládání,
+  načtení, smazání, chybějící služba, chybějící heslo, validace před
+  přístupem ke klíčence, redakce `Debug` a logů). Integrační test
+  `tests/keyring_integration.rs` spouští skutečný `SystemKeyring` v
+  izolovaném podprocesu s neplatnou D-Bus adresou a ověřuje srozumitelnou
+  chybu bez pádu; skutečný roundtrip proti běžící klíčence je `#[ignore]` a
+  vyžaduje `RCOMMANDER_KEYRING_TEST=1` a vlastní testovací profil.
+
 ## Testy
 
 `crates/app/src/launch.rs` testuje s falešnými skripty `gio` a editoru
