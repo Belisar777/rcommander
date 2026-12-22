@@ -3,13 +3,13 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E6-T01 — FTP a FTPS backend; předtím
-  E5-T07 (etapa 5 **DONE**, E5-T01 až E5-T07) a etapa 4 **DONE** (E4-T01 až
-  E4-T08).
-- **Rozpracovaný úkol:** E6-T01 je hotový, E6-T02 **DONE** — SFTP backend compiled via `russh`+`russh-sftp`, 33 unit tests passed.
-- **Další úkoly etapy:** E6-T02 — SFTP backend, SSH klíče a agent; dále
-  E6-T03 (SMB), E6-T04 (profily/klíčenka), E6-T05 (přenos mezi servery),
-  E6-T06 (průběh/pozadí), E6-T07 (akceptace/dokumentace).
+- **Poslední ověřený hotový úkol:** E6-T02 — SFTP backend, SSH klíče a agent;
+  předtím E6-T01 (FTP/FTPS), E5-T07 (etapa 5 **DONE**) a etapa 4 **DONE**.
+- **Rozpracovaný úkol:** žádný; E6-T02 je hotový (skutečná implementace
+  `russh`/`russh-sftp`, 26 offline unit testů + 1 volitelný `#[ignore]`
+  integrační test, ověření host key proti `known_hosts`).
+- **Další úkoly etapy:** E6-T03 (SMB), E6-T04 (profily/klíčenka), E6-T05
+  (přenos mezi servery), E6-T06 (průběh/pozadí), E6-T07 (akceptace/dokumentace).
 - **Režim schvalování:** uživatel schválil etapu 6; uvnitř etapy se úkoly
   plní průběžně, po dokončení celé etapy 6 se zastaví a vyžádá schválení
   etapy 7.
@@ -217,19 +217,42 @@
   17 testů `rcommander-fs-remote` + volitelné `#[ignore]` integrační testy
   v `tests/ftp_integration.rs`. Dokumentace: ADR-043, `docs/security.md`,
   `docs/architecture.md`, `README.md`.
+- **E6-T02** — SFTP backend, SSH klíče a agent (110, 112, 121, 122): **DONE**
+  (2026-12-22). `crates/fs-remote/src/sftp.rs` implementuje `SftpBackend`
+  přes `russh` 0.63 (feature `ring`) a `russh-sftp` 4.0 na vlastním
+  current-thread Tokio runtime. Ověření host key probíhá v
+  `Handler::check_server_key` proti `known_hosts` (`$HOME/.ssh/known_hosts`
+  nebo explicitní soubor): neznámý klíč je odmítnut s `CoreError::Verification`
+  a SHA-256 fingerprintem, změněný klíč je odmítnut vždy, host certifikáty
+  jsou odmítnuty. Volitelný trust-on-first-use klíč uloží a zaloguje
+  fingerprint (nikdy tiše). Autentizace klíčovým souborem (RSA přes
+  `HashAlg::Sha256`) i ssh-agentem (`SSH_AUTH_SOCK`); hesla ani passphrase
+  se neukládají, `SftpConfig`/`Debug` rediguje uživatelské jméno. Implementace
+  `FileBackend`: `list`/`stat` (včetně symlinků), `create_dir`, `create_file`
+  (`CREATE|EXCLUDE|WRITE`), `read_file`, bezpečný `write_file` přes dočasný
+  soubor, `rename`, streamovací rekurzivní `copy`, `move_entry` (v rámci
+  složky rename, mezi složkami kopie + ověření + smazání zdroje), rekurzivní
+  `remove_entry` bez následování symlinků; `create_symlink`/`create_hardlink`/
+  `chmod`/`chown` vrací `Unsupported`. `Capabilities`: `atomic_rename`,
+  `chmod`, `chown`, `symlink`, `hardlink`, `resume` = false, `streaming` =
+  true. Společné `validate_host`/`validate_credential_value` přesunuty do
+  `common.rs`. Offline testy: 26 unit testů (`sftp/tests.rs` — validace
+  konfigurace, ověření host key včetně TOFU/změny/portu, mapování atributů a
+  chyb) + 1 `#[ignore]` integrační test (`tests/sftp_integration.rs` proti
+  izolovanému `sshd` přes `RCOMMANDER_SFTP_*`). ADR-044.
 
 ### Etapy 7–9 (TODO)
 
 - Nezačato. Chybí fronty a synchronizace (etapa 7), úplné vynucení
   read-only (198), Linux integrace (etapa 8), stabilizace (etapa 9),
-  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T02 až E6-T07
-  (SFTP/SSH, SMB, profily/klíčenka, přenosy mezi servery, průběh na pozadí,
+  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T03 až E6-T07
+  (SMB, profily/klíčenka, přenosy mezi servery, průběh na pozadí,
   akceptace).
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E6-T01 je dokončen a dalším krokem je
-  E6-T02 v rámci schválené etapy 6.
+- Žádný úkol není rozpracovaný; E6-T02 je dokončen a dalším krokem je
+  E6-T03 v rámci schválené etapy 6.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -239,14 +262,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-21, po dokončení E6-T01 (FTP/FTPS backend).
+bez `rustup`). Datum: 2026-12-22, po dokončení E6-T02 (SFTP backend).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 795 testů, 0 selhalo** (`rcommander-tui` 400+6 acceptance, `search` 55+3 acceptance, `config` 77+3+14, `app` 19+4+3, `core` 27+4, `fs-local` 80, `fs-remote` 17 + 2 ignored integrační, `rename` 27, `archive` 17 unit + 5 add + 8 create + 14 extract + 4 integrity/password + 8 read integračních). |
+| `cargo test --workspace` | **Prošlo: 821 testů, 0 selhalo** (3 ignorované síťové integrační: 2 FTP + 1 SFTP); `fs-remote` 43 unit testů (4 common + 13 FTP + 26 SFTP) + 3 ignored integrační. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -273,12 +296,15 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   čtení/extraktu vrátí typovanou chybu s cestou) — jde o známé omezení,
   ne o falešně označenou hotovou funkci; úplné vynucení read-only pro
   všechny zápisy patří do etapy 7 (198).
-- **Etapa 6:** `IN_PROGRESS` — E6-T01 (FTP/FTPS) hotové a otestované
-  (17 offline testů, 2 volitelné `#[ignore]` integrační). SFTP/SSH, SMB,
-  profily/klíčenka, přenosy mezi servery, průběh na pozadí a akceptace
-  (E6-T02 až E6-T07) zatím nejsou hotové. Implicitní FTPS není podporován
-  (jen explicitní `AUTH TLS`); síťové integrační testy vyžadují izolovaný
-  lokální server a jsou ve výchozím stavu vypnuté.
+- **Etapa 6:** `IN_PROGRESS` — E6-T01 (FTP/FTPS, 13 offline testů + 2
+  `#[ignore]` integrační) a E6-T02 (SFTP, 26 offline testů + 1 `#[ignore]`
+  integrační) jsou hotové a otestované. SMB, profily/klíčenka, přenosy mezi
+  servery, průběh na pozadí a akceptace (E6-T03 až E6-T07) zatím nejsou
+  hotové. Implicitní FTPS není podporován (jen explicitní `AUTH TLS`); síťové
+  integrační testy vyžadují izolovaný lokální server (`sshd` v prostředí není
+  nainstalovaný, takže SFTP integrační test nebyl spuštěn) a jsou ve výchozím
+  stavu vypnuté. SFTP nepodporuje `chmod`/`chown`/symlinky/hardlinky/resume
+  (vrací `Unsupported`), `rename` není deklarován jako atomický.
 - **Etapy 7–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `sftp`, `ftp`, `lftp`, `secret-tool` a nově
@@ -316,6 +342,14 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   přihlašovací údaje bez `Serialize`, validace vzdálených cest, bezpečný
   zápis přes dočasný soubor + `SIZE` + `RNFR`/`RNTO`, poctivé schopnosti,
   typované chyby a vestavěný loopback FTP/FTPS server pro offline testy.
+  ADR-044 — SFTP backend: `russh` 0.63 (`default-features = false`,
+  feature `ring`) + `russh-sftp` 4.0 + vlastní Tokio runtime; ověření SSH
+  host key proti `known_hosts` s povinným odmítnutím neznámého/změněného
+  klíče a explicitním trust-on-first-use; klíčový soubor i ssh-agent bez
+  ukládání tajných údajů; poctivé schopnosti (`atomic_rename`/`chmod`/
+  `chown`/`symlink`/`hardlink`/`resume = false`, `streaming = true`);
+  bezpečný zápis a kopie přes dočasný soubor, rekurzivní operace bez
+  následování symlinků.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -325,9 +359,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E6-T02 — SFTP backend, SSH klíče a agent** (funkce 110, 112,
-  121, 122): ověřit dostupné API `russh`/`russh-sftp`, ověření SSH host key
-  proti známým klíčům (žádné tiché přijetí), klíče/agent bez hesel v TOML,
-  typované chyby, offline testy a volitelné integrační testy proti
-  izolovanému lokálnímu `sshd`; poté povinné kontroly a commit.
+- Pokračovat **E6-T03 — SMB/Samba backend** (funkce 113): zvolit a ověřit
+  vhodnou síťovou závislost (s ohledem na `smbclient`, který v prostředí
+  chybí), implementovat `FileBackend` s poctivými schopnostmi, bezpečným
+  ověřováním přihlášení a bez tajných údajů v TOML/logu, offline testy +
+  volitelné `#[ignore]` integrační testy proti izolovanému Samba serveru;
+  poté povinné kontroly a commit.
 - Po dokončení celé etapy 6 (E6-T07) se zastavit a vyžádat schválení etapy 7.

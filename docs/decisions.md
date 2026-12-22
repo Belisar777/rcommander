@@ -1566,3 +1566,55 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   operace, ověření FTPS certifikátu, odmítnutí neznámého certifikátu a
   špatného jména před odesláním přihlašovacích údajů a FTPS operace.
   `cargo test --workspace` prošel (795 testů, 0 selhalo).
+
+### ADR-044 — SFTP backend, ověření SSH host key a klíče/agent
+
+- **Kontext:** E6-T02 požaduje SFTP (110), SSH klíče (112) a SSH agenta
+  (121, 122) s ověřením host key, bez ukládání tajných údajů do TOML/logu
+  a s poctivými schopnostmi. SFTP nemá jednotný atomický rename, chmod,
+  symlinky ani resume a backend nesmí předstírat, že je lokální souborový
+  systém.
+- **Rozhodnutí:**
+  - Používá se `russh` 0.63 (`default-features = false`, feature `ring`) pro
+    SSH transport a `russh-sftp` 4.0 pro protokol. Každý backend vlastní
+    vlastní current-thread Tokio runtime, na kterém běží spojení a SFTP
+    session; synchronní `FileBackend` API volá `Runtime::block_on`.
+  - Host key se ověřuje v `Handler::check_server_key` proti `known_hosts`
+    (`$HOME/.ssh/known_hosts` nebo explicitní `with_known_hosts_file`).
+    Neznámý klíč vrací `CoreError::Verification` s SHA-256 fingerprintem,
+    změněný klíč je odmítnut vždy (i s trust-on-first-use) a host certifikáty
+    jsou odmítnuty. `with_trust_new_host_keys(true)` klíč uloží a zaloguje
+    fingerprint jako varování — nikdy tiše.
+  - Autentizace je klíčovým souborem (`SftpAuth::KeyFile`, RSA s
+    `HashAlg::Sha256`) nebo přes ssh-agent (`SftpAuth::Agent`,
+    `SSH_AUTH_SOCK`, `request_identities`). Žádné heslo ani passphrase se
+    neukládají; `SftpConfig` nemá `Serialize` a jeho `Debug` rediguje
+    uživatelské jméno. Chybějící klíč/agent je typovaná
+    `Config`/`Authentication` chyba.
+  - `FileBackend` je implementováno pro `list`, `stat`, `create_dir`,
+    `create_file` (`CREATE|EXCLUDE|WRITE`), `read_file`, `write_file` přes
+    dočasný soubor, `rename`, streamovací rekurzivní `copy`, `move_entry`
+    (v rámci složky rename, mezi složkami kopie → ověření → smazání zdroje)
+    a rekurzivní `remove_entry` bez následování symlinků.
+    `create_symlink`/`create_hardlink`/`chmod`/`chown` vrací `Unsupported`.
+  - `Capabilities` uvádí `atomic_rename`, `chmod`, `chown`, `symlink`,
+    `hardlink`, `resume` = `false`, `streaming` = `true`. SFTP chyby se
+    mapují na `Io` (`NoSuchFile`/`PermissionDenied`), `Connection`
+    (`Timeout`/`IO`/`NoConnection`), `Verification` (host key) a `Remote`
+    s očištěným a délkově omezeným textem serveru.
+  - Společné `validate_host` a `validate_credential_value` byly přesunuty
+    z `ftp.rs` do `common.rs`, aby je FTP i SFTP sdílely bez závislosti
+    jednoho backendu na druhém.
+- **Důsledky:** SFTP backend je testovatelný offline (validace, host key
+  politika, mapování atributů a chyb) a síťové testy jsou oddělené
+  v `tests/sftp_integration.rs` (`#[ignore]`, konfigurace přes
+  `RCOMMANDER_SFTP_*`). Nová závislost `russh`/`russh-sftp`/`tokio` je
+  odůvodněná přímo protokolem SFTP; `smbclient` ani jiné externí nástroje
+  nejsou potřeba.
+- **Ověření:** `cargo test -p rcommander-fs-remote --lib` (26 SFTP unit
+  testů) pokrývá validaci konfigurace, redakci `Debug`, přijetí známého
+  klíče, odmítnutí neznámého/změněného klíče, trust-on-first-use zápis,
+  port `[host]:port`, mapování atributů a chyb a čištění textu serveru.
+  `cargo test --workspace` prošel (821 testů, 0 selhalo; 3 síťové
+  integrační `#[ignore]`). SFTP integrační test proti izolovanému `sshd`
+  nebyl spuštěn, protože `sshd` v prostředí chybí.

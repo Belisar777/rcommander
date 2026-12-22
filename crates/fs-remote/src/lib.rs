@@ -7,5 +7,7 @@
 
 mod common;
 pub mod ftp;
+pub mod sftp;
 
 pub use ftp::{FtpBackend, FtpConfig, FtpCredentials, FtpSecurity};
+pub use sftp::{SftpAuth, SftpBackend, SftpConfig};

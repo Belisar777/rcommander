@@ -33,6 +33,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
 webpki-roots = "1"
+russh = { version = "0.63", default-features = false, features = ["ring"] }
+russh-sftp = "4.0"
 
 rcommander-core = { path = "crates/core" }
 rcommander-fs-local = { path = "crates/fs-local" }

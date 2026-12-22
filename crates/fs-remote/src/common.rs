@@ -102,6 +102,45 @@ pub(crate) fn contains_control(text: &str) -> bool {
     text.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
 }
 
+/// Validates a remote server host name before any connection is attempted.
+///
+/// `protocol` names the backend in the error message so the user knows which
+/// configuration entry is wrong. The check refuses empty hosts and hosts that
+/// contain whitespace or control characters, which could otherwise be injected
+/// into a protocol command or a log line.
+pub(crate) fn validate_host(protocol: &str, host: &str) -> Result<()> {
+    if host.is_empty() {
+        return Err(CoreError::Config {
+            message: format!("{protocol} host must not be empty"),
+        });
+    }
+    if host
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err(CoreError::Config {
+            message: format!("{protocol} host contains whitespace or control characters"),
+        });
+    }
+    Ok(())
+}
+
+/// Validates one authentication value (user name, key comment, ...).
+///
+/// The value itself is never included in the returned error, only its field
+/// name, so a malformed secret cannot leak into a log or a message.
+pub(crate) fn validate_credential_value(protocol: &str, field: &str, value: &str) -> Result<()> {
+    if value
+        .bytes()
+        .any(|byte| byte == b'\r' || byte == b'\n' || byte == 0)
+    {
+        return Err(CoreError::Config {
+            message: format!("{protocol} {field} contains a control character"),
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

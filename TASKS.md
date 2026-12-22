@@ -1065,7 +1065,6 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   0 selhalo; release build bez varování).
 
 ### E6-T02 — SFTP backend, SSH klíče a agent
-- Stav: **DONE** — SFTP backend compiled via `russh`+`russh-sftp`, 33 unit tests passed.
 
 - Funkce: 110, 112, 121, 122.
 - Cíl: SFTP připojení přes SSH klíče nebo SSH agent s ověřením host key;
@@ -1080,7 +1079,12 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
     chyba;
   - offline testy + volitelné integrační testy proti izolovanému lokálnímu
     `sshd` (dočasný konfigurační adresář, klíče jen pro test).
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-22) — `crates/fs-remote/src/sftp.rs` (`russh`
+  0.63 + `russh-sftp` 4.0, ověření host key proti `known_hosts` s odmítnutím
+  neznámého/změněného klíče, klíč i ssh-agent, poctivé schopnosti, bezpečný
+  zápis/kopie, typované chyby); 26 offline unit testů v `sftp/tests.rs` +
+  1 `#[ignore]` integrační test v `tests/sftp_integration.rs` (neběžel,
+  `sshd` v prostředí chybí). ADR-044.
 
 ### E6-T03 — SMB/Samba backend
 

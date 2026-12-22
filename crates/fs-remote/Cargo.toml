@@ -9,8 +9,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time"] }
 rcommander-core.workspace = true
 suppaftp.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 rustls-pemfile.workspace = true
@@ -18,5 +21,6 @@ webpki-roots.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rcommander-core.workspace = true
 tempfile.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

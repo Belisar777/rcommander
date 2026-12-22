@@ -25,7 +25,10 @@ use suppaftp::list::{File as FtpListFile, PosixPexQuery};
 use suppaftp::types::FileType as FtpTransferType;
 use suppaftp::{FtpError, FtpStream, RustlsConnector, RustlsFtpStream, Status};
 
-use crate::common::{contains_control, join_remote, remote_path, validate_remote_name};
+use crate::common::{
+    contains_control, join_remote, remote_path, validate_credential_value, validate_host,
+    validate_remote_name,
+};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -196,9 +199,9 @@ impl FtpBackend {
             timeout,
         } = config;
 
-        validate_host(&host)?;
-        validate_credential_value("username", &credentials.username)?;
-        validate_credential_value("password", &credentials.password)?;
+        validate_host("FTP", &host)?;
+        validate_credential_value("FTP", "username", &credentials.username)?;
+        validate_credential_value("FTP", "password", &credentials.password)?;
         if credentials.username.is_empty() {
             return Err(CoreError::Config {
                 message: "FTP username must not be empty".to_owned(),
@@ -1060,35 +1063,6 @@ fn put_secure(
     let written = result?;
     finalize?;
     Ok(written)
-}
-
-fn validate_host(host: &str) -> Result<()> {
-    if host.is_empty() {
-        return Err(CoreError::Config {
-            message: "FTP host must not be empty".to_owned(),
-        });
-    }
-    if host
-        .chars()
-        .any(|character| character.is_whitespace() || character.is_control())
-    {
-        return Err(CoreError::Config {
-            message: "FTP host contains whitespace or control characters".to_owned(),
-        });
-    }
-    Ok(())
-}
-
-fn validate_credential_value(field: &str, value: &str) -> Result<()> {
-    if value
-        .bytes()
-        .any(|byte| byte == b'\r' || byte == b'\n' || byte == 0)
-    {
-        return Err(CoreError::Config {
-            message: format!("FTP {field} contains a control character"),
-        });
-    }
-    Ok(())
 }
 
 fn connect_tcp(host: &str, port: u16, timeout: Duration, server: &str) -> Result<TcpStream> {
