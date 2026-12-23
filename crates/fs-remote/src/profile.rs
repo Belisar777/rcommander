@@ -145,14 +145,14 @@ pub fn connect_profile(
 }
 
 fn load_password(profile: &ConnectionProfile, secrets: &dyn SecretStore) -> Result<String> {
-    secrets.load_password(&profile.name).map_err(|error| {
-        CoreError::Config {
+    secrets
+        .load_password(&profile.name)
+        .map_err(|error| CoreError::Config {
             message: format!(
                 "cannot load password for connection profile '{}': {error}",
                 profile.name
             ),
-        }
-    })
+        })
 }
 
 #[cfg(test)]
@@ -173,10 +173,7 @@ mod tests {
 
     impl io::Write for SharedLog {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0
-                .lock()
-                .expect("log buffer")
-                .extend_from_slice(bytes);
+            self.0.lock().expect("log buffer").extend_from_slice(bytes);
             Ok(bytes.len())
         }
 
@@ -268,7 +265,12 @@ mod tests {
 
     fn profile(toml: &str) -> ConnectionProfile {
         let config = Config::from_toml_str(toml).expect("profile configuration");
-        config.connections.profiles.into_iter().next().expect("one profile")
+        config
+            .connections
+            .profiles
+            .into_iter()
+            .next()
+            .expect("one profile")
     }
 
     fn ftp_profile() -> ConnectionProfile {
@@ -354,7 +356,10 @@ mod tests {
         let rendered = format!("{ftps:?}");
         assert!(rendered.contains("2121"), "{rendered}");
         assert!(rendered.contains("ExplicitTls"), "{rendered}");
-        assert!(rendered.contains("/etc/ssl/certs/custom-ca.pem"), "{rendered}");
+        assert!(
+            rendered.contains("/etc/ssl/certs/custom-ca.pem"),
+            "{rendered}"
+        );
         assert!(!rendered.contains("ftps-secret"), "{rendered}");
         assert!(matches!(ftps, ProfileBackendConfig::Ftp(_)));
 
@@ -461,8 +466,8 @@ mod tests {
             assert!(!rendered.contains("alice"), "{rendered}");
         });
 
-        let rendered = String::from_utf8(log.0.lock().expect("log buffer").clone())
-            .expect("logs are UTF-8");
+        let rendered =
+            String::from_utf8(log.0.lock().expect("log buffer").clone()).expect("logs are UTF-8");
         assert!(!rendered.contains("ftp-secret"), "{rendered}");
         assert!(!rendered.contains("alice"), "{rendered}");
     }

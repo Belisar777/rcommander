@@ -267,6 +267,14 @@ hesla a tokeny se do TOML nikdy neukládají.
 - **Ukládání konfigurace:** `ConfigStore::save`/`save_config` zapisují TOML
   atomicky přes dočasný soubor s mode `0600`; nevalidní profil nebo citlivý
   klíč soubor nezmění.
+- **Přenosy mezi servery:** `rcommander_fs_remote::transfer_entry` zapisuje
+  do jedinečného dočasného jména v cílové složce, ověřuje typ, velikost,
+  obsah a strukturu celého stromu včetně symlinků a existující cíl bez
+  potvrzení odmítne před zápisem. Při potvrzené náhradě se původní cíl odloží
+  stranou a po ověření nové cílové cesty uklidí; selhání uklidí dočasná data a
+  zachová zdroj i původní cíl. Zdroj se v režimu přesunu maže až po ověření
+  cíle. Chybové cesty ověřování ukazují cílovou cestu, ne interní dočasné
+  jméno.
 - **Testy:** offline testy používají fake klient `SecretStore` (ukládání,
   načtení, smazání, chybějící služba, chybějící heslo, validace před
   přístupem ke klíčence, redakce `Debug` a logů). Integrační test

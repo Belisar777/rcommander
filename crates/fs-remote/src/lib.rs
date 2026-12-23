@@ -11,9 +11,11 @@ pub mod keyring;
 pub mod profile;
 pub mod sftp;
 pub mod smb;
+pub mod transfer;
 
 pub use ftp::{FtpBackend, FtpConfig, FtpCredentials, FtpSecurity};
 pub use keyring::{KEYRING_SERVICE, KeyringError, SecretStore, SystemKeyring};
 pub use profile::{ProfileBackendConfig, connect_profile, resolve_profile};
 pub use sftp::{SftpAuth, SftpBackend, SftpConfig};
 pub use smb::{SmbBackend, SmbConfig, SmbCredentials};
+pub use transfer::{TransferMode, TransferOptions, TransferReport, transfer_entry};

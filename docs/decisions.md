@@ -1794,3 +1794,53 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   a nebyl spuštěn, protože prostředí nemá izolovaně spuštěnou Secret
   Service. `cargo test --workspace` prošel (0 selhalo); podrobné počty jsou
   v `PROGRESS.md`.
+
+## ADR-047 — Přenos mezi vzdálenými servery
+
+- **Datum:** 2026-12-22
+- **Stav:** přijato
+- **Kontext:** E6-T05 (funkce 124) požaduje přenášet soubory a stromy mezi
+  dvěma vzdálenými backendy bezpečným způsobem: dokončenou kopii nejprve
+  ověřit (velikost/obsah) a teprve potom smazat zdroj; dočasná data uklidit,
+  původní cíl při chybě nepoškodit a respektovat rozdílné schopnosti
+  backendů.
+- **Rozhodnutí:**
+  - `crates/fs-remote/src/transfer.rs` poskytuje generický
+    `transfer_entry(source_backend, source, destination_backend,
+    destination_parent, name, TransferOptions)` pracující výhradně nad
+    `FileBackend`, takže kombinace lokálního a vzdáleného backendu nebo
+    dvou vzdálených backendů sdílí stejnou bezpečnostní logiku. `FileBackend`
+    zatím nemá proudové API, proto se obsah souboru přenáší přes
+    `read_file`/`write_file` do dočasného souboru v cílové složce; backendy
+    samy streamují uvnitř těchto metod.
+  - Před zápisem proběhne preflight celého stromu: validují se názvy,
+    metadata a schopnosti cíle; strom se symlinkem do backendu bez
+    `capabilities().symlink` je odmítnut ještě před vytvořením dočasných dat.
+    Speciální soubory jsou odmítnuty jako `Unsupported`.
+  - Zápis jde do jedinečného jména `.rcommander-transfer-tmp-*` v cílové
+    složce. Po dokončení se ověří typ, velikost, obsah souborů, cíle symlinků
+    a struktura celého stromu. Existující cíl se při `replace = false`
+    odmítne před zápisem; při `replace = true` se původní cíl přejmenuje na
+    `.rcommander-transfer-bak-*`, nainstaluje se ověřená kopie, znovu se
+    ověří cílová cesta a teprve pak se záloha odstraní. Při selhání se
+    staging uklidí, záloha se vrátí na původní jméno a zdroj zůstane
+    nedotčený (chyba restore je hlášena s cestou zálohy).
+  - V režimu `TransferMode::Move` se zdroj maže až po úspěšném ověření
+    nainstalované cílové cesty; selhání smazání zdroje nechá ověřenou kopii
+    na místě a vrátí chybu. Přenos na sebe sama nebo adresáře do vlastního
+    podstromu v témže backendu se odmítne před zápisem.
+  - Chybové cesty ověřování ukazují na cílovou cestu, ne na interní
+    dočasné jméno.
+- **Důsledky:** Všechny backendy získají jednotný bezpečný server-to-server
+  přenos bez duplicitní logiky. Cena je dvojí čtení obsahu při ověřování
+  (zdroj i cíl) a dočasná paměťová kopie celého souboru, dokud `FileBackend`
+  nedostane streamingové API (plánováno s průběhem přenosů v E6-T06).
+- **Ověření:** `crates/fs-remote/src/transfer.rs` obsahuje 10 offline testů
+  s in-memory fake backendy: kopie souboru bez změny zdroje, přesun stromu
+  se symlinky (zdroj smazán až po ověření), kolize bez náhrady, chyba
+  uprostřed stromu s úklidem stagingu a zachováním cíle i zdroje, poškozená
+  kopie (velikost/obsah) bez instalace a bez smazání zdroje, potvrzená
+  náhrada s úklidem zálohy, strom se symlinkem do backendu bez podpory
+  symlinků odmítnutý před zápisem, selhání smazání zdroje se zachováním
+  ověřené kopie a odmítnutí přenosu na sebe. `cargo test --workspace`
+  prošel (889 testů, 0 selhalo, 6 ignorovaných).

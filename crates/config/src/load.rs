@@ -255,7 +255,9 @@ fn write_config_file(path: &Path, config: &Config) -> Result<(), ConfigSaveError
         }
     }
 
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
     let file_name = path
         .file_name()
         .ok_or_else(|| ConfigSaveError::Write {

@@ -3,21 +3,21 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E6-T03 — SMB/Samba backend;
-  předtím E6-T02 (SFTP), E6-T01 (FTP/FTPS), E5-T07 (etapa 5 **DONE**)
-  a etapa 4 **DONE**.
-- **Rozpracovaný úkol:** žádný; E6-T03 je hotový (skutečná implementace
-  `smb2` 0.44.0, 37 offline unit testů + 1 volitelný `#[ignore]`
-  integrační test, jen pojmenované účty a podepisování).
-- **Další úkoly etapy:** E6-T04 (profily/klíčenka), E6-T05
-  (přenos mezi servery), E6-T06 (průběh/pozadí), E6-T07 (akceptace/dokumentace).
+- **Poslední ověřený hotový úkol:** E6-T05 — Přenos mezi servery;
+  předtím E6-T04 (profily/klíčenka), E6-T03 (SMB), E6-T02 (SFTP),
+  E6-T01 (FTP/FTPS), E5-T07 (etapa 5 **DONE**) a etapa 4 **DONE**.
+- **Rozpracovaný úkol:** žádný; E6-T05 je hotový (10 offline testů
+  `crates/fs-remote/src/transfer.rs`, ADR-047).
+- **Další úkoly etapy:** E6-T06 (průběh/pozadí), E6-T07
+  (akceptace/dokumentace).
 - **Režim schvalování:** uživatel schválil etapu 6; uvnitř etapy se úkoly
   plní průběžně, po dokončení celé etapy 6 se zastaví a vyžádá schválení
   etapy 7.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly 2026-12-19 srovnány
   se skutečným stavem kódu, 2026-12-21 aktualizovány po E5-T01 až E5-T07
   (etapa 5 `DONE`) a po E6-T01 (FTP/FTPS hotové, etapa 6 `IN_PROGRESS`),
-  2026-12-22 po E6-T02, po E6-T03 (SMB) a při auditu všech `.md` souborů
+  2026-12-22 po E6-T02, po E6-T03 (SMB), po E6-T04 (profily/klíčenka),
+  po E6-T05 (přenosy mezi servery) a při auditu všech `.md` souborů
   proti kódu (opraveny
   zastaralé stavy etap, chybějící SFTP dokumentace, nepravdivé tvrzení o
   ukládání filtrů/keybindings a dvě falešná `DONE` v etapě 2 — E2-T11 a
@@ -270,18 +270,46 @@
   in-memory fake FS) + 1 `#[ignore]` integrační test
   (`tests/smb_integration.rs` proti izolovanému lokálnímu Samba serveru přes
   `RCOMMANDER_SMB_TEST_*`; neběžel, Samba v prostředí chybí). ADR-045.
+- **E6-T04** — Uložené profily připojení a klíčenka (120, 123): **DONE**
+  (2026-12-22). Schéma `[connections] profiles` a validace všech čtyř typů
+  (`ftp`/`ftps`/`sftp`/`smb`) v `crates/config/src/model.rs` včetně
+  rekurzivního odmítnutí citlivých klíčů s přesnou cestou a bez opakování
+  hodnoty; `ConfigStore::save`/`save_config` ukládá atomicky s mode `0600`
+  a při chybě ponechá původní soubor. `crates/fs-remote/src/keyring.rs`
+  definuje `SecretStore` a `SystemKeyring` nad `keyring` 3.6.3
+  (`async-secret-service`, `crypto-rust`, služba `rcommander`, účet = název
+  profilu) bez plaintextového fallbacku; `profile.rs` poskytuje
+  `resolve_profile`/`connect_profile` s redigovanými konfiguracemi a chybou
+  před síťovým spojením při chybějící klíčence (SFTP klíčenku nepoužívá).
+  Offline testy s fake `SecretStore`, `config` roundtrip/validace a
+  `tests/keyring_integration.rs` (skutečný `SystemKeyring` v izolovaném
+  podprocesu s neplatnou D-Bus adresou; skutečný roundtrip je `#[ignore]`
+  za `RCOMMANDER_KEYRING_TEST=1`). ADR-046, `docs/security.md`,
+  `config.example.toml`.
+- **E6-T05** — Přenos mezi servery (124): **DONE** (2026-12-22).
+  `crates/fs-remote/src/transfer.rs` nabízí `transfer_entry` nad
+  `FileBackend` pro kopii nebo přesun souboru/adresářového stromu/symlinku
+  mezi libovolnými backendy. Zápis jde přes jedinečné dočasné jméno
+  v cílové složce, ověření kontroluje typ, velikost, obsah a strom včetně
+  symlinků, existující cíl bez `replace` se odmítne před zápisem, potvrzená
+  náhrada odloží původní cíl stranou a po ověření nainstalované cílové cesty
+  jej uklidí; chyba uklidí staging a zachová zdroj i původní cíl; zdroj se
+  maže až po ověřené kopii. Preflight proti `capabilities()` odmítne
+  nepodporované typy před zápisem. 10 offline testů s in-memory fake backendy
+  (úspěch, chyba uprostřed, kolize, poškození, náhrada, rozdílné schopnosti,
+  selhání rename při instalaci s obnovou cíle, selhání smazání zdroje, přenos na sebe). ADR-047.
 
 ### Etapy 7–9 (TODO)
 
 - Nezačato. Chybí fronty a synchronizace (etapa 7), úplné vynucení
   read-only (198), Linux integrace (etapa 8), stabilizace (etapa 9),
-  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T04 až E6-T07
-  (profily/klíčenka, přenosy mezi servery, průběh na pozadí, akceptace).
+  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T06 a E6-T07
+  (průběh na pozadí, akceptace/dokumentace).
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E6-T03 je dokončen a dalším krokem je
-  E6-T04 v rámci schválené etapy 6.
+- Žádný úkol není rozpracovaný; E6-T05 je dokončen a dalším krokem je
+  E6-T06 (průběh a přenosy na pozadí) v rámci schválené etapy 6.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -291,14 +319,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-22, po dokončení E6-T03 (SMB backend).
+bez `rustup`). Datum: 2026-12-22, po dokončení E6-T05 (přenosy mezi servery).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 858 testů, 0 selhalo** (4 ignorované síťové integrační: 2 FTP + 1 SFTP + 1 SMB); `fs-remote` 80 unit testů (4 common + 13 FTP + 26 SFTP + 37 SMB) + 4 ignored integrační. |
+| `cargo test --workspace` | **Prošlo: 889 testů, 0 selhalo** (6 ignorovaných: 4 síťové integrační 2 FTP + 1 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `fs-remote` 101 unit testů (4 common + 13 FTP + 26 SFTP + 37 SMB + 10 transfer + 11 keyring/profile) + integrační testy: 1 prošlý (`keyring_integration`) a 6 ignorovaných (2 FTP, 1 SFTP, 1 SMB, 2 keyring). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -336,9 +364,11 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   všechny zápisy patří do etapy 7 (198).
 - **Etapa 6:** `IN_PROGRESS` — E6-T01 (FTP/FTPS, 13 offline testů + 2
   `#[ignore]` integrační), E6-T02 (SFTP, 26 offline testů + 1 `#[ignore]`
-  integrační) a E6-T03 (SMB, 37 offline testů + 1 `#[ignore]` integrační)
-  jsou hotové a otestované. Profily/klíčenka, přenosy mezi servery, průběh
-  na pozadí a akceptace (E6-T04 až E6-T07) zatím nejsou hotové. Implicitní
+  integrační), E6-T03 (SMB, 37 offline testů + 1 `#[ignore]` integrační),
+  E6-T04 (profily/klíčenka, fake klient + izolovaný test bez D-Bus) a
+  E6-T05 (přenosy mezi servery, 10 offline testů s fake backendy) jsou hotové
+  a otestované. Průběh na pozadí a akceptace (E6-T06 až E6-T07) zatím nejsou
+  hotové. Implicitní
   FTPS není podporován (jen explicitní `AUTH TLS`); SMB používá jen
   pojmenované účty, nepoužívá DFS ani automatický reconnect a nevynucuje
   šifrování (podepisování pojmenovaných účtů je vždy aktivní). Síťové
@@ -403,6 +433,14 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   `Serialize`; poctivé schopnosti, bezpečný zápis přes dočasný soubor,
   rekurzivní kopie/přesun/mazání bez následování odkazů, typované chyby
   a offline testy přes interní `SmbOps` seam.
+  ADR-046 — profily připojení a klíčenka: `[connections] profiles` bez
+  tajných polí s rekurzivním odmítnutím citlivých klíčů, `SystemKeyring` nad
+  `keyring` 3.6.3 (Secret Service, bez fallbacku), `resolve_profile`/
+  `connect_profile` s redakcí `Debug`, atomické uložení konfigurace `0600`.
+  ADR-047 — přenos mezi servery: generický `transfer_entry` nad
+  `FileBackend`, staging v cílové složce, ověření typu/velikosti/obsahu/
+  stromu včetně symlinků, bezpečná náhrada přes dočasnou zálohu, úklid při
+  chybě a smazání zdroje až po ověření.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -412,8 +450,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E6-T04 — Uložené profily připojení a klíčenka** (funkce
-  120, 123): bezpečně ukládat a načítat profily připojení, hesla jen přes
-  systémovou klíčenku (nikdy v plaintextu v TOML ani logu), offline testy,
-  dokumentace a povinné kontroly; poté commit.
+- Pokračovat **E6-T06 — Průběh a přenosy na pozadí** (funkce 128, 129):
+  průběh s celkovým i přeneseným objemem a chybovým stavem, přenosy mimo
+  render smyčku přes kanál, žádné poškození cíle při přerušení/chybě a testy
+  průběhu, chyby, souběhu s UI a úklidu dat; poté E6-T07 a zastavení před
+  etapou 7.
 - Po dokončení celé etapy 6 (E6-T07) se zastavit a vyžádat schválení etapy 7.

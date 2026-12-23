@@ -80,7 +80,9 @@ fn system_keyring_roundtrip() {
         keyring.load_password(&profile).expect("load test password"),
         "test-secret-value"
     );
-    keyring.delete_password(&profile).expect("delete test password");
+    keyring
+        .delete_password(&profile)
+        .expect("delete test password");
     let missing = keyring
         .load_password(&profile)
         .expect_err("deleted password must be absent");

@@ -49,11 +49,12 @@ impl Config {
             message: error.to_string(),
         })?;
         reject_sensitive_connection_keys(&value)?;
-        let config: Self = value.try_into().map_err(|error: toml::de::Error| {
-            ConfigError::Parse {
-                message: error.to_string(),
-            }
-        })?;
+        let config: Self =
+            value
+                .try_into()
+                .map_err(|error: toml::de::Error| ConfigError::Parse {
+                    message: error.to_string(),
+                })?;
         config.validate()?;
         Ok(config)
     }
@@ -1961,7 +1962,10 @@ mod tests {
             Some(ProfileSftpAuth::Agent)
         );
         assert_eq!(config.connections.profiles[4].effective_port(), 1445);
-        assert_eq!(config.connections.profiles[4].share.as_deref(), Some("Documents"));
+        assert_eq!(
+            config.connections.profiles[4].share.as_deref(),
+            Some("Documents")
+        );
 
         let text = config.to_toml_string().expect("serialize");
         for forbidden in ["password", "passphrase", "token", "secret"] {
@@ -2013,34 +2017,64 @@ mod tests {
     fn invalid_profile_names_hosts_and_credentials_report_their_fields() {
         let base = "[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"ftp.example.test\"\nusername = \"alice\"\n";
         let empty_name = parse_error(&base.replace("name = \"nas\"", "name = \" \""));
-        assert!(empty_name.contains("connections.profiles[0].name"), "{empty_name}");
+        assert!(
+            empty_name.contains("connections.profiles[0].name"),
+            "{empty_name}"
+        );
         let control_name = parse_error(&base.replace("name = \"nas\"", "name = \"a\\u0001b\""));
-        assert!(control_name.contains("connections.profiles[0].name"), "{control_name}");
+        assert!(
+            control_name.contains("connections.profiles[0].name"),
+            "{control_name}"
+        );
         let empty_host = parse_error(&base.replace("host = \"ftp.example.test\"", "host = \"\""));
-        assert!(empty_host.contains("connections.profiles[0].host"), "{empty_host}");
+        assert!(
+            empty_host.contains("connections.profiles[0].host"),
+            "{empty_host}"
+        );
         let spaced_host =
             parse_error(&base.replace("host = \"ftp.example.test\"", "host = \"bad host\""));
-        assert!(spaced_host.contains("connections.profiles[0].host"), "{spaced_host}");
+        assert!(
+            spaced_host.contains("connections.profiles[0].host"),
+            "{spaced_host}"
+        );
         let empty_user = parse_error(&base.replace("username = \"alice\"", "username = \"\""));
-        assert!(empty_user.contains("connections.profiles[0].username"), "{empty_user}");
+        assert!(
+            empty_user.contains("connections.profiles[0].username"),
+            "{empty_user}"
+        );
         let control_user =
             parse_error(&base.replace("username = \"alice\"", "username = \"a\\nb\""));
-        assert!(control_user.contains("connections.profiles[0].username"), "{control_user}");
+        assert!(
+            control_user.contains("connections.profiles[0].username"),
+            "{control_user}"
+        );
         let zero_port = parse_error(&format!("{base}port = 0\n"));
-        assert!(zero_port.contains("connections.profiles[0].port"), "{zero_port}");
+        assert!(
+            zero_port.contains("connections.profiles[0].port"),
+            "{zero_port}"
+        );
 
         let duplicate = parse_error(&format!(
             "{base}\n[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"h\"\nusername = \"u\"\n"
         ));
-        assert!(duplicate.contains("connections.profiles[1].name"), "{duplicate}");
-        assert!(duplicate.contains("duplicate connection profile"), "{duplicate}");
+        assert!(
+            duplicate.contains("connections.profiles[1].name"),
+            "{duplicate}"
+        );
+        assert!(
+            duplicate.contains("duplicate connection profile"),
+            "{duplicate}"
+        );
     }
 
     #[test]
     fn smb_profile_validation_names_share_domain_and_protocol_fields() {
         let smb = "[[connections.profiles]]\nname = \"nas\"\nkind = \"smb\"\nhost = \"h\"\nusername = \"u\"\n";
         let missing_share = parse_error(smb);
-        assert!(missing_share.contains("connections.profiles[0].share"), "{missing_share}");
+        assert!(
+            missing_share.contains("connections.profiles[0].share"),
+            "{missing_share}"
+        );
 
         for share in ["", ".", "..", "a/b", "a\\\\b", "bad\\nshare"] {
             let document = format!("{smb}share = \"{share}\"\n");
@@ -2050,13 +2084,21 @@ mod tests {
                 "share {share:?}: {message}"
             );
         }
-        let bad_domain = parse_error(&format!("{smb}share = \"Docs\"\ndomain = \"bad\\ndomain\"\n"));
-        assert!(bad_domain.contains("connections.profiles[0].domain"), "{bad_domain}");
+        let bad_domain = parse_error(&format!(
+            "{smb}share = \"Docs\"\ndomain = \"bad\\ndomain\"\n"
+        ));
+        assert!(
+            bad_domain.contains("connections.profiles[0].domain"),
+            "{bad_domain}"
+        );
 
         let tls = parse_error(&format!(
             "{smb}share = \"Docs\"\ntls_server_name = \"smb.example.test\"\n"
         ));
-        assert!(tls.contains("connections.profiles[0].tls_server_name"), "{tls}");
+        assert!(
+            tls.contains("connections.profiles[0].tls_server_name"),
+            "{tls}"
+        );
         let auth = parse_error(&format!("{smb}share = \"Docs\"\nauth = \"agent\"\n"));
         assert!(auth.contains("connections.profiles[0].auth"), "{auth}");
     }
@@ -2065,20 +2107,33 @@ mod tests {
     fn sftp_profile_validation_requires_auth_and_absolute_paths() {
         let sftp = "[[connections.profiles]]\nname = \"nas\"\nkind = \"sftp\"\nhost = \"h\"\nusername = \"u\"\n";
         let missing_auth = parse_error(sftp);
-        assert!(missing_auth.contains("connections.profiles[0].auth"), "{missing_auth}");
+        assert!(
+            missing_auth.contains("connections.profiles[0].auth"),
+            "{missing_auth}"
+        );
 
         let missing_key = parse_error(&format!("{sftp}auth = \"key\"\n"));
-        assert!(missing_key.contains("connections.profiles[0].key_file"), "{missing_key}");
+        assert!(
+            missing_key.contains("connections.profiles[0].key_file"),
+            "{missing_key}"
+        );
 
-        let relative_key =
-            parse_error(&format!("{sftp}auth = \"key\"\nkey_file = \"id_ed25519\"\n"));
-        assert!(relative_key.contains("connections.profiles[0].key_file"), "{relative_key}");
+        let relative_key = parse_error(&format!(
+            "{sftp}auth = \"key\"\nkey_file = \"id_ed25519\"\n"
+        ));
+        assert!(
+            relative_key.contains("connections.profiles[0].key_file"),
+            "{relative_key}"
+        );
         assert!(relative_key.contains("absolute path"), "{relative_key}");
 
         let agent_key = parse_error(&format!(
             "{sftp}auth = \"agent\"\nkey_file = \"/tmp/key\"\n"
         ));
-        assert!(agent_key.contains("connections.profiles[0].key_file"), "{agent_key}");
+        assert!(
+            agent_key.contains("connections.profiles[0].key_file"),
+            "{agent_key}"
+        );
 
         let relative_known_hosts = parse_error(&format!(
             "{sftp}auth = \"agent\"\nknown_hosts_file = \"known_hosts\"\n"
@@ -2096,16 +2151,31 @@ mod tests {
     fn ftp_profile_validation_rejects_tls_fields_and_bad_paths() {
         let ftp = "[[connections.profiles]]\nname = \"nas\"\nkind = \"ftp\"\nhost = \"h\"\nusername = \"u\"\n";
         let plain_tls = parse_error(&format!("{ftp}tls_server_name = \"ftp.example.test\"\n"));
-        assert!(plain_tls.contains("connections.profiles[0].tls_server_name"), "{plain_tls}");
+        assert!(
+            plain_tls.contains("connections.profiles[0].tls_server_name"),
+            "{plain_tls}"
+        );
         let plain_ca = parse_error(&format!("{ftp}ca_cert_file = \"/tmp/ca.pem\"\n"));
-        assert!(plain_ca.contains("connections.profiles[0].ca_cert_file"), "{plain_ca}");
+        assert!(
+            plain_ca.contains("connections.profiles[0].ca_cert_file"),
+            "{plain_ca}"
+        );
         let plain_auth = parse_error(&format!("{ftp}auth = \"agent\"\n"));
-        assert!(plain_auth.contains("connections.profiles[0].auth"), "{plain_auth}");
+        assert!(
+            plain_auth.contains("connections.profiles[0].auth"),
+            "{plain_auth}"
+        );
 
         let ftps = ftp.replace("kind = \"ftp\"", "kind = \"ftps\"");
         let relative_ca = parse_error(&format!("{ftps}ca_cert_file = \"ca.pem\"\n"));
-        assert!(relative_ca.contains("connections.profiles[0].ca_cert_file"), "{relative_ca}");
+        assert!(
+            relative_ca.contains("connections.profiles[0].ca_cert_file"),
+            "{relative_ca}"
+        );
         let bad_name = parse_error(&format!("{ftps}tls_server_name = \"bad name\"\n"));
-        assert!(bad_name.contains("connections.profiles[0].tls_server_name"), "{bad_name}");
+        assert!(
+            bad_name.contains("connections.profiles[0].tls_server_name"),
+            "{bad_name}"
+        );
     }
 }

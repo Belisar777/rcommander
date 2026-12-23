@@ -86,12 +86,20 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   a `docs/security.md`.
 - Uložené profily a klíčenka (`crates/config/src/{model,load}.rs` a
   `crates/fs-remote/src/{keyring,profile}.rs`, funkce 120, 123) oddělují
-  neřestné parametry připojení v TOML (`[connections] profiles`) od hesel,
+  necitlivé parametry připojení v TOML (`[connections] profiles`) od hesel,
   která se ukládají jen do systémové klíčenky Secret Service. Validace
   odmítá citlivé klíče a neplatná pole s přesnou cestou; `resolve_profile`
   načte heslo z klíčenky až po validaci a před síťovým spojením, SFTP
   klíčenku nepoužívá. `ConfigStore::save` zapisuje konfiguraci atomicky s
   mode `0600`. Podrobnosti: ADR-046 a `docs/security.md`.
+- Přenosy mezi servery (`crates/fs-remote/src/transfer.rs`, funkce 124)
+  poskytují generický `transfer_entry` nad `FileBackend` pro kopii nebo
+  přesun souboru, stromu či symlinku mezi libovolnými backendy. Data se
+  zapisují do jedinečného dočasného jména v cílové složce, celý výsledek se
+  ověří (typ, velikost, obsah, struktura včetně symlinků) a teprve potom se
+  uklidí záloha původního cíle a v režimu přesunu odstraní zdroj; selhání
+  zachová zdroj i původní cíl. Schopnosti cíle se ověří preflightem před
+  zápisem. Podrobnosti: ADR-047.
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.

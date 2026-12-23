@@ -1141,7 +1141,17 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   - logy neobsahují tajné údaje;
   - testy s izolovanou/dočasnou/budovanou klíčenkou a fake klientem pokryjí
     validaci profilů, chybějící službu a absenci tajných údajů v TOML/logu.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-22) — schéma `[connections] profiles` a validace
+  v `crates/config/src/model.rs` (čtyři typy profilů, přesné cesty polí,
+  rekurzivní odmítnutí citlivých klíčů bez opakování hodnoty), atomické
+  ukládání konfigurace s mode `0600` v `crates/config/src/load.rs`,
+  `SecretStore`/`SystemKeyring` nad `keyring` 3.6.3 (Secret Service,
+  `rcommander`, bez plaintextového fallbacku) v `crates/fs-remote/src/keyring.rs`,
+  `resolve_profile`/`connect_profile` s redakcí `Debug` v `profile.rs`;
+  ADR-046, `config.example.toml`, `docs/security.md`. Testy: config roundtrip
+  a validace, fake `SecretStore`, chybějící služba a skutečný `SystemKeyring`
+  s izolovanou neplatnou D-Bus adresou (`tests/keyring_integration.rs`,
+  skutečný roundtrip `#[ignore]` za `RCOMMANDER_KEYRING_TEST=1`).
 
 ### E6-T05 — Přenos mezi servery
 
@@ -1156,7 +1166,20 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   - dočasná data se uklidí, původní cíl se při chybě nepoškodí;
   - testy s izolovanými servery nebo fake backendy pokryjí úspěch, chybu
     uprostřed, kolizi a rozdílné schopnosti backendů.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-22) — `crates/fs-remote/src/transfer.rs`:
+  generický `transfer_entry` над `FileBackend` (libovolná kombinace
+  backendů), který zdroj nejdřív přepíše do jedinečného dočasného jména
+  v cílové složce, ověří typ/velikost/obsah celého stromu včetně symlinků,
+  existující cíl při `replace = false` odmítne před zápisem, při
+  potvrzené náhradě původní cíl odloží stranou, nainstaluje ověřenou kopii,
+  znovu ověří cílovou cestu a teprve pak uklidí zálohu a (v režimu přesunu)
+  odstraní zdroj; selhání uklidí dočasná data a zachová zdroj i původní cíl.
+  Před zápisem proběhne preflight proti schopnostem cíle (např. symlinky bez
+  `capabilities().symlink` jsou odmítnuty bez zápisu). 10 offline testů
+  s in-memory fake backendy (kopie souboru, přesun stromu se symlinky,
+  kolize bez náhrady, chyba uprostřed stromu, poškozená kopie, potvrzená
+  náhrada, rozdílné schopnosti, selhání smazání zdroje, přenos na sebe).
+  ADR-047.
 
 ### E6-T06 — Průběh a přenosy na pozadí
 
