@@ -1423,6 +1423,17 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
         spans.push(Span::raw(format!(" · {}", display_path(path))));
     }
 
+    if let Some(transfer) = app.transfer() {
+        spans.push(Span::styled(
+            format!(" · {}", transfer.summary()),
+            if transfer.error().is_some() {
+                theme.notice_style()
+            } else {
+                theme.panel_title_style(true)
+            },
+        ));
+    }
+
     if let Some(notice) = app.notice() {
         spans.push(Span::styled(format!("  {notice}"), theme.notice_style()));
     } else {
@@ -3042,6 +3053,46 @@ mod tests {
             }),
             "notice: {:?}",
             app.notice()
+        );
+    }
+
+    #[test]
+    fn status_line_renders_transfer_progress_and_error_state() {
+        let mut app = App::new();
+        app.begin_transfer("copy to sftp");
+        app.apply_transfer_update(crate::TransferUpdate::Progress(
+            rcommander_fs_remote::TransferProgress {
+                phase: rcommander_fs_remote::TransferPhase::Copying,
+                total_files: 4,
+                completed_files: 1,
+                total_bytes: 2048,
+                transferred_bytes: 512,
+            },
+        ));
+
+        let rendered = text(&draw_sized(&app, Theme::new(true), 160, 24));
+        assert!(
+            rendered.contains("Transfer copy to sftp: copying 1/4 files, 512 B / 2.0 KiB (25%)"),
+            "buffer: {rendered}"
+        );
+
+        app.apply_transfer_update(crate::TransferUpdate::Finished(
+            crate::TransferOutcome::Failed(
+                "I/O error at /dst/target.bin: permission denied".to_owned(),
+            ),
+        ));
+        let rendered = text(&draw_sized(&app, Theme::new(true), 160, 24));
+        assert!(
+            rendered.contains("Transfer copy to sftp: failed"),
+            "buffer: {rendered}"
+        );
+        assert!(
+            rendered.contains("I/O error at /dst/target.bin: permission denied"),
+            "buffer: {rendered}"
+        );
+        assert_eq!(
+            app.transfer().and_then(|display| display.error()),
+            Some("I/O error at /dst/target.bin: permission denied")
         );
     }
 }

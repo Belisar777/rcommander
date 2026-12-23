@@ -2533,6 +2533,7 @@ dependencies = [
  "rcommander-config",
  "rcommander-core",
  "rcommander-fs-local",
+ "rcommander-fs-remote",
  "rcommander-rename",
  "rcommander-search",
  "regex",

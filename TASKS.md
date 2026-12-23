@@ -1178,8 +1178,9 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   `capabilities().symlink` jsou odmítnuty bez zápisu). 10 offline testů
   s in-memory fake backendy (kopie souboru, přesun stromu se symlinky,
   kolize bez náhrady, chyba uprostřed stromu, poškozená kopie, potvrzená
-  náhrada, rozdílné schopnosti, selhání smazání zdroje, přenos na sebe).
-  ADR-047.
+  náhrada, rozdílné schopnosti, selhání rename při instalaci s obnovou cíle,
+  selhání smazání zdroje, přenos na sebe). E6-T06 přidal 3 testy průběhu
+  a zrušení (celkem 13). ADR-047.
 
 ### E6-T06 — Průběh a přenosy na pozadí
 
@@ -1193,7 +1194,18 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
     responzivní (ověřeno kanálem a testem stavu);
   - přerušení/chyba nepoškodí původní cílový soubor;
   - testy pokryjí průběh, chybový stav, souběh s ovládáním UI a úklid dat.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-22) — `crates/fs-remote/src/transfer.rs` rozšířen
+  o `transfer_entry_with_progress`, `TransferProgress` (fáze, celkový a
+  přenesený počet souborů/bajtů) a kooperativní zrušení přes chybu callbacku;
+  zrušení uklidí staging a zachová zdroj i původní cíl. `crates/tui/src/transfer_worker.rs`
+  spouští přenos v samostatném vlákně, posílá `Progress`/`Finished`
+  (`Completed`/`Cancelled`/`Failed`) přes kanál a nabízí `cancel()`;
+  `App` drží `TransferDisplay` (stav, průběh, chyba), event loop startuje
+  a neblokujícím `try_recv` odebírá aktualizace a `ui.rs` kreslí průběh a
+  chybový stav do stavového řádku. Testy: 3 nové fs-remote testy průběhu a
+  zrušení (13 transfer celkem), 2 worker testy (pozadí, zrušení se zachováním
+  cíle a zdroje, UI reaguje na vstup při blokovaném přenosu), 1 test přes
+  event-loop helpery a 1 render test průběhu/chyby. ADR-048.
 
 ### E6-T07 — Akceptační scénáře, dokumentace a regrese etapy 6
 

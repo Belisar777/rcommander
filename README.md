@@ -91,9 +91,10 @@ sekci „Co zatím není implementované“ a `TASKS.md`:
   konfigurace `[search]` (do souboru `config.toml` se zatím nezapisují).
 
 Co zatím **není** implementované: dokončení vzdálených systémů (etapa 6
-probíhá — hotové je FTP/FTPS, SFTP, SMB, uložené profily s klíčenkou a
-generický přenos mezi servery v `rcommander-fs-remote`; průběh přenosů na
-pozadí a napojení do TUI ještě nejsou hotové), fronty a synchronizace
+probíhá — hotové je FTP/FTPS, SFTP, SMB, uložené profily s klíčenkou,
+generický přenos mezi servery v `rcommander-fs-remote` a průběh přenosů
+na pozadí s workerem v `rcommander-tui`; uživatelské napojení vzdálených
+připojení do TUI a závěrečná akceptace E6-T07 ještě nejsou hotové), fronty a synchronizace
 (etapa 7; úplné vynucení read-only pro
 všechny zápisy), Linux integrace (etapa 8), stabilizace (etapa 9), ukládání
 změn z konfiguračního dialogu a uložených filtrů do souboru. Dále nejsou

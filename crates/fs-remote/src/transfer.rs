@@ -93,6 +93,55 @@ pub struct TransferReport {
     pub source_removed: bool,
 }
 
+/// Stage of a transfer reported through [`transfer_entry_with_progress`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TransferPhase {
+    /// Source metadata and the tree are being inspected before any write.
+    #[default]
+    Scanning,
+    /// Data is being written to the temporary staging entry.
+    Copying,
+    /// The staged copy is being compared with the source.
+    Verifying,
+    /// The verified copy is replacing or being installed at the target.
+    Installing,
+    /// The verified copy is installed and the source is being removed.
+    RemovingSource,
+}
+
+impl TransferPhase {
+    /// Short human-readable label used by progress displays.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Scanning => "scanning",
+            Self::Copying => "copying",
+            Self::Verifying => "verifying",
+            Self::Installing => "installing",
+            Self::RemovingSource => "removing source",
+        }
+    }
+}
+
+/// Progress snapshot delivered by [`transfer_entry_with_progress`].
+///
+/// Totals are known after the preflight scan; `transferred_bytes` grows as
+/// complete files are written to the staging entry. An error returned by the
+/// progress callback cancels the transfer and cleans up temporary data.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TransferProgress {
+    /// Current transfer phase.
+    pub phase: TransferPhase,
+    /// Regular files known to be part of the transfer.
+    pub total_files: usize,
+    /// Regular files already written to the staging entry.
+    pub completed_files: usize,
+    /// Total payload bytes of regular files from the preflight scan.
+    pub total_bytes: u64,
+    /// Payload bytes already written to the staging entry.
+    pub transferred_bytes: u64,
+}
+
 /// Transfers one entry (file, directory tree or symlink) between two backends.
 ///
 /// `source` is a path in `source_backend`; the result is placed at
@@ -113,6 +162,35 @@ pub fn transfer_entry(
     name: &OsStr,
     options: TransferOptions,
 ) -> Result<TransferReport> {
+    transfer_entry_with_progress(
+        source_backend,
+        source,
+        destination_backend,
+        destination_parent,
+        name,
+        options,
+        &mut |_| Ok(()),
+    )
+}
+
+/// Transfers one entry like [`transfer_entry`] while reporting progress.
+///
+/// `on_progress` is called before any write with [`TransferPhase::Scanning`],
+/// after the preflight scan, after every completed regular file and before
+/// installing/removing the source. Returning an error from the callback
+/// cancels the transfer: staging data is cleaned up and both the source and
+/// any previous destination target are preserved. Progress notifications are
+/// delivered at file boundaries because [`FileBackend`] currently exposes
+/// whole-file `read_file`/`write_file` operations.
+pub fn transfer_entry_with_progress(
+    source_backend: &dyn FileBackend,
+    source: &Path,
+    destination_backend: &dyn FileBackend,
+    destination_parent: &Path,
+    name: &OsStr,
+    options: TransferOptions,
+    on_progress: &mut dyn FnMut(&TransferProgress) -> Result<()>,
+) -> Result<TransferReport> {
     validate_entry_name(name)?;
     if source.file_name().is_none() {
         return Err(CoreError::Refused {
@@ -122,6 +200,9 @@ pub fn transfer_entry(
             ),
         });
     }
+
+    let mut progress = TransferProgress::default();
+    on_progress(&progress)?;
 
     let source_entry = source_backend.stat(source)?;
     let source_metadata = metadata_or_refuse(&source_entry, source)?;
@@ -142,12 +223,18 @@ pub fn transfer_entry(
     }
 
     let destination_supports_symlinks = destination_backend.capabilities().symlink;
+    let mut stats = PreflightStats::default();
     preflight(
         source_backend,
         source,
         &source_metadata,
         destination_supports_symlinks,
+        &mut stats,
     )?;
+    progress.phase = TransferPhase::Copying;
+    progress.total_files = stats.files;
+    progress.total_bytes = stats.bytes;
+    on_progress(&progress)?;
 
     if let Some(_existing) = optional_stat(destination_backend, &target)? {
         if !options.replace {
@@ -175,6 +262,9 @@ pub fn transfer_entry(
                     )?;
                     report.files = 1;
                     report.bytes = content.len() as u64;
+                    progress.completed_files += 1;
+                    progress.transferred_bytes += content.len() as u64;
+                    on_progress(&progress)?;
                 }
                 FileKind::Directory => {
                     destination_backend.create_dir(destination_parent, &staging_name)?;
@@ -185,6 +275,8 @@ pub fn transfer_entry(
                         destination_backend,
                         &staging_path,
                         &mut report,
+                        &mut progress,
+                        on_progress,
                     )?;
                 }
                 FileKind::Symlink => {
@@ -210,6 +302,8 @@ pub fn transfer_entry(
                     });
                 }
             }
+            progress.phase = TransferPhase::Verifying;
+            on_progress(&progress)?;
             verify_tree(
                 source_backend,
                 source,
@@ -218,6 +312,8 @@ pub fn transfer_entry(
                 &target,
                 source_metadata.kind,
             )?;
+            progress.phase = TransferPhase::Installing;
+            on_progress(&progress)?;
             Ok(())
         })();
 
@@ -292,6 +388,8 @@ pub fn transfer_entry(
     }
 
     if options.mode == TransferMode::Move {
+        progress.phase = TransferPhase::RemovingSource;
+        on_progress(&progress)?;
         let copy_ready = move_with_copy_fallback(
             || Ok(RenameAttempt::CrossDevice),
             || Ok(()),
@@ -345,14 +443,25 @@ fn entry_metadata(backend: &dyn FileBackend, entry: &FileEntry) -> Result<FileMe
     }
 }
 
+#[derive(Debug, Default)]
+struct PreflightStats {
+    files: usize,
+    bytes: u64,
+}
+
 fn preflight(
     source_backend: &dyn FileBackend,
     source: &Path,
     metadata: &FileMetadata,
     destination_supports_symlinks: bool,
+    stats: &mut PreflightStats,
 ) -> Result<()> {
     match metadata.kind {
-        FileKind::Regular => Ok(()),
+        FileKind::Regular => {
+            stats.files += 1;
+            stats.bytes = stats.bytes.saturating_add(metadata.size);
+            Ok(())
+        }
         FileKind::Symlink => {
             if !destination_supports_symlinks {
                 return Err(CoreError::Unsupported {
@@ -379,6 +488,7 @@ fn preflight(
                     &entry.path,
                     &metadata,
                     destination_supports_symlinks,
+                    stats,
                 )?;
             }
             Ok(())
@@ -389,12 +499,15 @@ fn preflight(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_tree(
     source_backend: &dyn FileBackend,
     source_directory: &Path,
     destination_backend: &dyn FileBackend,
     destination_directory: &Path,
     report: &mut TransferReport,
+    progress: &mut TransferProgress,
+    on_progress: &mut dyn FnMut(&TransferProgress) -> Result<()>,
 ) -> Result<()> {
     let entries = list_sorted(source_backend, source_directory)?;
     for entry in entries {
@@ -412,6 +525,9 @@ fn copy_tree(
                 )?;
                 report.files += 1;
                 report.bytes += content.len() as u64;
+                progress.completed_files += 1;
+                progress.transferred_bytes += content.len() as u64;
+                on_progress(progress)?;
             }
             FileKind::Directory => {
                 destination_backend.create_dir(destination_directory, &entry.name)?;
@@ -423,6 +539,8 @@ fn copy_tree(
                     destination_backend,
                     &destination_child,
                     report,
+                    progress,
+                    on_progress,
                 )?;
             }
             FileKind::Symlink => {
@@ -1454,5 +1572,142 @@ mod tests {
             backend.file("/work/file.txt").as_deref(),
             Some(&b"content"[..])
         );
+    }
+
+    #[test]
+    fn progress_reports_totals_phases_and_transferred_bytes() {
+        let source = FakeBackend::new(true);
+        let destination = FakeBackend::new(true);
+        source.add_file("/src/tree/a.txt", b"12345");
+        source.add_file("/src/tree/sub/b.txt", b"1234567");
+        source.add_symlink("/src/tree/link", "a.txt");
+        destination.add_dir("/dst");
+        let mut snapshots = Vec::new();
+
+        let report = transfer_entry_with_progress(
+            &source,
+            Path::new("/src/tree"),
+            &destination,
+            Path::new("/dst"),
+            OsStr::new("moved"),
+            TransferOptions::move_entry(),
+            &mut |snapshot| {
+                snapshots.push(snapshot.clone());
+                Ok(())
+            },
+        )
+        .expect("tree move with progress");
+
+        assert_eq!(report.files, 2);
+        assert_eq!(report.bytes, 12);
+        assert!(report.source_removed);
+        assert_eq!(snapshots[0].phase, TransferPhase::Scanning);
+        assert_eq!(snapshots[0].total_bytes, 0);
+        assert_eq!(snapshots[0].completed_files, 0);
+        let copying: Vec<&TransferProgress> = snapshots
+            .iter()
+            .filter(|snapshot| snapshot.phase == TransferPhase::Copying)
+            .collect();
+        assert!(copying.len() >= 3, "snapshots: {snapshots:?}");
+        assert_eq!(copying[0].total_files, 2);
+        assert_eq!(copying[0].total_bytes, 12);
+        assert_eq!(copying[0].transferred_bytes, 0);
+        assert_eq!(copying[1].completed_files, 1);
+        assert_eq!(copying[1].transferred_bytes, 5);
+        assert_eq!(copying[2].completed_files, 2);
+        assert_eq!(copying[2].transferred_bytes, 12);
+        let phases: Vec<TransferPhase> = snapshots.iter().map(|s| s.phase).collect();
+        assert!(phases.contains(&TransferPhase::Verifying), "{phases:?}");
+        assert!(phases.contains(&TransferPhase::Installing), "{phases:?}");
+        assert!(
+            phases.contains(&TransferPhase::RemovingSource),
+            "{phases:?}"
+        );
+        assert!(snapshots.windows(2).all(|pair| {
+            pair[0].transferred_bytes <= pair[1].transferred_bytes
+                && pair[0].completed_files <= pair[1].completed_files
+        }));
+        assert!(!has_internal_entries(&destination));
+    }
+
+    #[test]
+    fn cancellation_during_copy_cleans_up_and_preserves_source_and_target() {
+        let source = FakeBackend::new(false);
+        let destination = FakeBackend::new(false);
+        source.add_file("/src/tree/a.txt", b"first");
+        source.add_file("/src/tree/b.txt", b"second");
+        destination.add_file("/dst/target", b"previous");
+
+        let error = transfer_entry_with_progress(
+            &source,
+            Path::new("/src/tree"),
+            &destination,
+            Path::new("/dst"),
+            OsStr::new("target"),
+            TransferOptions::move_entry().with_replace(true),
+            &mut |snapshot| {
+                if snapshot.phase == TransferPhase::Copying && snapshot.completed_files == 1 {
+                    return Err(CoreError::Refused {
+                        reason: "transfer cancelled by test".to_owned(),
+                    });
+                }
+                Ok(())
+            },
+        )
+        .expect_err("cancellation must abort the transfer");
+
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        assert_eq!(
+            destination.file("/dst/target").as_deref(),
+            Some(&b"previous"[..])
+        );
+        assert_eq!(destination.names("/dst"), vec!["target".to_owned()]);
+        assert_eq!(
+            source.file("/src/tree/a.txt").as_deref(),
+            Some(&b"first"[..])
+        );
+        assert_eq!(
+            source.file("/src/tree/b.txt").as_deref(),
+            Some(&b"second"[..])
+        );
+        assert!(!has_internal_entries(&destination));
+    }
+
+    #[test]
+    fn cancellation_before_install_cleans_staging_and_keeps_the_old_target() {
+        let source = FakeBackend::new(false);
+        let destination = FakeBackend::new(false);
+        source.add_file("/src/data.txt", b"new-data");
+        destination.add_file("/dst/target.txt", b"old-data");
+
+        let error = transfer_entry_with_progress(
+            &source,
+            Path::new("/src/data.txt"),
+            &destination,
+            Path::new("/dst"),
+            OsStr::new("target.txt"),
+            TransferOptions::move_entry().with_replace(true),
+            &mut |snapshot| {
+                if snapshot.phase == TransferPhase::Installing {
+                    return Err(CoreError::Refused {
+                        reason: "transfer cancelled by test".to_owned(),
+                    });
+                }
+                Ok(())
+            },
+        )
+        .expect_err("cancellation before install must abort");
+
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        assert_eq!(
+            destination.file("/dst/target.txt").as_deref(),
+            Some(&b"old-data"[..])
+        );
+        assert_eq!(destination.names("/dst"), vec!["target.txt".to_owned()]);
+        assert_eq!(
+            source.file("/src/data.txt").as_deref(),
+            Some(&b"new-data"[..])
+        );
+        assert!(!has_internal_entries(&destination));
     }
 }

@@ -59,13 +59,14 @@ pub mod search_dialog;
 pub mod search_worker;
 pub mod selection;
 pub mod theme;
+pub mod transfer_worker;
 pub mod ui;
 pub mod virtual_panel;
 
 pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, CopyRequest, CreateRequest, DeleteRequest,
     FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest,
-    PermissionChange, PermissionRequest, RenameRequest, ShellOptions, UndoOutcome,
+    PermissionChange, PermissionRequest, RenameRequest, ShellOptions, TransferDisplay, UndoOutcome,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
@@ -97,6 +98,9 @@ pub use search_dialog::{
 pub use search_worker::{SearchOutcome, SearchRequest, execute_search, spawn_search};
 pub use selection::{Matcher, SelectionDialog, SelectionMode};
 pub use theme::{EntryKind, Theme};
+pub use transfer_worker::{
+    TransferHandle, TransferOutcome, TransferTask, TransferUpdate, spawn_transfer,
+};
 pub use virtual_panel::{ResultEntry, VirtualPanel};
 
 /// Crossterm types re-exported for callers that build key events.
@@ -185,6 +189,7 @@ fn event_loop(
     let mut app = App::with_options(options);
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
     let mut archive_results: Option<Receiver<ArchiveOutcome>> = None;
+    let mut transfer_handle: Option<TransferHandle> = None;
     let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
     let mut requested_directory_sizes: BTreeSet<PathBuf> = BTreeSet::new();
 
@@ -198,6 +203,8 @@ fn event_loop(
         poll_archive_results(&mut app, &mut archive_results);
         run_pending_search(&mut app, &mut search_results);
         poll_search_results(&mut app, &mut search_results);
+        run_pending_transfer(&mut app, &mut transfer_handle);
+        poll_transfer_updates(&mut app, &mut transfer_handle);
         run_pending_create(&mut app, backend);
         run_pending_rename(&mut app, backend);
         run_pending_batch_rename(&mut app, backend);
@@ -434,6 +441,53 @@ fn poll_search_results(app: &mut App, receiver: &mut Option<Receiver<SearchOutco
             app.finish_search_failure("Search worker stopped without returning a result.");
         }
         None => {}
+    }
+}
+
+/// Starts a requested background transfer when no worker is active.
+fn run_pending_transfer(app: &mut App, handle: &mut Option<TransferHandle>) {
+    if handle.is_some() {
+        return;
+    }
+    let Some(task) = app.take_transfer_task() else {
+        return;
+    };
+    app.begin_transfer(task.label.clone());
+    match crate::transfer_worker::spawn_transfer(task) {
+        Ok(spawned) => *handle = Some(spawned),
+        Err(error) => {
+            app.finish_transfer_failure(format!("Cannot start transfer worker: {error}"));
+        }
+    }
+}
+
+/// Applies pending transfer updates without blocking the event loop.
+fn poll_transfer_updates(app: &mut App, handle: &mut Option<TransferHandle>) {
+    let mut finished = false;
+    if let Some(active) = handle.as_ref() {
+        loop {
+            match active.try_recv() {
+                Ok(update) => {
+                    let is_finished = matches!(update, TransferUpdate::Finished(_));
+                    app.apply_transfer_update(update);
+                    if is_finished {
+                        finished = true;
+                        break;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    finished = true;
+                    app.finish_transfer_failure(
+                        "Transfer worker stopped without returning a result.",
+                    );
+                    break;
+                }
+            }
+        }
+    }
+    if finished {
+        *handle = None;
     }
 }
 
@@ -1895,6 +1949,57 @@ mod tests {
         assert!(
             app.notice()
                 .is_some_and(|notice| notice.contains(&missing.display().to_string())),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn requested_transfer_runs_through_event_loop_helpers_and_reports_completion() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source.txt");
+        let out = temp.path().join("out");
+        std::fs::write(&source, b"event loop payload").expect("source");
+        std::fs::create_dir(&out).expect("out");
+
+        let mut app = App::new();
+        app.request_transfer(TransferTask {
+            label: "local copy".to_owned(),
+            source_backend: std::sync::Arc::new(rcommander_fs_local::LocalBackend::new()),
+            source: source.clone(),
+            destination_backend: std::sync::Arc::new(rcommander_fs_local::LocalBackend::new()),
+            destination_parent: out.clone(),
+            name: std::ffi::OsString::from("copy.txt"),
+            options: rcommander_fs_remote::TransferOptions::copy(),
+        });
+        let mut handle = None;
+        run_pending_transfer(&mut app, &mut handle);
+        assert!(handle.is_some());
+        assert!(app.transfer().is_some_and(TransferDisplay::is_running));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.transfer().is_some_and(TransferDisplay::is_running) {
+            poll_transfer_updates(&mut app, &mut handle);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "transfer did not finish in time"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        assert!(handle.is_none());
+        assert!(app.transfer().is_some_and(|display| {
+            matches!(display.outcome(), Some(TransferOutcome::Completed(_)))
+                && display.progress().total_bytes == 18
+                && display.progress().transferred_bytes == 18
+        }));
+        assert_eq!(
+            std::fs::read(out.join("copy.txt")).expect("copied file"),
+            b"event loop payload"
+        );
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("completed")),
             "notice: {:?}",
             app.notice()
         );

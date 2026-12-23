@@ -19,6 +19,7 @@ use rcommander_archive::{ArchiveLimits, CreateFormat, archive_entries, detect_fo
 use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SavedFilter, SortKey};
 use rcommander_core::journal::{BatchRenameChange, BatchRenameRecord};
 use rcommander_core::{CoreError, Result};
+use rcommander_fs_remote::{TransferProgress, TransferReport};
 use rcommander_rename::{
     Candidate, ExecutionFailure, ExecutionOutcome, ItemState, RecoveryIssue, RenamePlan,
 };
@@ -50,7 +51,87 @@ use crate::search_dialog::{SearchDialog, SearchDialogAction, external_tools};
 use crate::search_worker::{SearchOutcome, SearchRequest};
 use crate::selection::{SelectionDialog, SelectionMode};
 use crate::theme::EntryKind;
+use crate::transfer_worker::{TransferOutcome, TransferTask, TransferUpdate};
 use crate::virtual_panel::VirtualPanel;
+
+/// Visible state of the latest background transfer (features 128, 129).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferDisplay {
+    label: String,
+    progress: TransferProgress,
+    outcome: Option<TransferOutcome>,
+}
+
+impl TransferDisplay {
+    /// User-facing transfer label.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Latest progress snapshot with total and transferred bytes.
+    #[must_use]
+    pub fn progress(&self) -> &TransferProgress {
+        &self.progress
+    }
+
+    /// Final outcome once the worker finished; `None` while running.
+    #[must_use]
+    pub fn outcome(&self) -> Option<&TransferOutcome> {
+        self.outcome.as_ref()
+    }
+
+    /// True while the transfer has not reported a final outcome.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.outcome.is_none()
+    }
+
+    /// Error message when the transfer failed.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        match &self.outcome {
+            Some(TransferOutcome::Failed(message)) => Some(message),
+            _ => None,
+        }
+    }
+
+    /// Compact status-line summary including totals and error state.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let progress = &self.progress;
+        let label = if self.label.is_empty() {
+            "transfer"
+        } else {
+            self.label.as_str()
+        };
+        let percent = if progress.total_bytes == 0 {
+            0
+        } else {
+            progress
+                .transferred_bytes
+                .saturating_mul(100)
+                .checked_div(progress.total_bytes)
+                .unwrap_or(100)
+                .min(100)
+        };
+        let running = format!(
+            "Transfer {label}: {} {}/{} files, {} / {} ({}%)",
+            progress.phase.label(),
+            progress.completed_files,
+            progress.total_files,
+            crate::columns::size_label(progress.transferred_bytes),
+            crate::columns::size_label(progress.total_bytes),
+            percent
+        );
+        match &self.outcome {
+            None => running,
+            Some(TransferOutcome::Completed(_)) => format!("Transfer {label}: complete"),
+            Some(TransferOutcome::Cancelled) => format!("Transfer {label}: cancelled"),
+            Some(TransferOutcome::Failed(_)) => format!("Transfer {label}: failed"),
+        }
+    }
+}
 
 /// One configured favorite directory shown in the favorites overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,6 +506,8 @@ pub struct App {
     archive_panel: Option<ArchivePanel>,
     pending_archive_request: Option<ArchiveRequest>,
     pending_search: Option<SearchRequest>,
+    pending_transfer: Option<TransferTask>,
+    transfer: Option<TransferDisplay>,
     quick_preview: Option<QuickPreview>,
     directory_sizes: BTreeMap<PathBuf, u64>,
     pending_rename: Option<RenameRequest>,
@@ -506,6 +589,8 @@ impl App {
             archive_panel: None,
             pending_archive_request: None,
             pending_search: None,
+            pending_transfer: None,
+            transfer: None,
             quick_preview: None,
             directory_sizes: BTreeMap::new(),
             pending_rename: None,
@@ -644,6 +729,89 @@ impl App {
     #[must_use]
     pub fn take_archive_request(&mut self) -> Option<ArchiveRequest> {
         self.pending_archive_request.take()
+    }
+
+    /// Requests a background transfer handled by the event loop.
+    ///
+    /// The request is not executed here so UI state stays pure; the event
+    /// loop starts the worker and applies channel updates non-blockingly.
+    pub fn request_transfer(&mut self, task: TransferTask) {
+        self.pending_transfer = Some(task);
+    }
+
+    /// Takes the pending background transfer request for the event loop.
+    #[must_use]
+    pub fn take_transfer_task(&mut self) -> Option<TransferTask> {
+        self.pending_transfer.take()
+    }
+
+    /// Visible state of the latest transfer (feature 128).
+    #[must_use]
+    pub fn transfer(&self) -> Option<&TransferDisplay> {
+        self.transfer.as_ref()
+    }
+
+    /// Creates the running display before the worker is spawned.
+    pub fn begin_transfer(&mut self, label: impl Into<String>) {
+        self.transfer = Some(TransferDisplay {
+            label: label.into(),
+            progress: TransferProgress::default(),
+            outcome: None,
+        });
+        self.notice = None;
+    }
+
+    /// Applies one channel update from the transfer worker.
+    pub fn apply_transfer_update(&mut self, update: TransferUpdate) {
+        match update {
+            TransferUpdate::Progress(progress) => {
+                if let Some(display) = self.transfer.as_mut() {
+                    display.progress = progress;
+                }
+            }
+            TransferUpdate::Finished(outcome) => {
+                let label = self
+                    .transfer
+                    .as_ref()
+                    .map(|display| display.label.clone())
+                    .unwrap_or_else(|| "transfer".to_owned());
+                if let Some(display) = self.transfer.as_mut() {
+                    display.outcome = Some(outcome.clone());
+                }
+                let message = match outcome {
+                    TransferOutcome::Completed(TransferReport { files, bytes, .. }) => format!(
+                        "Transfer {label} completed: {files} file(s), {}.",
+                        crate::columns::size_label(bytes)
+                    ),
+                    TransferOutcome::Cancelled => {
+                        format!(
+                            "Transfer {label} cancelled; source and previous target are unchanged."
+                        )
+                    }
+                    TransferOutcome::Failed(error) => {
+                        format!("Transfer {label} failed: {error}")
+                    }
+                };
+                match self.transfer.as_ref().and_then(|display| display.outcome()) {
+                    Some(TransferOutcome::Failed(_)) => self.set_notice(message),
+                    _ => {
+                        self.notice = Some(message);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reports a transfer worker that could not start or ended without a result.
+    pub fn finish_transfer_failure(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        let display = self.transfer.get_or_insert_with(|| TransferDisplay {
+            label: "transfer".to_owned(),
+            progress: TransferProgress::default(),
+            outcome: None,
+        });
+        display.outcome = Some(TransferOutcome::Failed(message.clone()));
+        self.set_notice(format!("Transfer failed: {message}"));
     }
 
     /// Active quick preview, if any (feature 015).

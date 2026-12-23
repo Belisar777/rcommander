@@ -18,4 +18,7 @@ pub use keyring::{KEYRING_SERVICE, KeyringError, SecretStore, SystemKeyring};
 pub use profile::{ProfileBackendConfig, connect_profile, resolve_profile};
 pub use sftp::{SftpAuth, SftpBackend, SftpConfig};
 pub use smb::{SmbBackend, SmbConfig, SmbCredentials};
-pub use transfer::{TransferMode, TransferOptions, TransferReport, transfer_entry};
+pub use transfer::{
+    TransferMode, TransferOptions, TransferPhase, TransferProgress, TransferReport, transfer_entry,
+    transfer_entry_with_progress,
+};

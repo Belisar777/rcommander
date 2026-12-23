@@ -274,7 +274,9 @@ hesla a tokeny se do TOML nikdy neukládají.
   stranou a po ověření nové cílové cesty uklidí; selhání uklidí dočasná data a
   zachová zdroj i původní cíl. Zdroj se v režimu přesunu maže až po ověření
   cíle. Chybové cesty ověřování ukazují cílovou cestu, ne interní dočasné
-  jméno.
+  jméno. Průběh přenosu se hlásí po fázích a dokončených souborech; zrušení
+  z callbacku nebo workeru je kooperativní, uklidí staging a zdroj ani
+  původní cíl nezmění. Chybové zprávy a průběh neobsahují přihlašovací údaje.
 - **Testy:** offline testy používají fake klient `SecretStore` (ukládání,
   načtení, smazání, chybějící služba, chybějící heslo, validace před
   přístupem ke klíčence, redakce `Debug` a logů). Integrační test

@@ -100,6 +100,15 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   uklidí záloha původního cíle a v režimu přesunu odstraní zdroj; selhání
   zachová zdroj i původní cíl. Schopnosti cíle se ověří preflightem před
   zápisem. Podrobnosti: ADR-047.
+- Průběh a přenosy na pozadí (`crates/fs-remote/src/transfer.rs` a
+  `crates/tui/src/transfer_worker.rs`, funkce 128, 129):
+  `transfer_entry_with_progress` hlásí fáze a celkový/přenesený objem,
+  chyba callbacku přenos kooperativně zruší a uklidí staging. TUI worker
+  (`spawn_transfer`) běží v samostatném vlákně a posílá `Progress`/`Finished`
+  přes kanál; `App::request_transfer` + event-loop helpery startují a
+  odebírají aktualizace neblokujícím `try_recv`, `TransferDisplay` nese
+  průběh i chybový stav a stavový řádek jej vykreslí. Fronta přenosů patří
+  etapě 7. Podrobnosti: ADR-048.
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.

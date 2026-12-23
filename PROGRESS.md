@@ -3,13 +3,13 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E6-T05 — Přenos mezi servery;
-  předtím E6-T04 (profily/klíčenka), E6-T03 (SMB), E6-T02 (SFTP),
-  E6-T01 (FTP/FTPS), E5-T07 (etapa 5 **DONE**) a etapa 4 **DONE**.
-- **Rozpracovaný úkol:** žádný; E6-T05 je hotový (10 offline testů
-  `crates/fs-remote/src/transfer.rs`, ADR-047).
-- **Další úkoly etapy:** E6-T06 (průběh/pozadí), E6-T07
-  (akceptace/dokumentace).
+- **Poslední ověřený hotový úkol:** E6-T06 — Průběh a přenosy na pozadí;
+  předtím E6-T05 (přenosy mezi servery), E6-T04 (profily/klíčenka),
+  E6-T03 (SMB), E6-T02 (SFTP), E6-T01 (FTP/FTPS), E5-T07 (etapa 5
+  **DONE**) a etapa 4 **DONE**.
+- **Rozpracovaný úkol:** žádný; E6-T06 je hotový (progress/cancel API,
+  `transfer_worker`, stav v `App` a render ve stavovém řádku; ADR-048).
+- **Další úkoly etapy:** E6-T07 (akceptace/dokumentace a regrese etapy 6).
 - **Režim schvalování:** uživatel schválil etapu 6; uvnitř etapy se úkoly
   plní průběžně, po dokončení celé etapy 6 se zastaví a vyžádá schválení
   etapy 7.
@@ -17,7 +17,8 @@
   se skutečným stavem kódu, 2026-12-21 aktualizovány po E5-T01 až E5-T07
   (etapa 5 `DONE`) a po E6-T01 (FTP/FTPS hotové, etapa 6 `IN_PROGRESS`),
   2026-12-22 po E6-T02, po E6-T03 (SMB), po E6-T04 (profily/klíčenka),
-  po E6-T05 (přenosy mezi servery) a při auditu všech `.md` souborů
+  po E6-T05 (přenosy mezi servery), po E6-T06 (průběh/pozadí) a při
+  auditu všech `.md` souborů
   proti kódu (opraveny
   zastaralé stavy etap, chybějící SFTP dokumentace, nepravdivé tvrzení o
   ukládání filtrů/keybindings a dvě falešná `DONE` v etapě 2 — E2-T11 a
@@ -298,18 +299,35 @@
   nepodporované typy před zápisem. 10 offline testů s in-memory fake backendy
   (úspěch, chyba uprostřed, kolize, poškození, náhrada, rozdílné schopnosti,
   selhání rename při instalaci s obnovou cíle, selhání smazání zdroje, přenos na sebe). ADR-047.
+- **E6-T06** — Průběh a přenosy na pozadí (128, 129): **DONE** (2026-12-22).
+  `crates/fs-remote/src/transfer.rs` přidává `transfer_entry_with_progress`,
+  `TransferPhase`, `TransferProgress` (celkový i přenesený počet souborů a
+  bajtů) a kooperativní zrušení vrácením chyby z callbacku; zrušení uklidí
+  staging a zachová zdroj i původní cíl. `crates/tui/src/transfer_worker.rs`
+  (`TransferTask`, `TransferHandle`, `TransferUpdate`, `spawn_transfer`)
+  spouští přenos v samostatném vlákně, průběh a konečný stav
+  (`Completed`/`Cancelled`/`Failed`) doručuje kanálem a umožňuje `cancel()`
+  (i při zahození handle). `App` spravuje `TransferDisplay` a pending
+  požadavek, event loop helpery worker startují a odebírají neblokujícím
+  `try_recv`; `ui.rs` zobrazuje průběh a chybový stav ve stavovém řádku.
+  Testy: celkem 13 transfer testů (3 nové: průběh, zrušení během kopie,
+  zrušení před instalací), 2 worker testy (pozadí a zrušení se zachováním
+  cíle/zdroje a reakcí UI na vstup během blokovaného přenosu), 1 test
+  event-loop helperů a 1 render test. Fronta přenosů zůstává etapě 7;
+  uživatelské napojení vzdálených připojení do TUI není součástí etapy 6.
+  ADR-048.
 
 ### Etapy 7–9 (TODO)
 
 - Nezačato. Chybí fronty a synchronizace (etapa 7), úplné vynucení
   read-only (198), Linux integrace (etapa 8), stabilizace (etapa 9),
-  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T06 a E6-T07
-  (průběh na pozadí, akceptace/dokumentace).
+  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T07
+  (akceptace/dokumentace a regrese).
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E6-T05 je dokončen a dalším krokem je
-  E6-T06 (průběh a přenosy na pozadí) v rámci schválené etapy 6.
+- Žádný úkol není rozpracovaný; E6-T06 je dokončen a dalším krokem je
+  E6-T07 (akceptace, dokumentace a regrese etapy 6) v rámci schválené etapy 6.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -319,14 +337,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-22, po dokončení E6-T05 (přenosy mezi servery).
+bez `rustup`). Datum: 2026-12-22, po dokončení E6-T06 (průběh a přenosy na pozadí).
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 889 testů, 0 selhalo** (6 ignorovaných: 4 síťové integrační 2 FTP + 1 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `fs-remote` 101 unit testů (4 common + 13 FTP + 26 SFTP + 37 SMB + 10 transfer + 11 keyring/profile) + integrační testy: 1 prošlý (`keyring_integration`) a 6 ignorovaných (2 FTP, 1 SFTP, 1 SMB, 2 keyring). |
+| `cargo test --workspace` | **Prošlo: 896 testů, 0 selhalo** (6 ignorovaných: 4 síťové integrační 2 FTP + 1 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `fs-remote` 104 unit testů (4 common + 13 FTP + 26 SFTP + 37 SMB + 13 transfer + 11 keyring/profile) + integrační testy: 1 prošlý (`keyring_integration`) a 6 ignorovaných (2 FTP, 1 SFTP, 1 SMB, 2 keyring); `tui` 404 unit testů. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -365,10 +383,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 - **Etapa 6:** `IN_PROGRESS` — E6-T01 (FTP/FTPS, 13 offline testů + 2
   `#[ignore]` integrační), E6-T02 (SFTP, 26 offline testů + 1 `#[ignore]`
   integrační), E6-T03 (SMB, 37 offline testů + 1 `#[ignore]` integrační),
-  E6-T04 (profily/klíčenka, fake klient + izolovaný test bez D-Bus) a
-  E6-T05 (přenosy mezi servery, 10 offline testů s fake backendy) jsou hotové
-  a otestované. Průběh na pozadí a akceptace (E6-T06 až E6-T07) zatím nejsou
-  hotové. Implicitní
+  E6-T04 (profily/klíčenka, fake klient + izolovaný test bez D-Bus),
+  E6-T05 (přenosy mezi servery, 13 offline testů s fake backendy) a
+  E6-T06 (průběh a worker na pozadí v `rcommander-fs-remote`/
+  `rcommander-tui`) jsou hotové a otestované. Akceptace a dokumentace
+  (E6-T07) zatím nejsou hotové; uživatelské napojení vzdálených připojení do
+  TUI chybí. Implicitní
   FTPS není podporován (jen explicitní `AUTH TLS`); SMB používá jen
   pojmenované účty, nepoužívá DFS ani automatický reconnect a nevynucuje
   šifrování (podepisování pojmenovaných účtů je vždy aktivní). Síťové
@@ -441,6 +461,11 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   `FileBackend`, staging v cílové složce, ověření typu/velikosti/obsahu/
   stromu včetně symlinků, bezpečná náhrada přes dočasnou zálohu, úklid při
   chybě a smazání zdroje až po ověření.
+  ADR-048 — průběh a přenosy na pozadí: `transfer_entry_with_progress`
+  s fázemi a celkovým/přeneseným objemem, kooperativní zrušení přes chybu
+  callbacku s úklidem stagingu, `transfer_worker` v `rcommander-tui`
+  s kanálem aktualizací, `TransferDisplay` v `App` a vykreslení ve stavovém
+  řádku; fronta přenosů patří etapě 7.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -450,9 +475,8 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E6-T06 — Průběh a přenosy na pozadí** (funkce 128, 129):
-  průběh s celkovým i přeneseným objemem a chybovým stavem, přenosy mimo
-  render smyčku přes kanál, žádné poškození cíle při přerušení/chybě a testy
-  průběhu, chyby, souběhu s UI a úklidu dat; poté E6-T07 a zastavení před
-  etapou 7.
-- Po dokončení celé etapy 6 (E6-T07) se zastavit a vyžádat schválení etapy 7.
+- Pokračovat **E6-T07 — Akceptační scénáře, dokumentace a regrese etapy 6**:
+  ověřit scénář 6, zdokumentovat profily/klíčenku, ověřování certifikátů a
+  host keys, schopnosti backendů, volitelné síťové integrační testy a známá
+  omezení (včetně chybějícího TUI napojení vzdálených připojení); poté se
+  zastavit a vyžádat schválení etapy 7.

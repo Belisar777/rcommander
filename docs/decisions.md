@@ -1834,13 +1834,68 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Důsledky:** Všechny backendy získají jednotný bezpečný server-to-server
   přenos bez duplicitní logiky. Cena je dvojí čtení obsahu při ověřování
   (zdroj i cíl) a dočasná paměťová kopie celého souboru, dokud `FileBackend`
-  nedostane streamingové API (plánováno s průběhem přenosů v E6-T06).
-- **Ověření:** `crates/fs-remote/src/transfer.rs` obsahuje 10 offline testů
-  s in-memory fake backendy: kopie souboru bez změny zdroje, přesun stromu
+  nedostane streamingové API (granularitu průběhu řeší ADR-048).
+- **Ověření:** `crates/fs-remote/src/transfer.rs` při dokončení E6-T05
+  obsahoval 10 offline testů s in-memory fake backendy (E6-T06 přidal 3
+  testy průběhu a zrušení, celkem 13): kopie souboru bez změny zdroje, přesun stromu
   se symlinky (zdroj smazán až po ověření), kolize bez náhrady, chyba
   uprostřed stromu s úklidem stagingu a zachováním cíle i zdroje, poškozená
   kopie (velikost/obsah) bez instalace a bez smazání zdroje, potvrzená
   náhrada s úklidem zálohy, strom se symlinkem do backendu bez podpory
   symlinků odmítnutý před zápisem, selhání smazání zdroje se zachováním
   ověřené kopie a odmítnutí přenosu na sebe. `cargo test --workspace`
-  prošel (889 testů, 0 selhalo, 6 ignorovaných).
+  tehdy prošel (889 testů, 0 selhalo, 6 ignorovaných).
+
+
+## ADR-048 — Průběh přenosů a přenosy na pozadí
+
+- **Datum:** 2026-12-22
+- **Stav:** přijato
+- **Kontext:** E6-T06 (funkce 128, 129) požaduje zobrazovat průběh přenosu
+  s celkovým i přeneseným objemem a chybovým stavem a spouštět přenosy na
+  pozadí bez blokování render smyčky TUI. Fronta přenosů jako celek patří až
+  do etapy 7 (feature 125).
+- **Rozhodnutí:**
+  - `crates/fs-remote/src/transfer.rs` přidává
+    `transfer_entry_with_progress(..., on_progress)` s typy `TransferPhase`
+    (`Scanning`, `Copying`, `Verifying`, `Installing`, `RemovingSource`) a
+    `TransferProgress` (`phase`, `total_files`, `completed_files`,
+    `total_bytes`, `transferred_bytes`). Původní `transfer_entry` je tenký
+    obal s prázdným callbackem. `FileBackend` stále nabízí jen celo-souborové
+    `read_file`/`write_file`, proto se průběh hlásí po fázích a dokončených
+    souborech, ne po bajtových blocích; celkové hodnoty pocházejí z preflight
+    průchodu stromem.
+  - Chyba vrácená progress callbackem přenos kooperativně zruší: staging se
+    uklidí a zdroj i původní cílový soubor zůstanou nedotčené. Callback se
+    volá před zápisem (Scanning/Copying), po každém souboru, před ověřením,
+    před instalací a před smazáním zdroje. Po ověřené instalaci cíle už se
+    zrušení netýká již hotové kopie; chyba před smazáním zdroje vrátí chybu
+    a ověřený cíl ponechá.
+  - `crates/tui/src/transfer_worker.rs` definuje `TransferTask`,
+    `TransferHandle`, `TransferUpdate::{Progress, Finished}`,
+    `TransferOutcome::{Completed, Cancelled, Failed}` a `spawn_transfer`.
+    Worker běží ve jménem `rcommander-transfer` vlákně, průběh posílá přes
+    `mpsc` kanál a `cancel()`/zahození handle nastaví atomický příznak.
+    Zrušení nebo uzavřený kanál se projeví při nejbližší aktualizaci
+    průběhu; worker pak zavolá úklid přes transfer layer a pošle `Finished`.
+  - `App` získává `TransferDisplay` (`label`, `progress`, `outcome`,
+    `summary()`, `error()`), pending požadavek a metody
+    `request_transfer`/`take_transfer_task`/`begin_transfer`/
+    `apply_transfer_update`/`finish_transfer_failure`. Event loop spouští
+    worker a odebírá aktualizace neblokujícím `try_recv`, takže vstup UI
+    běží dál; `ui.rs` kreslí průběh a chybový stav do stavového řádku.
+    Uživatelské napojení vzdálených připojení na akce/paletu není součástí
+    tohoto úkolu (fronta a napojení přijdou později).
+- **Důsledky:** Průběh je poctivý vůči celo-souborovému backend API a
+  zrušení/chyba nemohou poškodit původní cíl ani ztratit zdroj. Budoucí
+  streamingové API může zvýšit granularitu průběhu uvnitř velkých souborů
+  bez změny typu `TransferProgress`. Fronta, souběh více přenosů a
+  pozastavení/resume zůstávají etapě 7.
+- **Ověření:** `crates/fs-remote` testuje průběh (fáze, celkové a přenesené
+  bajty, monotonicita) a zrušení během kopie i před instalací s úklidem a
+  zachováním cíle/zdroje. `crates/tui` testuje worker na pozadí, průběh a
+  dokončení, zrušení se zachováním cílového i zdrojového souboru a úklidem
+  dočasných jmen, reakci UI na vstup během blokovaného přenosu, spuštění
+  přes event-loop helpery a vykreslení průběhu a chybového stavu. Povinné
+  kontroly prošly; `cargo test --workspace` 896 testů, 0 selhalo,
+  6 ignorovaných.

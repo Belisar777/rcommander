@@ -12,6 +12,7 @@ workspace = true
 rcommander-archive.workspace = true
 rcommander-config.workspace = true
 rcommander-core.workspace = true
+rcommander-fs-remote.workspace = true
 rcommander-rename.workspace = true
 rcommander-search.workspace = true
 ratatui.workspace = true
