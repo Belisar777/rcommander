@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 6 hotová s omezeními (výhrady v etapě 2), etapa 7 nezačata
+## Stav: etapa 6 DONE s výhradou (výhrady v etapě 2), etapa 7 nezačata
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -90,20 +90,30 @@ sekci „Co zatím není implementované“ a `TASKS.md`:
   obrázků a PDF. Uložené filtry se validují a ukládají do běžící
   konfigurace `[search]` (do souboru `config.toml` se zatím nezapisují).
 
-Etapa 6 (vzdálené systémy) je hotová s dokumentovanými omezeními: hotové
-je FTP/FTPS, SFTP (klíč i ssh-agent), SMB/Samba, uložené profily s klíčenkou,
-ověřené přenosy mezi servery v `rcommander-fs-remote` a průběh přenosů na
-pozadí s workerem v `rcommander-tui`. Uživatelské napojení vzdálených
-připojení a profilů do TUI není součástí etapy 6 (backendy, `resolve_profile`
-a `connect_profile` jsou v knihovně); volitelné live síťové testy jsou
-připravené a dokumentované, ale v prostředí bez `sshd`/`smbd` neběžely
-(viz `docs/security.md`).
+Etapa 6 (vzdálené systémy) je **DONE s výhradou** (audit 2026-12-23):
+v knihovnách jsou hotové FTP/FTPS, SFTP (klíč i ssh-agent), SMB/Samba,
+uložené profily s klíčenkou, ověřené přenosy mezi servery
+v `rcommander-fs-remote` a průběh přenosů na pozadí s workerem
+v `rcommander-tui`. **Výhrada:**
+běžící aplikace vzdálené systémy nenabízí — `crates/app` nezávisí na
+`rcommander-fs-remote`, TUI používá jediný lokální backend a
+`App::request_transfer` se v produkčním kódu nevolá (jen v testu
+`crates/tui/src/lib.rs`). Chybí akce/paleta/dialog pro výběr profilu,
+připojení FTP/FTPS/SFTP/SMB a spuštění přenosu na pozadí (funkce 108–110,
+113, 120, 124, 128 a 129 jsou uživatelsky dostupné jen z knihovny/testů);
+doplnění řeší **E6-T08 (TODO)**, kvůli tomu je E6-T06 částečný TODO a etapa
+6 není plně uzavřená. Volitelné live síťové testy jsou připravené a
+dokumentované, ale v prostředí bez `sshd`/`smbd`/izolované Secret Service
+neběžely (viz `docs/security.md`); offline části scénáře 6 (FTP/FTPS
+loopback, SFTP validace/known_hosts, SMB fake seam) prošly.
 
 Co zatím **není** implementované: fronty a synchronizace, včetně fronty
 přenosů, pauzy/resume a paralelního kopírování (etapa 7; úplné vynucení
 read-only pro všechny zápisy), Linux integrace (etapa 8), stabilizace
 (etapa 9), ukládání změn z konfiguračního dialogu a uložených filtrů do
-souboru. Dále nejsou dokončeny E2-T11 (kopírování do schránky: chybí OSC 52 a testy, používá se
+souboru. Dále nejsou dokončeny E6-T08 a plná akceptace E6-T06 (napojení
+vzdálených připojení, profilů a transfer workeru do aplikace/TUI),
+E2-T11 (kopírování do schránky: chybí OSC 52 a testy, používá se
 `wl-copy`/`xclip` a chyba se tiše ignoruje) a E2-T12 (Undo běžného
 přejmenování/kopie: `Action::Undo` obsluhuje jen dávku hromadného
 přejmenování; `Journal::undo` je pro běžné operace jen stub). Podrobný
@@ -135,9 +145,15 @@ Co v projektu existuje:
   podepisování, bezpečný zápis přes dočasný soubor), profily připojení
   a klíčenka Secret Service (funkce 120, 123), ověřený přenos mezi servery
   (funkce 124) a průběh přenosů na pozadí ve workeru (funkce 128, 129).
+  **Výhrada auditu 2026-12-23:** tyto funkce jsou dostupné jen z knihovny
+  a testů, ne z běžící aplikace/TUI (chybějící napojení profilů, připojení
+  a přenosů na pozadí eviduje E6-T08 TODO; E6-T06 je proto částečný).
   Známá omezení: jen explicitní FTPS, SFTP/SMB bez atomického rename,
-  chmod/chown/symlinků a resume, průběh po souborech (ne bajtových blocích)
-  a chybějící uživatelské napojení vzdálených připojení do TUI;
+  chmod/chown/symlinků a resume, průběh po souborech (ne bajtových blocích;
+  `streaming = true` označuje proudové metody uvnitř backendů,
+  `FileBackend::read_file`/`write_file` a server-to-server přenos jsou
+  celosouborové) a chybějící uživatelské napojení vzdálených připojení do
+  TUI;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,

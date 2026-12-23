@@ -171,9 +171,10 @@ SFTP implementuje `crates/fs-remote/src/sftp.rs` (funkce 110, 112, 121,
   testů) pokrývají validaci konfigurace, redakci `Debug`, přijetí známého
   klíče, odmítnutí neznámého/změněného klíče a dvou konkurujících klíčů,
   trust-on-first-use zápis, port `[host]:port`, mapování atributů a chyb a
-  čištění textu serveru. Volitelný integrační test proti izolovanému `sshd`
-  je v `crates/fs-remote/tests/sftp_integration.rs`, je `#[ignore]` a
-  konfiguruje se přes `RCOMMANDER_SFTP_*` (viz komentář v souboru). Nikdy ho
+  čištění textu serveru. Dva volitelné integrační testy proti izolovanému
+  `sshd` jsou v `crates/fs-remote/tests/sftp_integration.rs` (klíčovým
+  souborem a přes ssh-agent), jsou `#[ignore]` a konfigurují se přes
+  `RCOMMANDER_SFTP_*` (viz komentář v souboru a tabulka níže). Nikdy je
   nesměrujte na produkční server.
 
 ## Vzdálené systémy — SMB/Samba
@@ -323,21 +324,33 @@ V tomto prostředí nejsou dostupné `sshd`, `smbd`/`smbclient`/`smbpasswd` ani
 izolovaná Secret Service, proto se volitelné live testy SFTP, SMB a skutečný
 keyring roundtrip nespustily; v `TASKS.md` a `PROGRESS.md` je to uvedené jako
 známé omezení prostředí. Před ruční akceptací na jiném stroji je spusťte
-podle tabulky výše v jednorázovém kontejneru.
+podle tabulky výše v jednorázovém kontejneru. Offline průchod testů sám
+neznamená plnou akceptaci běžící aplikace: etapa 6 je po auditu 2026-12-23
+`DONE s výhradou`, protože napojení vzdálených backendů, profilů a transfer
+workeru do `rcommander-app`/TUI chybí (E6-T06 částečný, E6-T08 TODO; viz
+známá omezení níže).
 
 ### Známá omezení etapy 6
 
+- **Výhrada auditu 2026-12-23:** etapa 6 je `DONE s výhradou`. Vzdálené
+  backendy, profily a transfer worker jsou hotové v knihovnách, ale běžící
+  aplikace je nepoužívá: `crates/app` nezávisí na `rcommander-fs-remote`,
+  TUI používá jediný lokální backend a `App::request_transfer` nemá
+  produkčního volajícího (jen test v `crates/tui/src/lib.rs`). Chybí
+  akce/paleta/dialog pro výběr profilu, připojení FTP/FTPS/SFTP/SMB a
+  spuštění přenosu na pozadí (funkce 108–110, 113, 120, 124, 128 a 129 jsou
+  uživatelsky dostupné jen z knihovny/testů); E6-T06 je proto částečný TODO
+  a doplnění řeší E6-T08 TODO.
 - Explicitní FTPS (`AUTH TLS`) je podporované; implicitní FTPS ne.
 - SFTP a SMB nedeklarují `atomic_rename`, `chmod`, `chown`, `symlink`,
   `hardlink` ani `resume`; nepodporované metody vrací `Unsupported`.
 - SMB používá jen pojmenované účty, nepoužívá DFS ani automatický reconnect
   a nevynucuje šifrování (podepisování je aktivní vždy).
-- Přenosy mezi servery přenášejí soubor celý přes `read_file`/`write_file`,
-  takže průběh je hlášen po fázích a dokončených souborech, ne po bajtových
-  blocích; fronta přenosů, pauza a resume patří do etapy 7.
-- Vzdálené backendy, profily a přenosový worker jsou dostupné v knihovně
-  (`rcommander-fs-remote`, `rcommander-tui`); uživatelské napojení připojení
-  a profilů do TUI není součástí etapy 6.
+- `streaming = true` označuje proudové operace uvnitř backendů (FTP
+  `download_to`/`upload_from`, chunkované SFTP/SMB kopie); přenosy mezi
+  servery přenášejí soubor celý přes `read_file`/`write_file`, takže průběh
+  je hlášen po fázích a dokončených souborech, ne po bajtových blocích;
+  fronta přenosů, pauza a resume patří do etapy 7.
 
 ## Testy
 

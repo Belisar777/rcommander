@@ -108,7 +108,12 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   přes kanál; `App::request_transfer` + event-loop helpery startují a
   odebírají aktualizace neblokujícím `try_recv`, `TransferDisplay` nese
   průběh i chybový stav a stavový řádek jej vykreslí. Fronta přenosů patří
-  etapě 7. Podrobnosti: ADR-048.
+  etapě 7. **Audit 2026-12-23:** `App::request_transfer` nemá produkčního
+  volajícího (volá ho jen test v `crates/tui/src/lib.rs`), `crates/app`
+  nezávisí na `rcommander-fs-remote` a chybí akce/paleta/dialog pro výběr
+  profilu, připojení vzdáleného backendu či spuštění přenosu; worker a
+  vykreslení jsou dostupné jen testům, takže E6-T06 je částečný TODO a
+  doplnění řeší E6-T08 TODO. Podrobnosti: ADR-048, ADR-050.
 - Schopnosti backendů (`Capabilities`) jsou poctivé a odpovídají skutečně
   implementovaným metodám:
 
@@ -118,6 +123,13 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   | FTP / explicitní FTPS | ne | ne | ne | ne | ano |
   | SFTP | ne | ne | ne | ne | ano |
   | SMB/Samba | ne | ne | ne | ne | ano |
+
+  `streaming = true` znamená, že backend umí streamovat obsah uvnitř svých
+  operací (FTP `download_to`/`upload_from`, chunkované SFTP/SMB kopie a
+  proudové čtení/zápis v `read_file`/`write_file`); `FileBackend::read_file`
+  a `write_file` samy vrací/přijímají celý soubor a server-to-server
+  `transfer_entry` je celosouborový, proto je průběh přenosu hlášen po
+  fázích a dokončených souborech, ne po bajtových blocích.
 
   Nepodporované operace vrací typovanou `CoreError::Unsupported` s důvodem;
   cílové schopnosti se ověřují před zápisem (např. přenos stromu se symlinkem

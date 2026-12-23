@@ -1885,7 +1885,10 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
     worker a odebírá aktualizace neblokujícím `try_recv`, takže vstup UI
     běží dál; `ui.rs` kreslí průběh a chybový stav do stavového řádku.
     Uživatelské napojení vzdálených připojení na akce/paletu není součástí
-    tohoto úkolu (fronta a napojení přijdou později).
+    tohoto úkolu (fronta a napojení přijdou později). **Audit 2026-12-23
+    (ADR-050):** bez tohoto napojení nemá `App::request_transfer`
+    produkčního volajícího a worker je dostupný jen testům, proto je E6-T06
+    veden jako částečný TODO a plná akceptace vyžaduje E6-T08.
 - **Důsledky:** Průběh je poctivý vůči celo-souborovému backend API a
   zrušení/chyba nemohou poškodit původní cíl ani ztratit zdroj. Budoucí
   streamingové API může zvýšit granularitu průběhu uvnitř velkých souborů
@@ -1904,7 +1907,7 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 ## ADR-049 — Akceptace etapy 6 a dokumentovaná omezení vzdálených systémů
 
 - **Datum:** 2026-12-23
-- **Stav:** přijato
+- **Stav:** přijato, upřesněno ADR-050
 - **Kontext:** E6-T07 (funkce 108–110, 112–113, 120–124, 128–129) má ověřit
   scénář 6 z `SPEC.md` §7 (FTP/FTPS, SFTP klíčem i agentem, SMB, přenos
   oběma směry, přerušení nepoškodí původní cíl), zdokumentovat profily,
@@ -1939,12 +1942,75 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
     izolovaná Secret Service, takže SFTP (klíč/agent), SMB a skutečný keyring
     roundtrip neběžely; to je zaznamenané v `TASKS.md` a `PROGRESS.md`,
     nikoli vydáváno za úspěšný běh.
-- **Důsledky:** Etapa 6 je uzavřená s poctivě popsanými omezeními a bez
-  falešně označených live testů. Před ruční akceptací na jiném stroji je
-  nutné spustit volitelné testy podle `docs/security.md` v izolovaném
-  prostředí. Implementace fronty přenosů a uživatelského napojení vzdálených
-  připojení do TUI zůstává otevřená jako samostatná práce mimo rozsah etapy 6.
+- **Důsledky:** Etapa 6 byla v E6-T07 uzavřená s poctivě popsanými
+  omezeními a bez falešně označených live testů. Před ruční akceptací na
+  jiném stroji je nutné spustit volitelné testy podle `docs/security.md`
+  v izolovaném prostředí. **Audit 2026-12-23 (ADR-050) však zjistil, že
+  chybějící uživatelské napojení není jen „mimo rozsah“, ale brání plné
+  akceptaci E6-T06 v běžící aplikaci:** etapa je proto vedena jako `DONE
+  s výhradou`, E6-T06 jako částečný TODO a napojení jako E6-T08 TODO.
+  Fronta přenosů, pauza a resume zůstávají etapě 7.
 - **Ověření:** `cargo fmt --all -- --check`, `cargo check --workspace
   --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace` (898 testů, 0 selhalo, 7 ignorovaných: 2 FTP,
   2 SFTP, 1 SMB, 2 klíčenka) a `cargo build --release` prošly.
+
+## ADR-050 — Audit etapy 6: částečná akceptace, oprava stavu a počtů
+
+- **Datum:** 2026-12-23
+- **Stav:** přijato
+- **Kontext:** Uživatel před pokračováním na etapu 7 požadoval ověřit, že
+  etapa 6 je skutečně hotová a že stav v Markdown souborech odpovídá
+  reálnému kódu. Audit porovnal `SPEC.md` §3.6, §7 a §8 s workspace a s
+  `TASKS.md`, `PROGRESS.md`, `README.md`, `docs/architecture.md`,
+  `docs/security.md` a `docs/decisions.md`.
+- **Zjištění:**
+  - Vzdálené backendy (FTP/FTPS, SFTP, SMB), profily s klíčenkou, přenosy
+    mezi servery (`crates/fs-remote/src/transfer.rs`) a transfer worker
+    (`crates/tui/src/transfer_worker.rs`) existují a mají offline testy.
+    Zakázané funkce 111 (SCP) a 114–119 nejsou implementované a funkce 127
+    také ne.
+  - **Zásadní rozpor:** `crates/app` nezávisí na `rcommander-fs-remote`,
+    TUI používá jediný lokální backend a `App::request_transfer` se
+    v produkčním kódu nevolá (jediný volající je test
+    v `crates/tui/src/lib.rs`). Neexistuje produkční akce, paleta ani
+    dialog pro výběr profilu, připojení vzdáleného backendu nebo spuštění
+    přenosu na pozadí. Funkce 108–110, 113, 120, 124, 128 a 129 jsou proto
+    uživatelsky dostupné jen z knihovny/testů. E6-T06 tím nesplňuje plnou
+    akceptaci a etapa 6 nemůže být bez výhrady uzavřená.
+  - Zastaralé/nesprávné počty v dokumentaci: E6-T01 uváděl 13 FTP/FTPS
+    testů (celkem 17), skutečnost po E6-T07 je 15 FTP/FTPS testů (celkem 19
+    s 4 `common`); E6-T02 uváděl 1 ignorovaný SFTP integrační test,
+    skutečnost jsou 2 (klíčovým souborem a přes ssh-agent); E6-T05 měl
+    chybně připojený počet FTP testů.
+  - `streaming = true` v tabulce schopností bylo třeba zpřesnit: označuje
+    proudové operace uvnitř backendů, ale `FileBackend::read_file`/
+    `write_file` a `transfer_entry` jsou celosouborové, takže průběh je po
+    fázích a dokončených souborech, ne po bajtových blocích.
+- **Rozhodnutí:**
+  - Etapa 6 se vede jako **`DONE s výhradou`** (stejný princip jako výhrady
+    etapy 2). E6-T06 se mění z `DONE` na **TODO (částečná implementace)**
+    a přidává se **E6-T08 (TODO)** — napojení vzdálených připojení, profilů
+    a přenosů na pozadí do `rcommander-app`/TUI včetně akcí, palety,
+    průběhu, chyb a zrušení.
+  - `PROGRESS.md`, `TASKS.md`, `README.md`, `docs/architecture.md`,
+    `docs/security.md` a ADR-048/049 se srovnávají se skutečným stavem
+    kódu: opravené počty testů, dvě SFTP integrační testy, přesná
+    terminologie `streaming`, výslovné uvedení chybějícího uživatelského
+    napojení a stavu `DONE s výhradou`.
+  - Live síťové testy (FTP/FTPS, SFTP klíč/agent, SMB, skutečný keyring)
+    zůstávají `#[ignore]` a v tomto prostředí neběžely (`sshd`, `smbd`/
+    `smbclient`/`smbpasswd`, izolovaná Secret Service nejsou dostupné);
+    offline část scénáře 6 je pokrytá loopback FTP/FTPS testy, fake-seam
+    SMB testy a SFTP `known_hosts`/validačními testy.
+  - Etapa 7 se bez výslovného rozhodnutí uživatele nezačíná. Uživatel má
+    dvě možnosti: dokončit E6-T08 (a tím plnou akceptaci E6-T06), nebo
+    výslovně přijmout výhradu a schválit etapu 7.
+- **Důsledky:** Stav v Markdown souborech odpovídá kódu a nic není
+  vydáváno za hotové bez pokrytí. Knihovní implementace zůstává použitelná
+  a otestovaná; běžící binárka však vzdálené systémy zatím nenabízí.
+- **Ověření:** Po úpravách dokumentace budou spuštěny povinné kontroly
+  (`cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`, `cargo build --release`) a jejich výsledek
+  zaznamenán v `PROGRESS.md`. Kód se v rámci auditu neměnil.
