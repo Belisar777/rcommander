@@ -86,7 +86,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 35] = [
+        let entries: [(&str, &str, &str, Action); 38] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -291,6 +291,24 @@ impl Config {
                 &bindings.test_archive,
                 &defaults.test_archive,
                 Action::TestArchive,
+            ),
+            (
+                "keybindings.show_connections",
+                &bindings.show_connections,
+                &defaults.show_connections,
+                Action::ShowConnections,
+            ),
+            (
+                "keybindings.copy_to_other_panel",
+                &bindings.copy_to_other_panel,
+                &defaults.copy_to_other_panel,
+                Action::CopyToOtherPanel,
+            ),
+            (
+                "keybindings.cancel_transfer",
+                &bindings.cancel_transfer,
+                &defaults.cancel_transfer,
+                Action::CancelTransfer,
             ),
         ];
 
@@ -568,6 +586,14 @@ pub struct Keybindings {
     pub add_to_archive: String,
     /// Key chord testing archive integrity (features 105–106).
     pub test_archive: String,
+    /// Key chord opening saved remote connection profiles (features 120, 123).
+    pub show_connections: String,
+    /// Key chord copying the selected entry to the other panel
+    /// (features 124, 128, 129).
+    pub copy_to_other_panel: String,
+    /// Key chord cancelling the running background transfer
+    /// (features 128, 129).
+    pub cancel_transfer: String,
 }
 
 impl Default for Keybindings {
@@ -610,6 +636,9 @@ impl Default for Keybindings {
             create_archive: "Ctrl+Shift+A".to_owned(),
             add_to_archive: "Alt+Shift+A".to_owned(),
             test_archive: "Alt+Shift+T".to_owned(),
+            show_connections: "Alt+K".to_owned(),
+            copy_to_other_panel: "Alt+Shift+D".to_owned(),
+            cancel_transfer: "Alt+Shift+X".to_owned(),
         }
     }
 }

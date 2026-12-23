@@ -359,6 +359,14 @@ pub enum Action {
     Chmod,
     /// Change numeric owner and group of the selected entry (feature 044).
     Chown,
+    /// Open the saved remote connection profiles (features 120, 123).
+    ShowConnections,
+    /// Copy the selected entry into the other panel through the transfer worker
+    /// (features 124, 128, 129).
+    CopyToOtherPanel,
+    /// Request cancellation of the running background transfer
+    /// (features 128, 129).
+    CancelTransfer,
     /// Close a dialog or cancel the current operation.
     Cancel,
 }
@@ -411,6 +419,9 @@ impl fmt::Display for Action {
             Self::Hardlink => "create hard link",
             Self::Chmod => "change permissions",
             Self::Chown => "change owner",
+            Self::ShowConnections => "remote connections",
+            Self::CopyToOtherPanel => "copy to other panel",
+            Self::CancelTransfer => "cancel transfer",
             Self::Cancel => "cancel",
         };
         formatter.write_str(name)
@@ -709,6 +720,32 @@ impl Keymap {
                     Key::Char('t'),
                 ),
                 action: Action::TestArchive,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('k')),
+                action: Action::ShowConnections,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('d'),
+                ),
+                action: Action::CopyToOtherPanel,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('x'),
+                ),
+                action: Action::CancelTransfer,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -1197,7 +1234,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 43);
+        assert_eq!(keymap.bindings().len(), 46);
     }
 
     #[test]

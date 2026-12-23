@@ -7,6 +7,7 @@
 
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use std::path::PathBuf;
 
@@ -116,9 +117,10 @@ fn run_interactive(config: &Config) -> ExitCode {
         read_only: config.general.read_only,
     };
 
-    let backend = rcommander_fs_local::LocalBackend::new();
+    let backend: Arc<dyn rcommander_core::FileBackend> =
+        Arc::new(rcommander_fs_local::LocalBackend::new());
     let mut launcher = launch::Launcher::from_config(config);
-    match rcommander_tui::run(keymap, theme, options, &backend, &mut launcher) {
+    match rcommander_tui::run(keymap, theme, options, backend, &mut launcher) {
         Ok(()) => ExitCode::SUCCESS,
         Err(rcommander_tui::TuiError::NotATerminal) => print_stdout(&non_interactive_notice()),
         Err(error) => {

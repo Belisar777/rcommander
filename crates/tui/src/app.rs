@@ -16,8 +16,11 @@ use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
 use rcommander_archive::{ArchiveLimits, CreateFormat, archive_entries, detect_format};
-use rcommander_config::{Action, Column, Config, KeyProfile, Keymap, SavedFilter, SortKey};
-use rcommander_core::journal::{BatchRenameChange, BatchRenameRecord};
+use rcommander_config::{
+    Action, Column, Config, ConnectionKind, ConnectionProfile, KeyProfile, Keymap, SavedFilter,
+    SortKey,
+};
+use rcommander_core::journal::BatchRenameChange;
 use rcommander_core::{CoreError, Result};
 use rcommander_fs_remote::{TransferProgress, TransferReport};
 use rcommander_rename::{
@@ -140,6 +143,41 @@ pub struct FavoriteDirectory {
     pub name: String,
     /// Absolute directory path.
     pub path: PathBuf,
+}
+
+/// A pending request to open a saved remote connection profile in one panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionRequest {
+    /// Panel that will switch to the remote backend.
+    pub panel: PanelId,
+    /// Profile selected in the connections overlay.
+    pub profile: ConnectionProfile,
+}
+
+/// Connection metadata shown for a panel using a remote backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelConnection {
+    /// Profile name from `[connections] profiles`.
+    pub profile_name: String,
+    /// Safe display label without credentials.
+    pub label: String,
+}
+
+/// Human-readable, credential-free profile summary for the dialog and panel.
+#[must_use]
+pub fn connection_label(profile: &ConnectionProfile) -> String {
+    let kind = match profile.kind {
+        ConnectionKind::Ftp => "ftp",
+        ConnectionKind::Ftps => "ftps",
+        ConnectionKind::Sftp => "sftp",
+        ConnectionKind::Smb => "smb",
+    };
+    format!(
+        "{}@{}:{} ({kind})",
+        profile.username,
+        profile.host,
+        profile.effective_port()
+    )
 }
 
 /// Plain-text or metadata preview shown in the other panel (feature 015).
@@ -389,19 +427,12 @@ pub struct BatchRenameRequest {
 /// A request to undo the last recorded batch rename.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchUndoRequest {
+    /// Panel whose backend executed the batch.
+    pub panel: PanelId,
     /// Directory where the batch was executed.
     pub directory: PathBuf,
     /// Original → target pairs recorded after the successful batch.
     pub changes: Vec<BatchRenameChange>,
-}
-
-impl From<&BatchRenameRecord> for BatchUndoRequest {
-    fn from(record: &BatchRenameRecord) -> Self {
-        Self {
-            directory: record.directory.clone(),
-            changes: record.changes.clone(),
-        }
-    }
 }
 
 /// Result handed back from the event loop for a pending undo.
@@ -487,6 +518,10 @@ pub struct App {
     favorites: Vec<FavoriteDirectory>,
     favorites_open: bool,
     favorites_cursor: usize,
+    connections_open: bool,
+    connections_cursor: usize,
+    pending_connection: Option<ConnectionRequest>,
+    panel_connections: [Option<PanelConnection>; 2],
     info_open: bool,
     palette: Option<CommandPalette>,
     context_menu: Option<ContextMenu>,
@@ -508,6 +543,7 @@ pub struct App {
     pending_search: Option<SearchRequest>,
     pending_transfer: Option<TransferTask>,
     transfer: Option<TransferDisplay>,
+    transfer_cancel_requested: bool,
     quick_preview: Option<QuickPreview>,
     directory_sizes: BTreeMap<PathBuf, u64>,
     pending_rename: Option<RenameRequest>,
@@ -515,6 +551,7 @@ pub struct App {
     pending_undo: Option<BatchUndoRequest>,
     pending_copy: Option<CopyRequest>,
     pending_move: Option<MoveRequest>,
+    pending_copy_other: Option<MoveRequest>,
     pending_link: Option<LinkRequest>,
     pending_permission: Option<PermissionRequest>,
     rename_confirm: Option<RenameConfirmation>,
@@ -524,6 +561,7 @@ pub struct App {
     run_confirm: Option<RunConfirmation>,
     pending_open: Option<OpenRequest>,
     journal: rcommander_core::journal::Journal,
+    batch_rename_panel: Option<PanelId>,
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
@@ -570,6 +608,10 @@ impl App {
             favorites: options.favorites,
             favorites_open: false,
             favorites_cursor: 0,
+            connections_open: false,
+            connections_cursor: 0,
+            pending_connection: None,
+            panel_connections: [None, None],
             info_open: false,
             palette: None,
             context_menu: None,
@@ -591,6 +633,7 @@ impl App {
             pending_search: None,
             pending_transfer: None,
             transfer: None,
+            transfer_cancel_requested: false,
             quick_preview: None,
             directory_sizes: BTreeMap::new(),
             pending_rename: None,
@@ -598,10 +641,12 @@ impl App {
             pending_undo: None,
             pending_copy: None,
             pending_move: None,
+            pending_copy_other: None,
             pending_link: None,
             pending_permission: None,
             rename_confirm: None,
             journal: rcommander_core::journal::Journal::new(),
+            batch_rename_panel: None,
             copy_confirm: None,
             move_confirm: None,
             link_confirm: None,
@@ -662,6 +707,91 @@ impl App {
     #[must_use]
     pub fn favorites_cursor(&self) -> usize {
         self.favorites_cursor
+    }
+
+    /// True while the remote connections overlay is open (features 120, 123).
+    #[must_use]
+    pub fn connections_open(&self) -> bool {
+        self.connections_open
+    }
+
+    /// Selected index in the connections overlay.
+    #[must_use]
+    pub fn connections_cursor(&self) -> usize {
+        self.connections_cursor
+    }
+
+    /// Remote connection assigned to a panel, or `None` for local.
+    #[must_use]
+    pub fn panel_connection(&self, id: PanelId) -> Option<&PanelConnection> {
+        self.panel_connections[id.index()].as_ref()
+    }
+
+    /// True when the active panel is browsing a remote backend.
+    #[must_use]
+    pub fn active_panel_is_remote(&self) -> bool {
+        self.panel_connections[self.active_panel.index()].is_some()
+    }
+
+    fn panel_is_local_or_notice(&mut self, panel: PanelId, operation: &str) -> bool {
+        if self.panel_connections[panel.index()].is_some() {
+            self.set_notice(format!(
+                "{operation} is only available on local panels; copy the entry to a local panel first."
+            ));
+            return false;
+        }
+        true
+    }
+
+    fn panels_share_backend(&self, left: PanelId, right: PanelId) -> bool {
+        self.panel_connections[left.index()]
+            .as_ref()
+            .map(|connection| connection.profile_name.as_str())
+            == self.panel_connections[right.index()]
+                .as_ref()
+                .map(|connection| connection.profile_name.as_str())
+    }
+
+    /// Takes the pending connection request for the event loop.
+    #[must_use]
+    pub fn take_connection_request(&mut self) -> Option<ConnectionRequest> {
+        self.pending_connection.take()
+    }
+
+    /// Applies the result of connecting the selected profile.
+    ///
+    /// Success assigns the profile label to the panel, clears stale local
+    /// undo history and opens the remote root. A failure leaves the panel
+    /// unchanged and reports the safe error reason; missing keyrings and
+    /// unreachable servers never panic.
+    pub fn finish_connection(
+        &mut self,
+        request: &ConnectionRequest,
+        result: std::result::Result<(), String>,
+    ) {
+        match result {
+            Ok(()) => {
+                let panel = request.panel;
+                let label = connection_label(&request.profile);
+                self.panel_connections[panel.index()] = Some(PanelConnection {
+                    profile_name: request.profile.name.clone(),
+                    label: label.clone(),
+                });
+                self.journal.clear();
+                self.batch_rename_panel = None;
+                self.panels[panel.index()].reset_directory(Path::new("/"));
+                self.notice = Some(format!(
+                    "Connected to profile '{}' ({label}).",
+                    request.profile.name
+                ));
+            }
+            Err(message) => {
+                self.set_notice(format!(
+                    "Cannot connect to profile '{}': {message}",
+                    request.profile.name
+                ));
+            }
+        }
     }
 
     /// True while the file information overlay is open (feature 016).
@@ -737,12 +867,35 @@ impl App {
     /// loop starts the worker and applies channel updates non-blockingly.
     pub fn request_transfer(&mut self, task: TransferTask) {
         self.pending_transfer = Some(task);
+        self.notice = None;
     }
 
     /// Takes the pending background transfer request for the event loop.
     #[must_use]
     pub fn take_transfer_task(&mut self) -> Option<TransferTask> {
         self.pending_transfer.take()
+    }
+
+    /// Takes a pending copy-to-other-panel request (features 124, 128, 129).
+    #[must_use]
+    pub fn take_copy_to_other_request(&mut self) -> Option<MoveRequest> {
+        self.pending_copy_other.take()
+    }
+
+    /// Requests cancellation of the running background transfer.
+    pub fn request_transfer_cancel(&mut self) {
+        if self.transfer.as_ref().is_some_and(TransferDisplay::is_running) {
+            self.transfer_cancel_requested = true;
+            self.notice = Some("Cancelling transfer...".to_owned());
+        } else {
+            self.set_notice("No transfer is running.");
+        }
+    }
+
+    /// Takes the pending cancellation request for the event loop.
+    #[must_use]
+    pub fn take_transfer_cancel_request(&mut self) -> bool {
+        std::mem::take(&mut self.transfer_cancel_requested)
     }
 
     /// Visible state of the latest transfer (feature 128).
@@ -770,6 +923,7 @@ impl App {
                 }
             }
             TransferUpdate::Finished(outcome) => {
+                let completed = matches!(outcome, TransferOutcome::Completed(_));
                 let label = self
                     .transfer
                     .as_ref()
@@ -797,6 +951,9 @@ impl App {
                     _ => {
                         self.notice = Some(message);
                     }
+                }
+                if completed {
+                    self.refresh_panels();
                 }
             }
         }
@@ -1143,11 +1300,14 @@ impl App {
     /// Applies a listing that still belongs to the panel's current directory.
     pub fn apply_listing(&mut self, id: PanelId, directory: &Path, entries: Vec<PanelEntry>) {
         let show_hidden = self.show_hidden;
+        let remote = self.panel_connections[id.index()].is_some();
         let mut entries = entries;
-        for entry in &mut entries {
-            if entry.is_directory() {
-                if let Some(size) = self.directory_sizes.get(&entry.path) {
-                    entry.size = Some(*size);
+        if !remote {
+            for entry in &mut entries {
+                if entry.is_directory() {
+                    if let Some(size) = self.directory_sizes.get(&entry.path) {
+                        entry.size = Some(*size);
+                    }
                 }
             }
         }
@@ -1269,6 +1429,11 @@ impl App {
 
         if self.context_menu.is_some() {
             self.handle_context_menu_action(action);
+            return;
+        }
+
+        if self.connections_open {
+            self.handle_connections_action(action);
             return;
         }
 
@@ -1436,6 +1601,9 @@ impl App {
             Action::Hardlink => self.open_link_dialog(LinkKind::Hard),
             Action::Chmod => self.open_permission_dialog(PermissionKind::Mode),
             Action::Chown => self.open_permission_dialog(PermissionKind::Owner),
+            Action::ShowConnections => self.open_connections(),
+            Action::CopyToOtherPanel => self.start_copy_to_other(),
+            Action::CancelTransfer => self.request_transfer_cancel(),
             Action::Cancel => self.quit(),
         }
     }
@@ -1451,6 +1619,11 @@ impl App {
             Some(entry) if entry.is_directory() => {
                 self.active_panel_mut().visit_directory(entry.path);
                 self.notice = None;
+            }
+            Some(_) if self.active_panel_is_remote() => {
+                self.set_notice(
+                    "Remote files cannot be opened with local applications; copy the file to a local panel first.",
+                );
             }
             Some(entry) if entry.kind == EntryKind::Executable => {
                 self.set_notice("Executable files are not run automatically; use Run and confirm.");
@@ -1509,6 +1682,11 @@ impl App {
             Some(entry) if entry.is_directory() => {
                 self.set_notice("Directories cannot be opened in the external editor.");
             }
+            Some(_) if self.active_panel_is_remote() => {
+                self.set_notice(
+                    "Remote files cannot be opened in a local editor; copy the file to a local panel first.",
+                );
+            }
             Some(entry) => {
                 self.pending_open = Some(OpenRequest {
                     kind: OpenKind::Editor,
@@ -1530,6 +1708,9 @@ impl App {
             None => self.set_notice("There is no entry to run."),
             Some(entry) if entry.is_directory() => {
                 self.set_notice("Directories cannot be run as executables.");
+            }
+            Some(_) if self.active_panel_is_remote() => {
+                self.set_notice("Remote files cannot be run as local executables.");
             }
             Some(entry) if entry.kind != EntryKind::Executable => {
                 self.set_notice("Only executable files can be run.");
@@ -1880,6 +2061,7 @@ impl App {
                     .collect();
                 self.journal
                     .record_batch_rename(request.directory.clone(), recorded);
+                self.batch_rename_panel = Some(request.panel);
                 self.notice = Some(format!(
                     "Renamed {count} entries. Undo with the undo shortcut."
                 ));
@@ -1890,6 +2072,7 @@ impl App {
                 items,
             } => {
                 self.journal.clear();
+                self.batch_rename_panel = None;
                 self.notice = Some(format!(
                     "Batch rename failed: {}",
                     format_batch_failure(&failure, &recovery, &items)
@@ -1903,7 +2086,11 @@ impl App {
             self.set_notice("Undo is not available.");
             return;
         };
-        self.pending_undo = Some(BatchUndoRequest::from(record));
+        self.pending_undo = Some(BatchUndoRequest {
+            panel: self.batch_rename_panel.unwrap_or(self.active_panel),
+            directory: record.directory.clone(),
+            changes: record.changes.clone(),
+        });
         self.notice = None;
     }
 
@@ -1919,6 +2106,7 @@ impl App {
         match result {
             Ok(ExecutionOutcome::Completed { changes }) => {
                 self.journal.clear();
+                self.batch_rename_panel = None;
                 self.refresh_panels();
                 self.notice = Some(format!("Undid {} renames.", changes.len()));
             }
@@ -1928,6 +2116,7 @@ impl App {
                 items,
             }) => {
                 self.journal.clear();
+                self.batch_rename_panel = None;
                 self.refresh_panels();
                 self.notice = Some(format!(
                     "Undo failed: {}",
@@ -2013,12 +2202,14 @@ impl App {
             self.set_notice("The selected entry has no name to move.");
             return;
         };
+        let same_backend = self.panels_share_backend(source_panel, destination_panel);
         let target = destination.join(&name);
-        if target == entry.path {
+        if same_backend && target == entry.path {
             self.set_notice("Source and destination are the same; nothing was moved.");
             return;
         }
-        if entry.kind == EntryKind::Directory
+        if same_backend
+            && entry.kind == EntryKind::Directory
             && (destination == entry.path || destination.starts_with(&entry.path))
         {
             self.set_notice("Cannot move a directory into itself.");
@@ -2034,6 +2225,53 @@ impl App {
             replace: false,
         });
         self.move_confirm = None;
+        self.notice = None;
+    }
+
+    fn start_copy_to_other(&mut self) {
+        let show_hidden = self.show_hidden;
+        let source_panel = self.active_panel;
+        let entry = self.panels[source_panel.index()]
+            .current_entry(show_hidden)
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_notice("There is no entry to copy.");
+            return;
+        };
+        let destination_panel = source_panel.other();
+        let Some(destination) = self.panels[destination_panel.index()]
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            self.set_notice("The other panel has no directory to copy to.");
+            return;
+        };
+        let Some(name) = entry.path.file_name().map(OsStr::to_os_string) else {
+            self.set_notice("The selected entry has no name to copy.");
+            return;
+        };
+        let same_backend = self.panels_share_backend(source_panel, destination_panel);
+        let target = destination.join(&name);
+        if same_backend && target == entry.path {
+            self.set_notice("Source and destination are the same; nothing was copied.");
+            return;
+        }
+        if same_backend
+            && entry.kind == EntryKind::Directory
+            && (destination == entry.path || destination.starts_with(&entry.path))
+        {
+            self.set_notice("Cannot copy a directory into itself.");
+            return;
+        }
+
+        self.pending_copy_other = Some(MoveRequest {
+            source_panel,
+            destination_panel,
+            source: entry.path,
+            destination,
+            name,
+            replace: false,
+        });
         self.notice = None;
     }
 
@@ -2792,6 +3030,7 @@ impl App {
         match result {
             Ok(count) => {
                 self.journal.clear();
+                self.batch_rename_panel = None;
                 let notice = match request.targets.as_slice() {
                     [only] => format!("Permanently deleted {}.", only.path.display()),
                     _ => format!("Permanently deleted {count} items."),
@@ -2809,6 +3048,7 @@ impl App {
     /// Starts typing into the quick filter of the active panel.
     pub fn start_filter(&mut self) {
         if self.favorites_open
+            || self.connections_open
             || self.info_open
             || self.palette.is_some()
             || self.config_dialog.is_some()
@@ -2902,6 +3142,7 @@ impl App {
     pub fn handle_pointer(&mut self, pointer: PointerEvent, viewport: Rect) {
         if self.palette.is_some()
             || self.favorites_open
+            || self.connections_open
             || self.info_open
             || self.search_dialog.is_some()
             || self.virtual_panel.is_some()
@@ -3000,6 +3241,60 @@ impl App {
         }
     }
 
+    fn open_connections(&mut self) {
+        if self.config.connections.profiles.is_empty() {
+            self.set_notice("No connection profiles configured.");
+            return;
+        }
+        self.connections_cursor = 0;
+        self.connections_open = true;
+        self.notice = None;
+    }
+
+    fn handle_connections_action(&mut self, action: Action) {
+        let count = self.config.connections.profiles.len();
+        match action {
+            Action::MoveUp => {
+                self.connections_cursor = self.connections_cursor.saturating_sub(1);
+            }
+            Action::MoveDown => {
+                if self.connections_cursor.saturating_add(1) < count {
+                    self.connections_cursor += 1;
+                }
+            }
+            Action::MoveHome => self.connections_cursor = 0,
+            Action::MoveEnd => {
+                self.connections_cursor = count.saturating_sub(1);
+            }
+            Action::Open => self.select_connection_profile(),
+            Action::Cancel => {
+                self.connections_open = false;
+                self.notice = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn select_connection_profile(&mut self) {
+        let Some(profile) = self
+            .config
+            .connections
+            .profiles
+            .get(self.connections_cursor)
+            .cloned()
+        else {
+            self.connections_open = false;
+            self.set_notice("No connection profile selected.");
+            return;
+        };
+        self.connections_open = false;
+        self.pending_connection = Some(ConnectionRequest {
+            panel: self.active_panel,
+            profile,
+        });
+        self.notice = None;
+    }
+
     fn open_favorites(&mut self) {
         if self.favorites.is_empty() {
             self.set_notice("No favorite directories configured.");
@@ -3038,6 +3333,10 @@ impl App {
     /// The preview reads at most the bounded `PreviewOptions` limits and never
     /// starts an image, PDF or binary viewer.
     fn open_quick_preview(&mut self) {
+        if self.active_panel_is_remote() {
+            self.set_notice("Quick preview is only available on local panels.");
+            return;
+        }
         let Some(entry) = self.panels[self.active_panel.index()]
             .current_entry(self.show_hidden)
             .cloned()
@@ -3085,6 +3384,10 @@ impl App {
     }
 
     fn open_search_dialog(&mut self) {
+        if self.active_panel_is_remote() {
+            self.set_notice("Search is only available on local panels.");
+            return;
+        }
         self.search_dialog = Some(SearchDialog::new());
         self.context_menu = None;
         self.notice = None;
@@ -3554,46 +3857,57 @@ impl App {
             return;
         }
 
-        let (archive, target_dir, selected) = if let Some(panel) = self.archive_panel.as_ref() {
-            let Some(selected) = panel.extraction_selection() else {
-                self.set_notice("No archive entry selected for extraction.");
-                return;
-            };
-            let target_panel = panel.source_panel().other();
-            let Some(target_dir) = self.panels[target_panel.index()]
-                .current_directory()
-                .map(Path::to_path_buf)
-            else {
-                self.set_notice("The destination panel has no directory for extraction.");
-                return;
-            };
-            (panel.archive_path().to_path_buf(), target_dir, selected)
-        } else {
-            let entry = self.panels[self.active_panel.index()]
-                .current_entry(self.show_hidden)
-                .cloned();
-            match entry {
-                Some(entry) if entry.kind == EntryKind::Archive => {
-                    let target_panel = self.active_panel.other();
-                    let Some(target_dir) = self.panels[target_panel.index()]
-                        .current_directory()
-                        .map(Path::to_path_buf)
-                    else {
-                        self.set_notice("The destination panel has no directory for extraction.");
+        let (archive, target_dir, target_panel, selected) =
+            if let Some(panel) = self.archive_panel.as_ref() {
+                let Some(selected) = panel.extraction_selection() else {
+                    self.set_notice("No archive entry selected for extraction.");
+                    return;
+                };
+                let target_panel = panel.source_panel().other();
+                let Some(target_dir) = self.panels[target_panel.index()]
+                    .current_directory()
+                    .map(Path::to_path_buf)
+                else {
+                    self.set_notice("The destination panel has no directory for extraction.");
+                    return;
+                };
+                (
+                    panel.archive_path().to_path_buf(),
+                    target_dir,
+                    target_panel,
+                    selected,
+                )
+            } else {
+                let entry = self.panels[self.active_panel.index()]
+                    .current_entry(self.show_hidden)
+                    .cloned();
+                match entry {
+                    Some(entry) if entry.kind == EntryKind::Archive => {
+                        let target_panel = self.active_panel.other();
+                        let Some(target_dir) = self.panels[target_panel.index()]
+                            .current_directory()
+                            .map(Path::to_path_buf)
+                        else {
+                            self.set_notice(
+                                "The destination panel has no directory for extraction.",
+                            );
+                            return;
+                        };
+                        (entry.path, target_dir, target_panel, Vec::new())
+                    }
+                    Some(_) => {
+                        self.set_notice("Select an archive file to extract.");
                         return;
-                    };
-                    (entry.path, target_dir, Vec::new())
+                    }
+                    None => {
+                        self.set_notice("There is no entry to extract.");
+                        return;
+                    }
                 }
-                Some(_) => {
-                    self.set_notice("Select an archive file to extract.");
-                    return;
-                }
-                None => {
-                    self.set_notice("There is no entry to extract.");
-                    return;
-                }
-            }
-        };
+            };
+        if !self.panel_is_local_or_notice(target_panel, "Archive extraction") {
+            return;
+        }
         self.pending_archive_request = Some(ArchiveRequest::Extract {
             archive,
             target_dir,
@@ -3609,6 +3923,11 @@ impl App {
         }
 
         let active = self.active_panel;
+        if !self.panel_is_local_or_notice(active, "Archive creation")
+            || !self.panel_is_local_or_notice(active.other(), "Archive creation")
+        {
+            return;
+        }
         let Some(source_dir) = self.panels[active.index()]
             .current_directory()
             .map(Path::to_path_buf)
@@ -3674,6 +3993,9 @@ impl App {
                 }
             }
         };
+        if !self.panel_is_local_or_notice(source_panel, "Adding to archives") {
+            return;
+        }
 
         let panel = self.panel(source_panel);
         let sources: Vec<PathBuf> = panel
@@ -3700,6 +4022,14 @@ impl App {
     }
 
     fn start_test_archive(&mut self) {
+        let panel = self
+            .archive_panel
+            .as_ref()
+            .map(ArchivePanel::source_panel)
+            .unwrap_or(self.active_panel);
+        if !self.panel_is_local_or_notice(panel, "Archive integrity test") {
+            return;
+        }
         let archive_path = if let Some(panel) = self.archive_panel.as_ref() {
             Some(panel.archive_path().to_path_buf())
         } else {

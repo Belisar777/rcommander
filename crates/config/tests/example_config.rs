@@ -84,6 +84,9 @@ fn example_config_parses_and_validates() {
             create_archive: "Ctrl+Shift+A".to_owned(),
             add_to_archive: "Alt+Shift+A".to_owned(),
             test_archive: "Alt+Shift+T".to_owned(),
+            show_connections: "Alt+K".to_owned(),
+            copy_to_other_panel: "Alt+Shift+D".to_owned(),
+            cancel_transfer: "Alt+Shift+X".to_owned(),
         }
     );
     assert_eq!(
@@ -134,6 +137,9 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.create_archive,
         &config.keybindings.add_to_archive,
         &config.keybindings.test_archive,
+        &config.keybindings.show_connections,
+        &config.keybindings.copy_to_other_panel,
+        &config.keybindings.cancel_transfer,
     ] {
         assert!(
             !chord.starts_with('F'),

@@ -344,6 +344,20 @@ impl Panel {
         self.pending_listing = Some(path);
     }
 
+    /// Resets the panel to `path` after switching to a different backend.
+    ///
+    /// Unlike [`Panel::visit_directory`], this always clears the stale listing,
+    /// marks, filter and directory history even when the path is the same
+    /// (for example connecting a panel that already showed local `/`).
+    pub fn reset_directory(&mut self, path: impl Into<PathBuf>) {
+        let path = path.into();
+        self.history = DirectoryHistory::new();
+        self.history.visit(path.clone());
+        self.clear_listing();
+        self.pending_focus = None;
+        self.pending_listing = Some(path);
+    }
+
     /// Moves back in history and clears the stale listing.
     ///
     /// Returns the new directory, or `None` when there is no older entry.

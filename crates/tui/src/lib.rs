@@ -20,6 +20,7 @@
 use std::collections::BTreeSet;
 use std::io::IsTerminal;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
@@ -32,6 +33,7 @@ use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use rcommander_config::Keymap;
 use rcommander_core::{CoreError, FileBackend};
+use rcommander_fs_remote::TransferOptions;
 use rcommander_search::DirectorySizeUpdate;
 use thiserror::Error;
 
@@ -54,6 +56,7 @@ pub mod link_dialog;
 pub mod palette;
 pub mod panel;
 pub mod permission_dialog;
+pub mod remote;
 pub mod rename_dialog;
 pub mod search_dialog;
 pub mod search_worker;
@@ -64,9 +67,10 @@ pub mod ui;
 pub mod virtual_panel;
 
 pub use app::{
-    App, BatchRenameRequest, BatchUndoRequest, CopyRequest, CreateRequest, DeleteRequest,
-    FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest,
-    PermissionChange, PermissionRequest, RenameRequest, ShellOptions, TransferDisplay, UndoOutcome,
+    App, BatchRenameRequest, BatchUndoRequest, ConnectionRequest, CopyRequest, CreateRequest,
+    DeleteRequest, FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind,
+    OpenRequest, PanelConnection, PermissionChange, PermissionRequest, RenameRequest,
+    ShellOptions, TransferDisplay, UndoOutcome, connection_label,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
@@ -87,6 +91,9 @@ pub use input::{
 pub use link_dialog::{LinkDialog, LinkField, LinkKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
+pub use remote::{
+    BackendRouter, PanelBackends, ProfileConnector, SystemProfileConnector,
+};
 pub use permission_dialog::{
     OwnerField, PermissionDialog, PermissionKind, mode_label, symbolic_permissions,
 };
@@ -152,7 +159,30 @@ pub fn run(
     keymap: Keymap,
     theme: Theme,
     options: ShellOptions,
-    backend: &dyn FileBackend,
+    backend: Arc<dyn FileBackend>,
+    launcher: &mut dyn FileLauncher,
+) -> Result<(), TuiError> {
+    run_with_connector(
+        keymap,
+        theme,
+        options,
+        backend,
+        Arc::new(remote::SystemProfileConnector),
+        launcher,
+    )
+}
+
+/// Runs the interactive interface with an explicit profile connector.
+///
+/// Production uses [`run`], which connects through the system keyring. Tests
+/// can supply a fake connector to exercise profile selection and remote
+/// backend routing without touching real servers or secrets.
+pub fn run_with_connector(
+    keymap: Keymap,
+    theme: Theme,
+    options: ShellOptions,
+    backend: Arc<dyn FileBackend>,
+    connector: Arc<dyn ProfileConnector>,
     launcher: &mut dyn FileLauncher,
 ) -> Result<(), TuiError> {
     if !std::io::stdout().is_terminal() {
@@ -169,7 +199,15 @@ pub fn run(
     };
     install_panic_hook(mouse_enabled);
 
-    let result = event_loop(&mut terminal, &keymap, theme, options, backend, launcher);
+    let result = event_loop(
+        &mut terminal,
+        &keymap,
+        theme,
+        options,
+        backend,
+        connector,
+        launcher,
+    );
 
     if mouse_enabled {
         disable_mouse();
@@ -183,10 +221,13 @@ fn event_loop(
     keymap: &Keymap,
     theme: Theme,
     options: ShellOptions,
-    backend: &dyn FileBackend,
+    backend: Arc<dyn FileBackend>,
+    connector: Arc<dyn ProfileConnector>,
     launcher: &mut dyn FileLauncher,
 ) -> Result<(), TuiError> {
     let mut app = App::with_options(options);
+    let mut backends = remote::PanelBackends::new(backend);
+    let mut connection: Option<PendingConnection> = None;
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
     let mut archive_results: Option<Receiver<ArchiveOutcome>> = None;
     let mut transfer_handle: Option<TransferHandle> = None;
@@ -199,23 +240,27 @@ fn event_loop(
     }
 
     loop {
+        run_pending_connection(&mut app, &mut backends, &connector, &mut connection);
+        poll_connection(&mut app, &mut backends, &mut connection);
         run_pending_archive(&mut app, &mut archive_results);
         poll_archive_results(&mut app, &mut archive_results);
         run_pending_search(&mut app, &mut search_results);
         poll_search_results(&mut app, &mut search_results);
-        run_pending_transfer(&mut app, &mut transfer_handle);
-        poll_transfer_updates(&mut app, &mut transfer_handle);
-        run_pending_create(&mut app, backend);
-        run_pending_rename(&mut app, backend);
-        run_pending_batch_rename(&mut app, backend);
-        run_pending_undo(&mut app, backend);
-        run_pending_copy(&mut app, backend);
-        run_pending_move(&mut app, backend);
-        run_pending_delete(&mut app, backend);
-        run_pending_link(&mut app, backend);
-        run_pending_permission(&mut app, backend);
+        run_pending_create(&mut app, &backends);
+        run_pending_rename(&mut app, &backends);
+        run_pending_batch_rename(&mut app, &backends);
+        run_pending_undo(&mut app, &backends);
+        run_pending_copy(&mut app, &backends);
+        run_pending_move(&mut app, &backends);
+        run_pending_copy_to_other(&mut app, &backends);
+        run_pending_delete(&mut app, &backends);
+        run_pending_link(&mut app, &backends);
+        run_pending_permission(&mut app, &backends);
         run_pending_open(&mut app, terminal, launcher)?;
-        load_pending_listings(&mut app, backend);
+        load_pending_listings(&mut app, &backends);
+        run_pending_transfer(&mut app, &mut transfer_handle);
+        poll_transfer_cancel(&mut app, &mut transfer_handle);
+        poll_transfer_updates(&mut app, &mut transfer_handle);
         poll_directory_sizes(
             &mut app,
             &mut directory_size_results,
@@ -444,6 +489,136 @@ fn poll_search_results(app: &mut App, receiver: &mut Option<Receiver<SearchOutco
     }
 }
 
+/// A connection attempt running on a worker thread.
+struct PendingConnection {
+    request: ConnectionRequest,
+    receiver: Receiver<std::result::Result<Arc<dyn FileBackend>, String>>,
+}
+
+/// Connects the profile selected in the connections overlay on a worker thread.
+///
+/// Keyring access and opening the remote connection never block the terminal
+/// event loop. A missing keyring or unreachable server is reported as a status
+/// notice and leaves the panel on its previous backend; the application never
+/// crashes.
+fn run_pending_connection(
+    app: &mut App,
+    backends: &mut remote::PanelBackends,
+    connector: &Arc<dyn ProfileConnector>,
+    pending: &mut Option<PendingConnection>,
+) {
+    let Some(request) = app.take_connection_request() else {
+        return;
+    };
+    if pending.is_some() {
+        app.finish_connection(
+            &request,
+            Err("another connection is already in progress".to_owned()),
+        );
+        return;
+    }
+    if let Some(existing) = backends.connected(&request.profile.name) {
+        backends.connect(request.panel, &request.profile.name, existing);
+        app.finish_connection(&request, Ok(()));
+        return;
+    }
+
+    let profile = request.profile.clone();
+    let connector = Arc::clone(connector);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("rcommander-connect".to_owned())
+        .spawn(move || {
+            let result = connector.connect(&profile);
+            let _ = sender.send(result);
+        });
+    match spawned {
+        Ok(_) => {
+            app.set_notice(format!(
+                "Connecting to profile '{}'...",
+                request.profile.name
+            ));
+            *pending = Some(PendingConnection { request, receiver });
+        }
+        Err(error) => app.finish_connection(
+            &request,
+            Err(format!("cannot start connection worker: {error}")),
+        ),
+    }
+}
+
+/// Applies a finished background connection without blocking the loop.
+fn poll_connection(
+    app: &mut App,
+    backends: &mut remote::PanelBackends,
+    pending: &mut Option<PendingConnection>,
+) {
+    let outcome = match pending.as_ref() {
+        Some(active) => match active.receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(
+                "connection worker stopped without returning a result".to_owned(),
+            )),
+        },
+        None => None,
+    };
+    let Some(result) = outcome else {
+        return;
+    };
+    let Some(active) = pending.take() else {
+        return;
+    };
+    match result {
+        Ok(connected) => {
+            backends.connect(active.request.panel, &active.request.profile.name, connected);
+            app.finish_connection(&active.request, Ok(()));
+        }
+        Err(message) => app.finish_connection(&active.request, Err(message)),
+    }
+}
+
+/// Turns a copy-to-other-panel action into a background transfer request.
+fn run_pending_copy_to_other<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
+    let Some(request) = app.take_copy_to_other_request() else {
+        return;
+    };
+    let (Some(source_backend), Some(destination_backend)) = (
+        router.backend_arc(request.source_panel),
+        router.backend_arc(request.destination_panel),
+    ) else {
+        app.set_notice("Background transfer backend is unavailable.");
+        return;
+    };
+    let destination_label = app
+        .panel_connection(request.destination_panel)
+        .map(|connection| connection.profile_name.clone())
+        .unwrap_or_else(|| "local".to_owned());
+    let label = format!(
+        "copy {} -> {destination_label}",
+        request.name.to_string_lossy()
+    );
+    app.request_transfer(TransferTask {
+        label,
+        source_backend,
+        source: request.source,
+        destination_backend,
+        destination_parent: request.destination,
+        name: request.name,
+        options: TransferOptions::copy().with_replace(request.replace),
+    });
+}
+
+/// Forwards a UI cancellation request to the running transfer worker.
+fn poll_transfer_cancel(app: &mut App, handle: &mut Option<TransferHandle>) {
+    if !app.take_transfer_cancel_request() {
+        return;
+    }
+    if let Some(active) = handle.as_ref() {
+        active.cancel();
+    }
+}
+
 /// Starts a requested background transfer when no worker is active.
 fn run_pending_transfer(app: &mut App, handle: &mut Option<TransferHandle>) {
     if handle.is_some() {
@@ -537,6 +712,9 @@ fn poll_directory_sizes(
 fn collect_directory_size_requests(app: &App, requested: &mut BTreeSet<PathBuf>) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for id in PanelId::ALL {
+        if app.panel_connection(id).is_some() {
+            continue;
+        }
         for entry in app.panel(id).entries() {
             if entry.is_directory()
                 && entry.name != "."
@@ -569,11 +747,12 @@ fn apply_directory_size_update(app: &mut App, update: DirectorySizeUpdate) {
 ///
 /// The dialog stays open until the backend answers, so an existing target or
 /// a permission error is shown inside the dialog and nothing is created.
-fn run_pending_create(app: &mut App, backend: &dyn FileBackend) {
+fn run_pending_create<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_create_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
     let result = match request.kind {
         CreateKind::Directory => backend.create_dir(&request.directory, &request.name),
         CreateKind::File => backend.create_file(&request.directory, &request.name),
@@ -582,21 +761,23 @@ fn run_pending_create(app: &mut App, backend: &dyn FileBackend) {
 }
 
 /// Performs a validated rename request and reports the result back.
-fn run_pending_rename(app: &mut App, backend: &dyn FileBackend) {
+fn run_pending_rename<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_rename_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
     let result = backend.rename(&request.source, &request.new_name, request.replace);
     app.finish_rename(&request, result);
 }
 
 /// Executes a validated batch rename plan through the backend.
-fn run_pending_batch_rename(app: &mut App, backend: &dyn FileBackend) {
+fn run_pending_batch_rename<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_batch_rename_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
     let outcome = rcommander_rename::execute_plan(
         &request.directory,
         &request.plan,
@@ -610,11 +791,12 @@ fn run_pending_batch_rename(app: &mut App, backend: &dyn FileBackend) {
 /// The current directory listing is read first so an unrelated entry that
 /// took an original name blocks the undo with its exact path instead of being
 /// overwritten.
-fn run_pending_undo(app: &mut App, backend: &dyn FileBackend) {
+fn run_pending_undo<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_undo_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
     let entries = match backend.list(&request.directory) {
         Ok(entries) => entries,
         Err(error) => {
@@ -658,11 +840,12 @@ fn run_pending_undo(app: &mut App, backend: &dyn FileBackend) {
 }
 
 /// Performs a validated copy request and reports the result back.
-fn run_pending_copy(app: &mut App, backend: &dyn FileBackend) {
+fn run_pending_copy<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_copy_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
     let result = match request.source.parent() {
         Some(parent) => backend.copy(&request.source, parent, &request.new_name, request.replace),
         None => Err(CoreError::Refused {
@@ -673,11 +856,44 @@ fn run_pending_copy(app: &mut App, backend: &dyn FileBackend) {
 }
 
 /// Performs a validated move request and reports the result back.
-fn run_pending_move(app: &mut App, backend: &dyn FileBackend) {
+///
+/// A move between different backends becomes a background transfer: the copy
+/// is verified in the destination before the source is removed, and the UI
+/// stays responsive.
+fn run_pending_move<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_move_request() else {
         return;
     };
 
+    if !router.same_backend(request.source_panel, request.destination_panel) {
+        let (Some(source_backend), Some(destination_backend)) = (
+            router.backend_arc(request.source_panel),
+            router.backend_arc(request.destination_panel),
+        ) else {
+            app.set_notice("Background transfer backend is unavailable.");
+            return;
+        };
+        let destination_label = app
+            .panel_connection(request.destination_panel)
+            .map(|connection| connection.profile_name.clone())
+            .unwrap_or_else(|| "local".to_owned());
+        let label = format!(
+            "move {} -> {destination_label}",
+            request.name.to_string_lossy()
+        );
+        app.request_transfer(TransferTask {
+            label,
+            source_backend,
+            source: request.source,
+            destination_backend,
+            destination_parent: request.destination,
+            name: request.name,
+            options: TransferOptions::move_entry().with_replace(request.replace),
+        });
+        return;
+    }
+
+    let backend = router.backend_for(request.source_panel);
     let result = backend.move_entry(
         &request.source,
         &request.destination,
@@ -692,11 +908,12 @@ fn run_pending_move(app: &mut App, backend: &dyn FileBackend) {
 /// Targets are removed in order and the first failure stops the batch, so no
 /// later entry disappears without the user's knowledge. Every backend error
 /// carries the exact path that failed.
-fn run_pending_delete(app: &mut App, backend: &dyn FileBackend) {
+fn run_pending_delete<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_delete_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
     let result = rcommander_core::operation::remove_in_order(&request.targets, |target| {
         backend.remove_entry(&target.path, target.recursive)
     });
@@ -708,18 +925,26 @@ fn run_pending_delete(app: &mut App, backend: &dyn FileBackend) {
 /// Symbolic links are checked by the backend before creation; a missing
 /// target is reported as a dangling-symlink error and only retried after the
 /// user explicitly confirms the broken link.
-fn run_pending_link(app: &mut App, backend: &dyn FileBackend) {
+fn run_pending_link<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_link_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
+    let capabilities = backend.capabilities();
     let result = match request.kind {
+        LinkKind::Symbolic if !capabilities.symlink => Err(CoreError::Unsupported {
+            operation: "creating symbolic links on this backend".to_owned(),
+        }),
         LinkKind::Symbolic => backend.create_symlink(
             &request.target,
             &request.directory,
             &request.name,
             request.allow_dangling,
         ),
+        LinkKind::Hard if !capabilities.hardlink => Err(CoreError::Unsupported {
+            operation: "creating hard links on this backend".to_owned(),
+        }),
         LinkKind::Hard => {
             backend.create_hardlink(&request.target, &request.directory, &request.name)
         }
@@ -728,13 +953,24 @@ fn run_pending_link(app: &mut App, backend: &dyn FileBackend) {
 }
 
 /// Performs a validated permission or ownership request and reports back.
-fn run_pending_permission(app: &mut App, backend: &dyn FileBackend) {
+///
+/// The backend capabilities are checked before any write so a remote backend
+/// that does not support POSIX modes or owners returns a clear refusal.
+fn run_pending_permission<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_permission_request() else {
         return;
     };
 
+    let backend = router.backend_for(request.panel);
+    let capabilities = backend.capabilities();
     let result = match request.change {
+        PermissionChange::Mode(_) if !capabilities.chmod => Err(CoreError::Unsupported {
+            operation: "changing permissions on this backend".to_owned(),
+        }),
         PermissionChange::Mode(mode) => backend.chmod(&request.target, mode),
+        PermissionChange::Owner { .. } if !capabilities.chown => Err(CoreError::Unsupported {
+            operation: "changing ownership on this backend".to_owned(),
+        }),
         PermissionChange::Owner { uid, gid } => backend.chown(&request.target, uid, gid),
     };
     app.finish_permission(&request, result);
@@ -783,9 +1019,9 @@ fn run_pending_open(
 /// Directory reads are local and short in stage 2. Long transfers belong to
 /// the operation queue in stage 7; until then the event loop must not hold a
 /// pending request across an event.
-fn load_pending_listings(app: &mut App, backend: &dyn FileBackend) {
+fn load_pending_listings<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     for (id, directory) in app.take_listing_requests() {
-        match backend.list(&directory) {
+        match router.backend_for(id).list(&directory) {
             Ok(entries) => {
                 let entries = entries
                     .iter()

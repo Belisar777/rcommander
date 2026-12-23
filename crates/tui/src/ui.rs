@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use rcommander_config::Column;
 
-use crate::app::{App, QuickPreview};
+use crate::app::{App, QuickPreview, connection_label};
 use crate::archive_panel::ArchivePanel;
 use crate::batch_rename_dialog::{BatchRenameDialog, RuleKind};
 use crate::columns::{self, ColumnSlot};
@@ -38,6 +38,8 @@ const PALETTE_WIDTH: u16 = 60;
 const PALETTE_HEIGHT: u16 = 16;
 const FAVORITES_WIDTH: u16 = 56;
 const FAVORITES_HEIGHT: u16 = 10;
+const CONNECTIONS_WIDTH: u16 = 72;
+const CONNECTIONS_HEIGHT: u16 = 12;
 const INFO_WIDTH: u16 = 48;
 const INFO_HEIGHT: u16 = 9;
 const CONFIG_WIDTH: u16 = 58;
@@ -112,6 +114,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_permission_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.batch_rename_dialog() {
         render_batch_rename_dialog(frame, dialog, theme);
+    } else if app.connections_open() {
+        render_connections_dialog(frame, app, theme);
     } else if app.favorites_open() {
         render_favorites_dialog(frame, app, theme);
     } else if app.info_open() {
@@ -1070,6 +1074,57 @@ fn render_context_menu(frame: &mut Frame<'_>, menu: &ContextMenu, theme: Theme) 
     frame.render_stateful_widget(list, inner, &mut state);
 }
 
+fn render_connections_dialog(frame: &mut Frame<'_>, app: &App, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), CONNECTIONS_WIDTH, CONNECTIONS_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Remote connections (Enter connect, Esc close) ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let profiles = &app.config().connections.profiles;
+    if profiles.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No connection profiles configured."),
+            inner,
+        );
+        return;
+    }
+
+    let rows = usize::from(inner.height);
+    let cursor = app.connections_cursor().min(profiles.len() - 1);
+    let start = if cursor >= rows {
+        cursor.saturating_add(1).saturating_sub(rows)
+    } else {
+        0
+    };
+    let end = start.saturating_add(rows).min(profiles.len());
+
+    let items: Vec<ListItem<'_>> = profiles[start..end]
+        .iter()
+        .map(|profile| {
+            let line = format!("{}  {}", profile.name, connection_label(profile));
+            ListItem::new(columns::fit(&line, inner.width))
+        })
+        .collect();
+
+    let mut state = ListState::default();
+    state.select(Some(cursor.saturating_sub(start)));
+    let list = List::new(items).highlight_style(theme.cursor_style());
+    frame.render_stateful_widget(list, inner, &mut state);
+}
+
 fn render_favorites_dialog(frame: &mut Frame<'_>, app: &App, theme: Theme) {
     let area = geometry::dialog_area(frame.area(), FAVORITES_WIDTH, FAVORITES_HEIGHT);
     if area.width == 0 || area.height == 0 {
@@ -1189,9 +1244,13 @@ fn render_panel(frame: &mut Frame<'_>, area: Rect, id: PanelId, app: &App, theme
     let panel = app.panel(id);
     let active = id == app.active_panel();
     let show_hidden = app.show_hidden();
+    let title = match app.panel_connection(id) {
+        Some(connection) => format!(" {} [{}] ", id.title(), connection.profile_name),
+        None => format!(" {} ", id.title()),
+    };
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(format!(" {} ", id.title()))
+        .title(title)
         .border_style(theme.panel_border_style(active))
         .title_style(theme.panel_title_style(active));
 
@@ -1421,6 +1480,10 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
 
     if let Some(path) = panel.current_directory() {
         spans.push(Span::raw(format!(" · {}", display_path(path))));
+    }
+
+    if let Some(connection) = app.panel_connection(id) {
+        spans.push(Span::raw(format!(" · remote {}", connection.profile_name)));
     }
 
     if let Some(transfer) = app.transfer() {

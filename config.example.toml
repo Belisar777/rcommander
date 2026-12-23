@@ -98,6 +98,12 @@ extract_archive = "Ctrl+Shift+E"
 create_archive = "Ctrl+Shift+A"
 add_to_archive = "Alt+Shift+A"
 test_archive = "Alt+Shift+T"
+# Vzdálená připojení: výběr uloženého profilu (Alt+K), kopírování vybrané
+# položky do druhého panelu přes pracovní vlákno (Alt+Shift+D) a zrušení
+# běžícího přenosu (Alt+Shift+X).
+show_connections = "Alt+K"
+copy_to_other_panel = "Alt+Shift+D"
+cancel_transfer = "Alt+Shift+X"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).
