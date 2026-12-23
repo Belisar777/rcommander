@@ -1899,3 +1899,52 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   přes event-loop helpery a vykreslení průběhu a chybového stavu. Povinné
   kontroly prošly; `cargo test --workspace` 896 testů, 0 selhalo,
   6 ignorovaných.
+
+
+## ADR-049 — Akceptace etapy 6 a dokumentovaná omezení vzdálených systémů
+
+- **Datum:** 2026-12-23
+- **Stav:** přijato
+- **Kontext:** E6-T07 (funkce 108–110, 112–113, 120–124, 128–129) má ověřit
+  scénář 6 z `SPEC.md` §7 (FTP/FTPS, SFTP klíčem i agentem, SMB, přenos
+  oběma směry, přerušení nepoškodí původní cíl), zdokumentovat profily,
+  klíčenku, ověřování certifikátů/host keys, schopnosti backendů a spouštění
+  volitelných síťových integračních testů a uzavřít etapu 6.
+- **Rozhodnutí:**
+  - Scénář 6 je offline ověřen dvěma novými testy v
+    `crates/fs-remote/src/ftp/tests.rs`
+    (`scenario_6_plain_ftp_transfers_both_ways_and_preserves_target_on_interruption`
+    a `scenario_6_ftps_transfers_both_ways_and_preserves_target_on_interruption`)
+    proti dvěma nezávislým in-process loopback serverům: přenos mezi servery
+    oběma směry, kooperativní zrušení před instalací a simulované selhání
+    `STOR` musí ponechat původní cílový soubor beze změny a uklidit dočasná
+    data. Live SFTP integrační test je rozdělen na klíčový a ssh-agentový
+    `#[ignore]` roundtrip (oba směry, kolizní zápis bez `replace` zachová
+    cíl); agent test se přeskočí bez `SSH_AUTH_SOCK`.
+  - `docs/security.md` obsahuje společnou tabulku volitelných síťových testů
+    (příkazy, proměnné prostředí, chování bez nich), matici ověření scénáře
+    6, stav prostředí a známá omezení; `docs/architecture.md` přidává
+    tabulku schopností backendů; `README.md` a `tests/fixtures/README.md`
+    popisují stav etapy 6 a skutečnost, že v repozitáři nejsou žádné síťové
+    fixtures, reálné servery, klíče ani tajné údaje.
+  - Jako známá omezení etapy 6 se dokumentují: chybějící uživatelské
+    napojení vzdálených připojení a profilů do TUI (knihovní API
+    `resolve_profile`/`connect_profile` a transfer worker existují), jen
+    explicitní FTPS, SFTP/SMB bez atomického rename/chmod/chown/symlinků/
+    resume, SMB jen pojmenované účty bez DFS/reconnectu a bez vynucení
+    šifrování, průběh po fázích/souborech (ne bajtových blocích) a fronta
+    přenosů, pauza a resume až v etapě 7.
+  - Volitelné live testy se nikdy nespouštějí proti produkčním serverům.
+    V prostředí nejsou dostupné `sshd`, `smbd`/`smbclient`/`smbpasswd` ani
+    izolovaná Secret Service, takže SFTP (klíč/agent), SMB a skutečný keyring
+    roundtrip neběžely; to je zaznamenané v `TASKS.md` a `PROGRESS.md`,
+    nikoli vydáváno za úspěšný běh.
+- **Důsledky:** Etapa 6 je uzavřená s poctivě popsanými omezeními a bez
+  falešně označených live testů. Před ruční akceptací na jiném stroji je
+  nutné spustit volitelné testy podle `docs/security.md` v izolovaném
+  prostředí. Implementace fronty přenosů a uživatelského napojení vzdálených
+  připojení do TUI zůstává otevřená jako samostatná práce mimo rozsah etapy 6.
+- **Ověření:** `cargo fmt --all -- --check`, `cargo check --workspace
+  --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (898 testů, 0 selhalo, 7 ignorovaných: 2 FTP,
+  2 SFTP, 1 SMB, 2 klíčenka) a `cargo build --release` prošly.

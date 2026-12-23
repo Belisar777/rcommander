@@ -109,6 +109,19 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   odebírají aktualizace neblokujícím `try_recv`, `TransferDisplay` nese
   průběh i chybový stav a stavový řádek jej vykreslí. Fronta přenosů patří
   etapě 7. Podrobnosti: ADR-048.
+- Schopnosti backendů (`Capabilities`) jsou poctivé a odpovídají skutečně
+  implementovaným metodám:
+
+  | Backend | `atomic_rename` | `chmod`/`chown` | `symlink`/`hardlink` | `resume` | `streaming` |
+  |---|---|---|---|---|---|
+  | `LocalBackend` | ano | ano | ano | ne (etapa 7) | ano |
+  | FTP / explicitní FTPS | ne | ne | ne | ne | ano |
+  | SFTP | ne | ne | ne | ne | ano |
+  | SMB/Samba | ne | ne | ne | ne | ano |
+
+  Nepodporované operace vrací typovanou `CoreError::Unsupported` s důvodem;
+  cílové schopnosti se ověřují před zápisem (např. přenos stromu se symlinkem
+  do backendu bez `symlink` se odmítne ještě před vytvořením stagingu).
 - `validate_entry_name` ověřuje jediný komponent názvu nad bajty `OsStr`
   (prázdný název, `.`, `..`, `/` a NUL odmítne, non-UTF-8 propustí).
   Vytvoření používá create-new sémantiku a existující cíl nikdy nepřepíše.
@@ -407,9 +420,12 @@ ADR-016…ADR-021.
 - Unit testy jádra bez terminálu a sítě.
 - Integrační testy v `crates/*/tests/` s `tempfile`; vstupní data z
   `tests/fixtures/` se nikdy nemodifikují.
-- Síťové integrační testy (etapa 6) oddělené od rychlých offline testů, proti
-  izolovaným lokálním službám.
-- Akceptační scénáře ze `SPEC.md` §7 se promítají do regresních testů etap.
+- Síťové integrační testy (etapa 6) jsou oddělené od rychlých offline testů,
+  `#[ignore]` a běží jen proti izolovaným lokálním službám; jejich proměnné
+  prostředí a matice ověření scénáře 6 jsou v `docs/security.md`.
+- Akceptační scénáře ze `SPEC.md` §7 se promítají do regresních testů etap;
+  scénář 6 je offline pokrytý loopback FTP/FTPS testy, fake-seam SMB testy,
+  SFTP host-key/profilovými testy a testy zrušení přenosu se zachováním cíle.
 
 ## Co etapa 0 neobsahuje
 

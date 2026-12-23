@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 5 hotová (s výhradami v etapě 2), etapa 6 probíhá — vzdálené systémy
+## Stav: etapa 6 hotová s omezeními (výhrady v etapě 2), etapa 7 nezačata
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -90,15 +90,20 @@ sekci „Co zatím není implementované“ a `TASKS.md`:
   obrázků a PDF. Uložené filtry se validují a ukládají do běžící
   konfigurace `[search]` (do souboru `config.toml` se zatím nezapisují).
 
-Co zatím **není** implementované: dokončení vzdálených systémů (etapa 6
-probíhá — hotové je FTP/FTPS, SFTP, SMB, uložené profily s klíčenkou,
-generický přenos mezi servery v `rcommander-fs-remote` a průběh přenosů
-na pozadí s workerem v `rcommander-tui`; uživatelské napojení vzdálených
-připojení do TUI a závěrečná akceptace E6-T07 ještě nejsou hotové), fronty a synchronizace
-(etapa 7; úplné vynucení read-only pro
-všechny zápisy), Linux integrace (etapa 8), stabilizace (etapa 9), ukládání
-změn z konfiguračního dialogu a uložených filtrů do souboru. Dále nejsou
-dokončeny E2-T11 (kopírování do schránky: chybí OSC 52 a testy, používá se
+Etapa 6 (vzdálené systémy) je hotová s dokumentovanými omezeními: hotové
+je FTP/FTPS, SFTP (klíč i ssh-agent), SMB/Samba, uložené profily s klíčenkou,
+ověřené přenosy mezi servery v `rcommander-fs-remote` a průběh přenosů na
+pozadí s workerem v `rcommander-tui`. Uživatelské napojení vzdálených
+připojení a profilů do TUI není součástí etapy 6 (backendy, `resolve_profile`
+a `connect_profile` jsou v knihovně); volitelné live síťové testy jsou
+připravené a dokumentované, ale v prostředí bez `sshd`/`smbd` neběžely
+(viz `docs/security.md`).
+
+Co zatím **není** implementované: fronty a synchronizace, včetně fronty
+přenosů, pauzy/resume a paralelního kopírování (etapa 7; úplné vynucení
+read-only pro všechny zápisy), Linux integrace (etapa 8), stabilizace
+(etapa 9), ukládání změn z konfiguračního dialogu a uložených filtrů do
+souboru. Dále nejsou dokončeny E2-T11 (kopírování do schránky: chybí OSC 52 a testy, používá se
 `wl-copy`/`xclip` a chyba se tiše ignoruje) a E2-T12 (Undo běžného
 přejmenování/kopie: `Action::Undo` obsluhuje jen dávku hromadného
 přejmenování; `Journal::undo` je pro běžné operace jen stub). Podrobný
@@ -126,9 +131,13 @@ Co v projektu existuje:
   přidání/integrita jsou v keymapě i paletě a běží na pozadí;
 - vzdálené backendy v `rcommander-fs-remote`: FTP/FTPS (funkce 108, 109),
   SFTP s ověřením SSH host key, klíčem i ssh-agentem (funkce 110, 112, 121,
-  122) a SMB/Samba (funkce 113, čistě Rust `smb2`, jen pojmenované účty,
-  podepisování, bezpečný zápis přes dočasný soubor); v TUI zatím nejsou
-  vzdálené backendy napojené;
+  122), SMB/Samba (funkce 113, čistě Rust `smb2`, jen pojmenované účty,
+  podepisování, bezpečný zápis přes dočasný soubor), profily připojení
+  a klíčenka Secret Service (funkce 120, 123), ověřený přenos mezi servery
+  (funkce 124) a průběh přenosů na pozadí ve workeru (funkce 128, 129).
+  Známá omezení: jen explicitní FTPS, SFTP/SMB bez atomického rename,
+  chmod/chown/symlinků a resume, průběh po souborech (ne bajtových blocích)
+  a chybějící uživatelské napojení vzdálených připojení do TUI;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
@@ -166,10 +175,13 @@ cargo build --release
 
 Všechny výchozí testy v etapách 0–6 běží offline a nepoužívají skutečné
 uživatelské adresáře; mutující testy pracují v `tempfile` adresáři. Výjimkou
-jsou volitelné síťové integrační testy FTP/FTPS a SFTP, které jsou ve
-výchozím stavu `#[ignore]` (2 FTP + 1 SFTP) a spouštějí se jen proti
-izolovanému lokálnímu serveru podle proměnných prostředí popsaných v
-`docs/security.md`. Testy přesunu mezi souborovými systémy používají
+jsou volitelné síťové integrační testy FTP/FTPS, SFTP (klíč i agent) a SMB
+a skutečný keyring roundtrip, které jsou ve výchozím stavu `#[ignore]`
+(celkem 7 ignorovaných: 2 FTP, 2 SFTP, 1 SMB a 2 klíčenka, z toho jeden je
+pomocný child test) a spouštějí se jen proti izolovanému lokálnímu serveru
+podle proměnných prostředí a příkazů popsaných v `docs/security.md`.
+Offline protějšky používají vestavěný loopback FTP/FTPS server a fake-seam
+SMB/SFTP testy. Testy přesunu mezi souborovými systémy používají
 `/dev/shm` jen tehdy, je-li to samostatný souborový systém, jinak se
 přeskočí. Archivní testy 7z/RAR vyžadují nainstalované `7z`/`unrar`; pokud
 nástroj chybí, test se přeskočí s výpisem a offline testy chybějící program

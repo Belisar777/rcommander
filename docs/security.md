@@ -228,7 +228,7 @@ SMB backend implementuje `crates/fs-remote/src/smb.rs` (funkce 113) přes
 ## Vzdálené systémy — uložené profily a klíčenka
 
 Profily připojení jsou uložené v `[connections] profiles` v
-`config.toml` (funkce 120, 123). Obsahují jen neřestné parametry připojení;
+`config.toml` (funkce 120, 123). Obsahují jen necitlivé parametry připojení;
 hesla a tokeny se do TOML nikdy neukládají.
 
 - **Žádná tajemství v TOML:** schéma `ConnectionProfile` nemá pole pro
@@ -284,6 +284,60 @@ hesla a tokeny se do TOML nikdy neukládají.
   izolovaném podprocesu s neplatnou D-Bus adresou a ověřuje srozumitelnou
   chybu bez pádu; skutečný roundtrip proti běžící klíčence je `#[ignore]` a
   vyžaduje `RCOMMANDER_KEYRING_TEST=1` a vlastní testovací profil.
+
+## Volitelné síťové integrační testy a akceptace scénáře 6
+
+Výchozí `cargo test --workspace` je offline a nepotřebuje žádný server.
+Volitelné síťové testy jsou označené `#[ignore]` a smějí se spouštět jen
+proti izolovanému lokálnímu serveru nebo jednorázovému kontejneru. Nikdy je
+nesměrujte na produkční server ani na reálná uživatelská data. Všechny
+testovací účty, hesla, klíče a certifikáty musí být vytvořené jen pro test;
+v repozitáři žádné skutečné údaje ani síťové fixtures nejsou.
+
+| Test | Příkaz | Proměnné prostředí | Bez prostředí |
+|---|---|---|---|
+| FTP + explicitní FTPS | `cargo test -p rcommander-fs-remote --test ftp_integration -- --ignored` | `RCOMMANDER_FTP_TEST_HOST` (povinné), `RCOMMANDER_FTP_TEST_PORT` (výchozí 21), `RCOMMANDER_FTP_TEST_USER` (výchozí `anonymous`), `RCOMMANDER_FTP_TEST_PASSWORD`, `RCOMMANDER_FTP_TEST_DIR` (výchozí `/`); pro FTPS `RCOMMANDER_FTP_TEST_SERVER_NAME` a `RCOMMANDER_FTP_TEST_CA_CERT` (PEM testovací CA) | test se přeskočí s výpisem, pokud chybí hostitel; při `--ignored` se pouští oba testy, takže pro server jen s plain FTP použijte filtr `plain_ftp_round_trip_against_local_server` a pro FTPS `explicit_ftps_round_trip_against_local_server` |
+| SFTP klíčovým souborem | `cargo test -p rcommander-fs-remote --test sftp_integration sftp_key_round_trip -- --ignored` | `RCOMMANDER_SFTP_HOST`, `RCOMMANDER_SFTP_PORT`, `RCOMMANDER_SFTP_USER`, `RCOMMANDER_SFTP_KNOWN_HOSTS` a `RCOMMANDER_SFTP_KEY` (testovací privátní klíč) | test se přeskočí, pokud není nastavený `RCOMMANDER_SFTP_HOST` |
+| SFTP přes ssh-agent | `cargo test -p rcommander-fs-remote --test sftp_integration sftp_agent_round_trip -- --ignored` | stejné `RCOMMANDER_SFTP_*` bez `KEY` + `SSH_AUTH_SOCK` s načteným testovacím klíčem (např. `eval "$(ssh-agent -s)" && ssh-add /tmp/rcommander_test_key`) | test se přeskočí bez hostitele nebo bez `SSH_AUTH_SOCK` |
+| SMB/Samba | `cargo test -p rcommander-fs-remote --test smb_integration -- --ignored` | `RCOMMANDER_SMB_TEST_HOST`, `RCOMMANDER_SMB_TEST_SHARE` (vyhrazený jednorázový share), `RCOMMANDER_SMB_TEST_USER`, `RCOMMANDER_SMB_TEST_PASSWORD`; volitelně `RCOMMANDER_SMB_TEST_PORT` (445), `RCOMMANDER_SMB_TEST_DOMAIN`, `RCOMMANDER_SMB_TEST_DIR` (výchozí `/`) | test se přeskočí, pokud chybí `RCOMMANDER_SMB_TEST_HOST` |
+| Klíčenka (skutečný roundtrip) | `RCOMMANDER_KEYRING_TEST=1 cargo test -p rcommander-fs-remote --test keyring_integration system_keyring_roundtrip -- --ignored` | `RCOMMANDER_KEYRING_TEST=1` a běžící Secret Service v izolované session (vlastní testovací profil; test položku po sobě smaže) | bez `RCOMMANDER_KEYRING_TEST=1` se test přeskočí; pomocný ignorovaný child test `missing_service_child` je součástí výchozího offline testu `missing_service_is_reported_without_crashing` a spouští se s neplatnou D-Bus adresou |
+
+Offline protějšky těchto testů nepotřebují žádný server: FTP/FTPS používá
+vestavěný loopback server v `crates/fs-remote/src/ftp/test_server.rs`
+(in-memory souborový systém, testovací self-signed certifikát přes `rcgen`),
+SMB používá in-memory fake interního seamu `SmbOps` a SFTP ověřuje validaci,
+`known_hosts` a mapování chyb v `crates/fs-remote/src/sftp/tests.rs`.
+
+### Scénář 6 (`SPEC.md` §7) — ověření
+
+| Část scénáře | Offline ověření (výchozí testy) | Volitelný live test / ruční krok |
+|---|---|---|
+| FTP, přenos oběma směry | `scenario_6_plain_ftp_transfers_both_ways_and_preserves_target_on_interruption` (dvě loopback instance, Server A → Server B i B → A) | `plain_ftp_round_trip_against_local_server` (upload, download, copy, move, rename) |
+| FTPS s ověřením certifikátu | `scenario_6_ftps_transfers_both_ways_and_preserves_target_on_interruption` a `ftps_verifies_the_certificate_before_sending_credentials` | `explicit_ftps_round_trip_against_local_server` s `RCOMMANDER_FTP_TEST_CA_CERT` |
+| SFTP klíčem a přes SSH agent | validace `SftpConfig`, ověření `known_hosts` (známý/neznámý/změněný klíč, TOFU), profil s `auth = "agent"` nepoužívá klíčenku | `sftp_key_round_trip_against_a_local_server` a `sftp_agent_round_trip_against_a_local_server` proti izolovanému `sshd` |
+| SMB/Samba | 37 fake-seam testů backendu (bezpečný zápis, kopie, přesun, mazání bez následování odkazů) | `smb_round_trip_against_local_server` proti izolovanému `smbd` |
+| Přerušení nepoškodí původní cíl | `scenario_6_*` zruší přenos před instalací a simuluje selhání `STOR`; původní `keep.bin` zůstane beze změny a po sobě není žádný dočasný soubor. Dále `transfer::tests::cancellation_*`, `failure_in_the_middle_*`, `install_rename_failure_*`, `content_verification_failure_*` a TUI `transfer_worker::tests::cancellation_preserves_target_and_source_and_ui_handles_input_while_running` | ručně na izolovaném serveru: cílový soubor existuje, přenos přerušte (zrušení workeru nebo uzavření spojení) a ověřte, že původní cíl má stejný obsah/checksum a v cílové složce nezůstala dočasná data |
+
+**Stav ověření (2026-12-23):** všechny offline testy scénáře 6 prošly.
+V tomto prostředí nejsou dostupné `sshd`, `smbd`/`smbclient`/`smbpasswd` ani
+izolovaná Secret Service, proto se volitelné live testy SFTP, SMB a skutečný
+keyring roundtrip nespustily; v `TASKS.md` a `PROGRESS.md` je to uvedené jako
+známé omezení prostředí. Před ruční akceptací na jiném stroji je spusťte
+podle tabulky výše v jednorázovém kontejneru.
+
+### Známá omezení etapy 6
+
+- Explicitní FTPS (`AUTH TLS`) je podporované; implicitní FTPS ne.
+- SFTP a SMB nedeklarují `atomic_rename`, `chmod`, `chown`, `symlink`,
+  `hardlink` ani `resume`; nepodporované metody vrací `Unsupported`.
+- SMB používá jen pojmenované účty, nepoužívá DFS ani automatický reconnect
+  a nevynucuje šifrování (podepisování je aktivní vždy).
+- Přenosy mezi servery přenášejí soubor celý přes `read_file`/`write_file`,
+  takže průběh je hlášen po fázích a dokončených souborech, ne po bajtových
+  blocích; fronta přenosů, pauza a resume patří do etapy 7.
+- Vzdálené backendy, profily a přenosový worker jsou dostupné v knihovně
+  (`rcommander-fs-remote`, `rcommander-tui`); uživatelské napojení připojení
+  a profilů do TUI není součástí etapy 6.
 
 ## Testy
 

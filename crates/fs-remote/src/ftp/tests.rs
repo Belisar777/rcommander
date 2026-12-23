@@ -5,6 +5,10 @@
 
 use super::*;
 
+use crate::transfer::{
+    TransferOptions, TransferPhase, transfer_entry, transfer_entry_with_progress,
+};
+
 #[path = "test_server.rs"]
 mod test_server;
 
@@ -892,5 +896,170 @@ fn closed_server_reports_a_typed_connection_error() {
     assert!(
         matches!(error, CoreError::Connection { .. }),
         "unexpected error: {error:?}"
+    );
+}
+
+/// Verifies scenario 6 from SPEC.md offline against in-process loopback
+/// FTP/FTPS servers: transfers work in both directions and an interrupted
+/// transfer leaves the previous target byte-for-byte intact.
+fn scenario_6_transfers_both_ways_and_preserves_the_target_on_interruption(
+    source_server: &TestFtpServer,
+    source: &FtpBackend,
+    destination_server: &TestFtpServer,
+    destination: &FtpBackend,
+) {
+    source_server.add_dir("/up");
+    source_server.add_file("/up/upload.txt", b"upload payload");
+    destination_server.add_dir("/down");
+
+    // Server -> server (upload direction).
+    let report = transfer_entry(
+        source,
+        Path::new("/up/upload.txt"),
+        destination,
+        Path::new("/down"),
+        OsStr::new("upload.txt"),
+        TransferOptions::copy(),
+    )
+    .expect("copy from source server to destination server");
+    assert_eq!(report.files, 1);
+    assert_eq!(report.bytes, 14);
+    assert_eq!(
+        destination_server
+            .file("/down/upload.txt")
+            .expect("uploaded file"),
+        b"upload payload"
+    );
+    assert_eq!(
+        source_server.file("/up/upload.txt").expect("source kept"),
+        b"upload payload"
+    );
+
+    // Destination -> source (download direction).
+    source_server.add_dir("/back");
+    let report = transfer_entry(
+        destination,
+        Path::new("/down/upload.txt"),
+        source,
+        Path::new("/back"),
+        OsStr::new("download.txt"),
+        TransferOptions::copy(),
+    )
+    .expect("copy back in the other direction");
+    assert_eq!(report.bytes, 14);
+    assert_eq!(
+        source_server
+            .file("/back/download.txt")
+            .expect("downloaded file"),
+        b"upload payload"
+    );
+
+    // Cooperative cancellation right before installing the verified copy must
+    // leave the previous target untouched and remove all temporary siblings.
+    source_server.add_file("/up/replacement.bin", b"new replacement bytes");
+    destination_server.add_file("/down/keep.bin", b"old target bytes");
+    let error = transfer_entry_with_progress(
+        source,
+        Path::new("/up/replacement.bin"),
+        destination,
+        Path::new("/down"),
+        OsStr::new("keep.bin"),
+        TransferOptions::copy().with_replace(true),
+        &mut |progress| {
+            if progress.phase == TransferPhase::Installing {
+                return Err(CoreError::Refused {
+                    reason: "interrupted by acceptance test".to_owned(),
+                });
+            }
+            Ok(())
+        },
+    )
+    .expect_err("cancel before install must abort");
+    assert!(error.to_string().contains("interrupted"), "{error}");
+    assert_eq!(
+        destination_server
+            .file("/down/keep.bin")
+            .expect("old target"),
+        b"old target bytes"
+    );
+    assert_eq!(
+        destination_server.names("/down"),
+        vec!["keep.bin".to_owned(), "upload.txt".to_owned()]
+    );
+
+    // A server failure in the middle of the data transfer must also preserve
+    // the previous target and clean up temporary staging.
+    destination_server.set_fail_stor(true);
+    let error = transfer_entry(
+        source,
+        Path::new("/up/replacement.bin"),
+        destination,
+        Path::new("/down"),
+        OsStr::new("keep.bin"),
+        TransferOptions::copy().with_replace(true),
+    )
+    .expect_err("failed upload must abort");
+    assert!(
+        matches!(error, CoreError::Io { .. } | CoreError::Remote { .. }),
+        "unexpected error: {error:?}"
+    );
+    assert_eq!(
+        destination_server
+            .file("/down/keep.bin")
+            .expect("old target"),
+        b"old target bytes"
+    );
+    assert_eq!(
+        destination_server.names("/down"),
+        vec!["keep.bin".to_owned(), "upload.txt".to_owned()]
+    );
+    destination_server.set_fail_stor(false);
+}
+
+#[test]
+fn scenario_6_plain_ftp_transfers_both_ways_and_preserves_target_on_interruption() {
+    let server_a = TestFtpServer::start_plain("alice", "super-secret-password");
+    let server_b = TestFtpServer::start_plain("bob", "another-secret-password");
+    let backend_a = connect_plain(&server_a);
+    let backend_b = FtpBackend::connect(
+        FtpConfig::new(
+            "127.0.0.1",
+            FtpCredentials::new("bob", "another-secret-password"),
+        )
+        .with_port(server_b.port())
+        .with_timeout(Duration::from_secs(5)),
+    )
+    .expect("connect destination FTP");
+    scenario_6_transfers_both_ways_and_preserves_the_target_on_interruption(
+        &server_a, &backend_a, &server_b, &backend_b,
+    );
+}
+
+#[test]
+fn scenario_6_ftps_transfers_both_ways_and_preserves_target_on_interruption() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let (ca_path, cert_der, key_der) = tls_material(&temp);
+    let server_a = TestFtpServer::start_secure(
+        "alice",
+        "super-secret-password",
+        cert_der.clone(),
+        key_der.clone(),
+    );
+    let server_b = TestFtpServer::start_secure("bob", "another-secret-password", cert_der, key_der);
+    let connect_ftps = |user: &str, password: &str, port: u16| {
+        FtpBackend::connect(
+            FtpConfig::new("127.0.0.1", FtpCredentials::new(user, password))
+                .with_port(port)
+                .with_security(FtpSecurity::ExplicitTls)
+                .with_ca_cert_file(&ca_path)
+                .with_tls_server_name("localhost")
+                .with_timeout(Duration::from_secs(5)),
+        )
+        .expect("connect FTPS")
+    };
+    let backend_a = connect_ftps("alice", "super-secret-password", server_a.port());
+    let backend_b = connect_ftps("bob", "another-secret-password", server_b.port());
+    scenario_6_transfers_both_ways_and_preserves_the_target_on_interruption(
+        &server_a, &backend_a, &server_b, &backend_b,
     );
 }

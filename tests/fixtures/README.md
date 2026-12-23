@@ -14,14 +14,16 @@ are never written to, renamed or deleted.
 | `archives/symlink-escape.{zip,tar,tar.gz,tar.xz,7z,rar}` | Unsafe archive containing symlink `link -> ../../escape`. |
 | `archives/generate.py` | Deterministic generator for the archive fixtures above (Python 3 + `7z`). |
 
-Planned fixtures for later stages (do not add before the owning stage):
+Stage 6 remote integration tests use no committed network fixtures:
 
-- stage 6: SMB integration tests are gated by `#[ignore]` and environment
-  variables (`RCOMMANDER_SMB_TEST_*`) against an isolated local Samba server.
-  FTP/FTPS and SFTP offline tests use the built-in loopback server in
-  `crates/fs-remote` and isolated `sshd`/FTP integration tests gated by
-  `#[ignore]` and environment variables; no network fixture files are
-  committed.
+- FTP/FTPS offline tests use the built-in loopback server in
+  `crates/fs-remote/src/ftp/test_server.rs`; SFTP offline tests use in-memory
+  `known_hosts` data and the SMB offline tests use an in-memory fake backend.
+- Live FTP/FTPS, SFTP (key and ssh-agent), SMB and keyring roundtrip tests are
+  gated by `#[ignore]` and environment variables documented in
+  `docs/security.md`; they run only against isolated local servers or
+  throwaway containers. No real servers, credentials, keys or user data are
+  committed here.
 
 Rules:
 

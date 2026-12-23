@@ -2,14 +2,16 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **IN_PROGRESS**.
-- **Poslední ověřený hotový úkol:** E6-T06 — Průběh a přenosy na pozadí;
-  předtím E6-T05 (přenosy mezi servery), E6-T04 (profily/klíčenka),
-  E6-T03 (SMB), E6-T02 (SFTP), E6-T01 (FTP/FTPS), E5-T07 (etapa 5
-  **DONE**) a etapa 4 **DONE**.
-- **Rozpracovaný úkol:** žádný; E6-T06 je hotový (progress/cancel API,
-  `transfer_worker`, stav v `App` a render ve stavovém řádku; ADR-048).
-- **Další úkoly etapy:** E6-T07 (akceptace/dokumentace a regrese etapy 6).
+- **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **DONE
+  s omezeními** (dokumentovaná omezení a neběžící live síťové testy, viz níže).
+- **Poslední ověřený hotový úkol:** E6-T07 — Akceptační scénáře,
+  dokumentace a regrese etapy 6; předtím E6-T06 (průběh/pozadí), E6-T05
+  (přenosy mezi servery), E6-T04 (profily/klíčenka), E6-T03 (SMB), E6-T02
+  (SFTP), E6-T01 (FTP/FTPS), E5-T07 (etapa 5 **DONE**) a etapa 4 **DONE**.
+- **Rozpracovaný úkol:** žádný; etapa 6 je uzavřená a čeká na schválení
+  etapy 7 uživatelem.
+- **Další úkoly:** po schválení začít etapou 7 úkolem E7-T01 (model fronty
+  operací); bez schválení etapu 7 nezačínat.
 - **Režim schvalování:** uživatel schválil etapu 6; uvnitř etapy se úkoly
   plní průběžně, po dokončení celé etapy 6 se zastaví a vyžádá schválení
   etapy 7.
@@ -17,8 +19,8 @@
   se skutečným stavem kódu, 2026-12-21 aktualizovány po E5-T01 až E5-T07
   (etapa 5 `DONE`) a po E6-T01 (FTP/FTPS hotové, etapa 6 `IN_PROGRESS`),
   2026-12-22 po E6-T02, po E6-T03 (SMB), po E6-T04 (profily/klíčenka),
-  po E6-T05 (přenosy mezi servery), po E6-T06 (průběh/pozadí) a při
-  auditu všech `.md` souborů
+  po E6-T05 (přenosy mezi servery), po E6-T06 (průběh/pozadí), po E6-T07
+  (akceptace/dokumentace etapy 6) a při auditu všech `.md` souborů
   proti kódu (opraveny
   zastaralé stavy etap, chybějící SFTP dokumentace, nepravdivé tvrzení o
   ukládání filtrů/keybindings a dvě falešná `DONE` v etapě 2 — E2-T11 a
@@ -207,7 +209,7 @@
   `docs/architecture.md`, `docs/keybindings.md`, `docs/security.md`,
   `docs/decisions.md` (ADR-042), `README.md` a `config.example.toml`.
 
-### Etapa 6 — Vzdálené systémy (IN_PROGRESS)
+### Etapa 6 — Vzdálené systémy (DONE s omezeními)
 
 - **E6-T01** — FTP a FTPS backend (108, 109): **DONE** (2026-12-21).
   `crates/fs-remote/src/ftp.rs` implementuje `FtpBackend` pro plain FTP
@@ -298,7 +300,7 @@
   maže až po ověřené kopii. Preflight proti `capabilities()` odmítne
   nepodporované typy před zápisem. 10 offline testů s in-memory fake backendy
   (úspěch, chyba uprostřed, kolize, poškození, náhrada, rozdílné schopnosti,
-  selhání rename při instalaci s obnovou cíle, selhání smazání zdroje, přenos na sebe). ADR-047.
+  selhání rename při instalaci s obnovou cíle, selhání smazání zdroje, přenos na sebe; E6-T06 přidal 3 testy průběhu/zrušení, celkem 13). ADR-047.
 - **E6-T06** — Průběh a přenosy na pozadí (128, 129): **DONE** (2026-12-22).
   `crates/fs-remote/src/transfer.rs` přidává `transfer_entry_with_progress`,
   `TransferPhase`, `TransferProgress` (celkový i přenesený počet souborů a
@@ -316,18 +318,40 @@
   event-loop helperů a 1 render test. Fronta přenosů zůstává etapě 7;
   uživatelské napojení vzdálených připojení do TUI není součástí etapy 6.
   ADR-048.
+- **E6-T07** — Akceptační scénáře, dokumentace a regrese etapy 6: **DONE**
+  (2026-12-23). Do `crates/fs-remote/src/ftp/tests.rs` přibyly 2 offline
+  akceptační testy scénáře 6 (`scenario_6_plain_ftp_*` a
+  `scenario_6_ftps_*`): dvě loopback instance, přenos oběma směry,
+  kooperativní zrušení před instalací a simulované selhání `STOR`; původní
+  cílový soubor zůstane beze změny a po sobě nezůstanou dočasná jména.
+  `crates/fs-remote/tests/sftp_integration.rs` je rozdělený na klíčový
+  a ssh-agentový `#[ignore]` roundtrip (oba směry, kolize bez `replace`
+  zachová cíl). `docs/security.md` dokumentuje profily, klíčenku, ověřování
+  certifikátů/host keys, schopnosti, společné tabulky volitelných síťových
+  testů (příkazy a proměnné prostředí), matici ověření scénáře 6, stav
+  prostředí a známá omezení; `docs/architecture.md` přidává tabulku
+  schopností backendů, `README.md` a `tests/fixtures/README.md` jsou
+  aktualizované. Žádné reálné servery ani tajné údaje v repozitáři.
+  V prostředí chybí `sshd`, `smbd`/`smbclient`/`smbpasswd` a izolovaná
+  Secret Service, takže live SFTP/SMB/keyring testy neběžely (FTP/FTPS
+  scénář 6 je plně pokrytý offline loopback serverem). Známá omezení
+  etapy 6: chybějící uživatelské napojení vzdálených připojení do TUI,
+  jen explicitní FTPS, SFTP/SMB bez atomického rename/chmod/chown/symlinků/
+  resume, průběh po souborech (ne bajtových blocích), fronta a resume až
+  etapa 7. ADR-049.
 
 ### Etapy 7–9 (TODO)
 
 - Nezačato. Chybí fronty a synchronizace (etapa 7), úplné vynucení
   read-only (198), Linux integrace (etapa 8), stabilizace (etapa 9),
-  výkonové ověření a finální dokumentace. V etapě 6 zbývá E6-T07
-  (akceptace/dokumentace a regrese).
+  výkonové ověření a finální dokumentace. Etapa 6 je hotová s dokumentovanými
+  omezeními; etapa 7 čeká na schválení uživatelem.
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; E6-T06 je dokončen a dalším krokem je
-  E6-T07 (akceptace, dokumentace a regrese etapy 6) v rámci schválené etapy 6.
+- Žádný úkol není rozpracovaný; etapa 6 (E6-T01 až E6-T07) je uzavřená.
+  Dalším krokem je po výslovném schválení uživatele etapa 7 (E7-T01); bez
+  schválení se do etapy 7 nezačíná.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -337,14 +361,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-22, po dokončení E6-T06 (průběh a přenosy na pozadí).
+bez `rustup`). Datum: 2026-12-23, po dokončení E6-T07 a uzavření etapy 6.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 896 testů, 0 selhalo** (6 ignorovaných: 4 síťové integrační 2 FTP + 1 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `fs-remote` 104 unit testů (4 common + 13 FTP + 26 SFTP + 37 SMB + 13 transfer + 11 keyring/profile) + integrační testy: 1 prošlý (`keyring_integration`) a 6 ignorovaných (2 FTP, 1 SFTP, 1 SMB, 2 keyring); `tui` 404 unit testů. |
+| `cargo test --workspace` | **Prošlo: 898 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `fs-remote` 106 unit testů (4 common + 15 FTP + 26 SFTP + 37 SMB + 13 transfer + 11 keyring/profile) + integrační testy: 1 prošlý (`keyring_integration`) a 7 ignorovaných (2 FTP, 2 SFTP, 1 SMB, 2 keyring); `tui` 404 unit testů. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -380,24 +404,27 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   čtení/extraktu vrátí typovanou chybu s cestou) — jde o známé omezení,
   ne o falešně označenou hotovou funkci; úplné vynucení read-only pro
   všechny zápisy patří do etapy 7 (198).
-- **Etapa 6:** `IN_PROGRESS` — E6-T01 (FTP/FTPS, 13 offline testů + 2
-  `#[ignore]` integrační), E6-T02 (SFTP, 26 offline testů + 1 `#[ignore]`
-  integrační), E6-T03 (SMB, 37 offline testů + 1 `#[ignore]` integrační),
-  E6-T04 (profily/klíčenka, fake klient + izolovaný test bez D-Bus),
-  E6-T05 (přenosy mezi servery, 13 offline testů s fake backendy) a
-  E6-T06 (průběh a worker na pozadí v `rcommander-fs-remote`/
-  `rcommander-tui`) jsou hotové a otestované. Akceptace a dokumentace
-  (E6-T07) zatím nejsou hotové; uživatelské napojení vzdálených připojení do
-  TUI chybí. Implicitní
-  FTPS není podporován (jen explicitní `AUTH TLS`); SMB používá jen
-  pojmenované účty, nepoužívá DFS ani automatický reconnect a nevynucuje
-  šifrování (podepisování pojmenovaných účtů je vždy aktivní). Síťové
-  integrační testy vyžadují izolovaný lokální server (`sshd` ani
-  `smbd`/`smbclient` nejsou v prostředí nainstalované, takže SFTP a SMB
-  integrační testy nebyly spuštěny) a jsou ve výchozím stavu vypnuté.
-  SFTP nepodporuje `chmod`/`chown`/symlinky/hardlinky/resume (vrací
-  `Unsupported`), `rename` není deklarován jako atomický; totéž platí pro
-  SMB.
+- **Etapa 6:** `DONE s omezeními` — E6-T01 (FTP/FTPS, 15 offline testů +
+  2 `#[ignore]` integrační), E6-T02 (SFTP, 26 offline testů + 2 `#[ignore]`
+  integrační pro klíč a ssh-agent), E6-T03 (SMB, 37 offline testů +
+  1 `#[ignore]` integrační), E6-T04 (profily/klíčenka, fake klient +
+  izolovaný test bez D-Bus + 1 skutečný roundtrip `#[ignore]`), E6-T05
+  (přenosy mezi servery, 13 offline testů s fake backendy), E6-T06 (průběh
+  a worker na pozadí v `rcommander-fs-remote`/`rcommander-tui`) a E6-T07
+  (scénář 6 offline, dokumentace, regrese; ADR-049) jsou hotové a
+  otestované. Známá omezení: uživatelské napojení vzdálených připojení do
+  TUI chybí (backendy, profily a worker jsou v knihovně); jen explicitní
+  FTPS (`AUTH TLS`), implicitní není podporován; SMB používá jen pojmenované
+  účty, nepoužívá DFS ani automatický reconnect a nevynucuje šifrování
+  (podepisování je aktivní vždy); SFTP i SMB nedeklarují `atomic_rename`,
+  `chmod`, `chown`, `symlink`, `hardlink`, `resume` (vrací `Unsupported`);
+  průběh přenosu je po fázích a dokončených souborech, ne po bajtových
+  blocích. Live síťové testy (FTP/FTPS, SFTP klíč/agent, SMB) a skutečný
+  keyring roundtrip vyžadují izolovaný lokální server/klíčenku; `sshd`,
+  `smbd`/`smbclient`/`smbpasswd` ani izolovaná Secret Service v prostředí
+  nejsou dostupné, takže tyto `#[ignore]` testy neběžely (FTP/FTPS scénář 6
+  je pokrytý offline loopback serverem). Postup a proměnné prostředí jsou
+  v `docs/security.md`.
 - **Etapy 7–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
@@ -475,8 +502,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Pokračovat **E6-T07 — Akceptační scénáře, dokumentace a regrese etapy 6**:
-  ověřit scénář 6, zdokumentovat profily/klíčenku, ověřování certifikátů a
-  host keys, schopnosti backendů, volitelné síťové integrační testy a známá
-  omezení (včetně chybějícího TUI napojení vzdálených připojení); poté se
-  zastavit a vyžádat schválení etapy 7.
+- Etapa 6 je uzavřená (E6-T01 až E6-T07 hotové, povinné kontroly a release
+  build prošly). **Zastavit se a vyžádat schválení etapy 7.**
+- Po schválení začít **E7-T01 — Model fronty operací a stavy** (fronta
+  `Queued -> Running -> Completed/Failed/Cancelled`, `Paused -> Running`,
+  mimo render smyčku, výsledky kanálem, testy pořadí/souběhu/zrušení/chyby
+  a responzivity UI).

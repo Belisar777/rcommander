@@ -1038,7 +1038,7 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   `README.md` a `config.example.toml`. Všechny povinné kontroly prošly
   (773 testů, 0 selhalo; release build bez varování).
 
-## Etapa 6 — Vzdálené systémy (IN_PROGRESS)
+## Etapa 6 — Vzdálené systémy (DONE s omezeními)
 
 Funkční rozsah: 108–110, 112–113, 120–124, 128–129 (`SPEC.md` §3.6 a §8).
 Funkce 111 (SCP), 114–119 jsou **Neimplementovat**. Fronta přenosů 125–126
@@ -1180,7 +1180,10 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   kolize bez náhrady, chyba uprostřed stromu, poškozená kopie, potvrzená
   náhrada, rozdílné schopnosti, selhání rename při instalaci s obnovou cíle,
   selhání smazání zdroje, přenos na sebe). E6-T06 přidal 3 testy průběhu
-  a zrušení (celkem 13). ADR-047.
+  a zrušení (celkem 13). E6-T07 přidal 2 offline akceptační testy scénáře 6
+  proti dvěma loopback FTP/FTPS serverům (oba směry, zrušení před instalací
+  a selhání `STOR` se zachováním původního cíle, celkem 15 FTP/FTPS testů).
+  ADR-047.
 
 ### E6-T06 — Průběh a přenosy na pozadí
 
@@ -1221,7 +1224,25 @@ repozitáře; TLS certifikáty a SSH host keys se ověřují.
   - žádné reálné servery ani tajné údaje v repozitáři;
   - všechny povinné offline kontroly projdou; síťové testy jsou oddělené
     a popsané (včetně podmínek prostředí, pokud nejsou dostupné).
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-23) — scénář 6 je offline ověřen dvěma novými
+  testy `scenario_6_plain_ftp_transfers_both_ways_and_preserves_target_on_interruption`
+  a `scenario_6_ftps_transfers_both_ways_and_preserves_target_on_interruption`
+  v `crates/fs-remote/src/ftp/tests.rs` (dvě loopback instance, přenos oběma
+  směry, kooperativní zrušení před instalací a simulované selhání `STOR`;
+  původní cílový soubor zůstane beze změny a nezůstanou dočasná data).
+  `crates/fs-remote/tests/sftp_integration.rs` je rozdělený na klíčový
+  a ssh-agentový `#[ignore]` roundtrip (oba směry, kolize bez replace
+  zachová cíl); FTP/FTPS, SFTP, SMB a keyring volitelné testy jsou oddělené
+  a dokumentované včetně příkazů a proměnných prostředí. `docs/security.md`
+  obsahuje matici ověření scénáře 6, stav prostředí a známá omezení;
+  `docs/architecture.md` tabulku schopností backendů; `README.md` a
+  `tests/fixtures/README.md` byly aktualizované. Žádné reálné servery,
+  klíče ani tajné údaje v repozitáři nejsou. Offline kontroly prošly
+  (898 testů, 0 selhalo, 7 ignorovaných: 2 FTP, 2 SFTP, 1 SMB, 2 klíčenka);
+  `sshd`, `smbd`/`smbclient`/`smbpasswd` a izolovaná Secret Service v
+  prostředí chybí, takže live SFTP/SMB/keyring testy neběžely. Známá
+  omezení: chybí uživatelské napojení vzdálených připojení do TUI, jen
+  explicitní FTPS, průběh po souborech a fronta/resume až v etapě 7. ADR-049.
 
 ## Etapa 7 — Fronty a synchronizace (TODO)
 
