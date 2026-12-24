@@ -69,8 +69,8 @@ pub mod virtual_panel;
 pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, ConnectionRequest, CopyRequest, CreateRequest,
     DeleteRequest, FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind,
-    OpenRequest, PanelConnection, PermissionChange, PermissionRequest, RenameRequest,
-    ShellOptions, TransferDisplay, UndoOutcome, connection_label,
+    OpenRequest, PanelConnection, PermissionChange, PermissionRequest, RenameRequest, ShellOptions,
+    TransferDisplay, UndoOutcome, connection_label,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
@@ -91,12 +91,10 @@ pub use input::{
 pub use link_dialog::{LinkDialog, LinkField, LinkKind};
 pub use palette::{CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
-pub use remote::{
-    BackendRouter, PanelBackends, ProfileConnector, SystemProfileConnector,
-};
 pub use permission_dialog::{
     OwnerField, PermissionDialog, PermissionKind, mode_label, symbolic_permissions,
 };
+pub use remote::{BackendRouter, PanelBackends, ProfileConnector, SystemProfileConnector};
 pub use rename_dialog::RenameDialog;
 pub use search_dialog::{
     SearchDialog, SearchDialogAction, SearchField, SearchMode, external_tools, parse_size_filter,
@@ -571,7 +569,11 @@ fn poll_connection(
     };
     match result {
         Ok(connected) => {
-            backends.connect(active.request.panel, &active.request.profile.name, connected);
+            backends.connect(
+                active.request.panel,
+                &active.request.profile.name,
+                connected,
+            );
             app.finish_connection(&active.request, Ok(()));
         }
         Err(message) => app.finish_connection(&active.request, Err(message)),
@@ -2239,5 +2241,770 @@ mod tests {
             "notice: {:?}",
             app.notice()
         );
+    }
+
+    use rcommander_config::{Action, Config, ConnectionProfile};
+    use rcommander_core::backend::Capabilities;
+
+    type ConnectFn = Box<
+        dyn Fn(&ConnectionProfile) -> std::result::Result<Arc<dyn FileBackend>, String>
+            + Send
+            + Sync,
+    >;
+    type ConnectResult = std::result::Result<Arc<dyn FileBackend>, String>;
+
+    struct FakeConnector {
+        connect: ConnectFn,
+        calls: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl FakeConnector {
+        fn new<F>(connect: F) -> Self
+        where
+            F: Fn(&ConnectionProfile) -> ConnectResult + Send + Sync + 'static,
+        {
+            Self {
+                connect: Box::new(connect),
+                calls: Arc::new(std::sync::Mutex::new(Vec::new())),
+            }
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().expect("connect calls").clone()
+        }
+    }
+
+    impl ProfileConnector for FakeConnector {
+        fn connect(&self, profile: &ConnectionProfile) -> ConnectResult {
+            self.calls
+                .lock()
+                .expect("connect calls")
+                .push(profile.name.clone());
+            (self.connect)(profile)
+        }
+    }
+
+    fn app_with_config(config: Config) -> App {
+        let keymap = config.keymap().expect("valid keymap");
+        App::with_options(ShellOptions {
+            keymap,
+            config,
+            ..ShellOptions::default()
+        })
+    }
+
+    fn test_config() -> (Config, ConnectionProfile) {
+        let config = Config::from_toml_str(
+            r#"
+[connections]
+profiles = [
+  { name = "lab-ftp", kind = "ftp", host = "ftp.example.test", username = "alice" },
+]
+"#,
+        )
+        .expect("valid single-profile configuration");
+        let profile = config.connections.profiles[0].clone();
+        (config, profile)
+    }
+
+    fn wait_for_connection(
+        app: &mut App,
+        backends: &mut PanelBackends,
+        pending: &mut Option<PendingConnection>,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while pending.is_some() {
+            poll_connection(app, backends, pending);
+            if pending.is_none() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "connection did not finish in time"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn drive_transfer(app: &mut App, handle: &mut Option<TransferHandle>) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while handle.is_some() {
+            poll_transfer_updates(app, handle);
+            if handle.is_none() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "transfer did not finish in time"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn select_panel_entry(app: &mut App, panel: PanelId, name: &str) {
+        let index = app
+            .panel(panel)
+            .visible_entries(true)
+            .iter()
+            .position(|entry| entry.name == name)
+            .unwrap_or_else(|| panic!("entry {name} not listed in {panel:?}"));
+        app.panel_mut(panel).set_cursor(index, true);
+    }
+
+    fn attach_remote(
+        app: &mut App,
+        backends: &mut PanelBackends,
+        panel: PanelId,
+        profile: &ConnectionProfile,
+        backend: Arc<dyn FileBackend>,
+    ) {
+        app.set_active_panel(panel);
+        backends.connect(panel, &profile.name, backend);
+        let request = ConnectionRequest {
+            panel,
+            profile: profile.clone(),
+        };
+        app.finish_connection(&request, Ok(()));
+        load_pending_listings(app, &*backends);
+    }
+
+    #[test]
+    fn profiles_open_from_action_and_palette_then_async_connection_routes_remote_listings() {
+        let local = tempfile::tempdir().expect("local root");
+        let remote = tempfile::tempdir().expect("remote root");
+        std::fs::write(local.path().join("local.txt"), b"local").expect("local file");
+        std::fs::write(remote.path().join("readme.txt"), b"remote readme").expect("remote file");
+        std::fs::create_dir(remote.path().join("incoming")).expect("remote dir");
+        std::fs::write(remote.path().join("incoming/hello.txt"), b"hello")
+            .expect("remote nested file");
+
+        let config = Config::from_toml_str(
+            r#"
+[connections]
+profiles = [
+  { name = "lab-ftp", kind = "ftp", host = "ftp.example.test", username = "alice" },
+  { name = "lab-sftp", kind = "sftp", host = "sftp.example.test", username = "alice", auth = "agent" },
+]
+"#,
+        )
+        .expect("valid two-profile configuration");
+        assert_eq!(config.connections.profiles.len(), 2);
+
+        let remote_root = remote.path().to_path_buf();
+        let fake = Arc::new(FakeConnector::new(move |_| {
+            Ok(Arc::new(remote::FakeRemoteBackend::new(&remote_root)) as Arc<dyn FileBackend>)
+        }));
+        let connector: Arc<dyn ProfileConnector> = Arc::clone(&fake) as Arc<dyn ProfileConnector>;
+
+        let mut app = app_with_config(config);
+        app.start_both(local.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+
+        app.handle_action(Action::ShowConnections);
+        assert!(app.connections_open());
+        assert_eq!(app.connections_cursor(), 0);
+        app.handle_action(Action::MoveDown);
+        assert_eq!(app.connections_cursor(), 1);
+        app.handle_action(Action::MoveUp);
+        assert_eq!(app.connections_cursor(), 0);
+        app.handle_action(Action::Cancel);
+        assert!(!app.connections_open());
+
+        app.handle_action(Action::CommandPalette);
+        assert!(app.palette_open());
+        for character in "remote connections".chars() {
+            assert!(app.handle_palette_input(PaletteInput::Char(character)));
+        }
+        assert_eq!(
+            app.palette()
+                .and_then(CommandPalette::selected)
+                .map(|item| item.action),
+            Some(Action::ShowConnections)
+        );
+        app.handle_palette_input(PaletteInput::Confirm);
+        assert!(app.connections_open());
+
+        app.handle_action(Action::MoveDown);
+        app.handle_action(Action::Open);
+        assert!(!app.connections_open());
+
+        let mut pending = None;
+        run_pending_connection(&mut app, &mut backends, &connector, &mut pending);
+        assert!(pending.is_some());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Connecting to profile 'lab-sftp'")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(
+            app.panel_connection(PanelId::Left).is_none(),
+            "connection must be applied only after the worker result is polled"
+        );
+
+        wait_for_connection(&mut app, &mut backends, &mut pending);
+        let connection = app
+            .panel_connection(PanelId::Left)
+            .expect("connected remote panel");
+        assert_eq!(connection.profile_name, "lab-sftp");
+        assert!(
+            connection
+                .label
+                .contains("alice@sftp.example.test:22 (sftp)")
+        );
+        assert!(!connection.label.contains("password"));
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(std::path::Path::new("/"))
+        );
+        assert_eq!(backends.profile(PanelId::Left), Some("lab-sftp"));
+        assert_eq!(backends.profile(PanelId::Right), None);
+        assert_eq!(fake.calls(), vec!["lab-sftp".to_owned()]);
+
+        load_pending_listings(&mut app, &backends);
+        assert!(
+            app.panel(PanelId::Left)
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "readme.txt")
+        );
+        assert!(
+            app.panel(PanelId::Left)
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "incoming" && entry.is_directory())
+        );
+        assert!(
+            app.panel(PanelId::Right)
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "local.txt")
+        );
+
+        select_panel_entry(&mut app, PanelId::Left, "incoming");
+        app.handle_action(Action::Open);
+        load_pending_listings(&mut app, &backends);
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(std::path::Path::new("/incoming"))
+        );
+        assert!(
+            app.panel(PanelId::Left)
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "hello.txt")
+        );
+    }
+
+    #[test]
+    fn connection_failure_keeps_local_panel_and_missing_profiles_are_reported_safely() {
+        let local = tempfile::tempdir().expect("local root");
+        std::fs::write(local.path().join("local.txt"), b"local").expect("local file");
+        let (config, _) = test_config();
+
+        let fake = Arc::new(FakeConnector::new(|profile| {
+            Err(format!(
+                "Keyring Secret Service is unavailable for profile '{}'",
+                profile.name
+            ))
+        }));
+        let connector: Arc<dyn ProfileConnector> = Arc::clone(&fake) as Arc<dyn ProfileConnector>;
+
+        let mut app = app_with_config(config);
+        app.start_both(local.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        load_pending_listings(&mut app, &backends);
+
+        app.handle_action(Action::ShowConnections);
+        app.handle_action(Action::Open);
+        let mut pending = None;
+        run_pending_connection(&mut app, &mut backends, &connector, &mut pending);
+        wait_for_connection(&mut app, &mut backends, &mut pending);
+
+        assert!(app.panel_connection(PanelId::Left).is_none());
+        assert_eq!(
+            app.panel(PanelId::Left).current_directory(),
+            Some(local.path())
+        );
+        assert!(
+            app.panel(PanelId::Left)
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "local.txt")
+        );
+        assert_eq!(backends.profile(PanelId::Left), None);
+        let notice = app.notice().expect("failure notice");
+        assert!(
+            notice.contains("Cannot connect to profile 'lab-ftp'"),
+            "notice: {notice}"
+        );
+        assert!(notice.contains("Secret Service"), "notice: {notice}");
+        assert!(
+            !notice.contains("alice"),
+            "notice must not expose account: {notice}"
+        );
+        assert_eq!(fake.calls(), vec!["lab-ftp".to_owned()]);
+        assert!(!app.is_quitting());
+
+        let mut empty = App::new();
+        empty.handle_action(Action::ShowConnections);
+        assert!(!empty.connections_open());
+        assert!(
+            empty
+                .notice()
+                .is_some_and(|text| text.contains("No connection profiles configured.")),
+            "notice: {:?}",
+            empty.notice()
+        );
+    }
+
+    #[test]
+    fn remote_panel_restricts_local_actions_and_honors_backend_capabilities() {
+        let local = tempfile::tempdir().expect("local root");
+        let remote = tempfile::tempdir().expect("remote root");
+        std::fs::write(remote.path().join("readme.txt"), b"remote readme").expect("remote file");
+        let (config, profile) = test_config();
+
+        let mut app = app_with_config(config);
+        app.start_both(local.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        let backend: Arc<dyn FileBackend> = Arc::new(remote::FakeRemoteBackend::new(remote.path()));
+        attach_remote(&mut app, &mut backends, PanelId::Left, &profile, backend);
+        select_panel_entry(&mut app, PanelId::Left, "readme.txt");
+
+        app.handle_action(Action::Open);
+        assert!(app.take_open_request().is_none());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Remote files cannot be opened"))
+        );
+
+        app.handle_action(Action::Edit);
+        assert!(app.take_open_request().is_none());
+        assert!(app.notice().is_some_and(|notice| {
+            notice.contains("Remote files cannot be opened in a local editor")
+        }));
+
+        app.handle_action(Action::Run);
+        assert!(!app.run_confirm_open());
+        assert!(app.take_open_request().is_none());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Remote files cannot be run"))
+        );
+
+        app.handle_action(Action::QuickPreview);
+        assert!(!app.quick_preview_open());
+        assert!(app.notice().is_some_and(|notice| {
+            notice.contains("Quick preview is only available on local panels")
+        }));
+
+        app.handle_action(Action::Search);
+        assert!(!app.search_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Search is only available on local panels"))
+        );
+
+        app.handle_action(Action::CreateArchive);
+        assert!(app.take_archive_request().is_none());
+        assert!(app.notice().is_some_and(|notice| {
+            notice.contains("Archive creation is only available on local panels")
+        }));
+
+        app.handle_action(Action::Chmod);
+        assert!(app.permission_dialog_open());
+        for character in "0644".chars() {
+            app.handle_permission_input(PermissionInput::Char(character));
+        }
+        app.handle_permission_input(PermissionInput::Confirm);
+        run_pending_permission(&mut app, &backends);
+        let error = app
+            .permission_dialog()
+            .and_then(PermissionDialog::error)
+            .expect("permission refusal")
+            .to_owned();
+        assert!(error.contains("not supported"), "error: {error}");
+        assert!(
+            error.contains("changing permissions on this backend"),
+            "error: {error}"
+        );
+        assert!(error.contains("/readme.txt"), "error: {error}");
+        app.handle_action(Action::Cancel);
+        assert!(!app.permission_dialog_open());
+
+        app.handle_action(Action::Symlink);
+        assert!(app.link_dialog_open());
+        for character in "readme.txt".chars() {
+            app.handle_link_input(LinkInput::Char(character));
+        }
+        app.handle_link_input(LinkInput::NextField);
+        for character in "new-link".chars() {
+            app.handle_link_input(LinkInput::Char(character));
+        }
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backends);
+        let error = app
+            .link_dialog()
+            .and_then(LinkDialog::error)
+            .expect("symlink refusal")
+            .to_owned();
+        assert!(error.contains("not supported"), "error: {error}");
+        assert!(
+            error.contains("creating symbolic links on this backend"),
+            "error: {error}"
+        );
+        assert!(!remote.path().join("new-link").exists());
+        app.handle_action(Action::Cancel);
+        assert!(!app.link_dialog_open());
+
+        let supported: Arc<dyn FileBackend> = Arc::new(
+            remote::FakeRemoteBackend::new(remote.path()).with_capabilities(Capabilities {
+                symlink: true,
+                ..Capabilities::default()
+            }),
+        );
+        backends.connect(PanelId::Left, &profile.name, supported);
+        app.handle_action(Action::Symlink);
+        for character in "readme.txt".chars() {
+            app.handle_link_input(LinkInput::Char(character));
+        }
+        app.handle_link_input(LinkInput::NextField);
+        for character in "new-link".chars() {
+            app.handle_link_input(LinkInput::Char(character));
+        }
+        app.handle_link_input(LinkInput::Confirm);
+        run_pending_link(&mut app, &backends);
+        assert!(!app.link_dialog_open());
+        assert!(
+            app.notice().is_some_and(
+                |notice| notice.contains("Created symbolic link /new-link -> readme.txt")
+            ),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(std::fs::symlink_metadata(remote.path().join("new-link")).is_ok());
+    }
+
+    #[test]
+    fn copy_to_other_panel_from_palette_uses_background_worker_and_reports_progress() {
+        let local = tempfile::tempdir().expect("local root");
+        let remote = tempfile::tempdir().expect("remote root");
+        std::fs::write(local.path().join("source.txt"), b"palette copy bytes")
+            .expect("source file");
+        let (config, profile) = test_config();
+
+        let mut app = app_with_config(config);
+        app.start_both(local.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        load_pending_listings(&mut app, &backends);
+        let backend: Arc<dyn FileBackend> = Arc::new(remote::FakeRemoteBackend::new(remote.path()));
+        attach_remote(&mut app, &mut backends, PanelId::Right, &profile, backend);
+        app.set_active_panel(PanelId::Left);
+        select_panel_entry(&mut app, PanelId::Left, "source.txt");
+
+        app.handle_action(Action::CommandPalette);
+        for character in "copy to other panel".chars() {
+            assert!(app.handle_palette_input(PaletteInput::Char(character)));
+        }
+        assert_eq!(
+            app.palette()
+                .and_then(CommandPalette::selected)
+                .map(|item| item.action),
+            Some(Action::CopyToOtherPanel)
+        );
+        app.handle_palette_input(PaletteInput::Confirm);
+
+        run_pending_copy_to_other(&mut app, &backends);
+        let mut handle = None;
+        run_pending_transfer(&mut app, &mut handle);
+        assert!(handle.is_some());
+        assert!(app.transfer().is_some_and(TransferDisplay::is_running));
+        assert!(
+            app.transfer()
+                .is_some_and(|display| display.label().contains("copy source.txt -> lab-ftp")),
+            "label: {:?}",
+            app.transfer().map(TransferDisplay::label)
+        );
+
+        drive_transfer(&mut app, &mut handle);
+        assert!(handle.is_none());
+        assert_eq!(
+            std::fs::read(remote.path().join("source.txt")).expect("remote copy"),
+            b"palette copy bytes"
+        );
+        assert_eq!(
+            std::fs::read(local.path().join("source.txt")).expect("local source kept"),
+            b"palette copy bytes"
+        );
+        let display = app.transfer().expect("transfer display");
+        assert!(matches!(
+            display.outcome(),
+            Some(TransferOutcome::Completed(_))
+        ));
+        assert_eq!(display.progress().total_bytes, 18);
+        assert_eq!(display.progress().transferred_bytes, 18);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("completed")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn cancel_transfer_action_preserves_source_and_leaves_ui_responsive() {
+        let local = tempfile::tempdir().expect("local root");
+        let remote = tempfile::tempdir().expect("remote root");
+        std::fs::write(remote.path().join("payload.bin"), vec![7_u8; 4096])
+            .expect("remote payload");
+        let (config, profile) = test_config();
+
+        let mut app = app_with_config(config);
+        app.start_both(local.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        load_pending_listings(&mut app, &backends);
+        let gate = remote::ReadGate::new();
+        let backend: Arc<dyn FileBackend> =
+            Arc::new(remote::FakeRemoteBackend::new(remote.path()).with_read_gate(gate.clone()));
+        attach_remote(&mut app, &mut backends, PanelId::Left, &profile, backend);
+        select_panel_entry(&mut app, PanelId::Left, "payload.bin");
+
+        app.handle_action(Action::CopyToOtherPanel);
+        run_pending_copy_to_other(&mut app, &backends);
+        let mut handle = None;
+        run_pending_transfer(&mut app, &mut handle);
+        assert!(handle.is_some());
+        assert!(
+            gate.wait_until_entered(),
+            "the worker never reached the gated source read"
+        );
+
+        app.handle_action(Action::CommandPalette);
+        assert!(app.palette_open());
+        app.handle_action(Action::Cancel);
+        assert!(!app.palette_open());
+        poll_transfer_updates(&mut app, &mut handle);
+        assert!(handle.is_some());
+        assert!(app.transfer().is_some_and(TransferDisplay::is_running));
+        assert!(!local.path().join("payload.bin").exists());
+
+        app.handle_action(Action::CancelTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Cancelling transfer")),
+            "notice: {:?}",
+            app.notice()
+        );
+        poll_transfer_cancel(&mut app, &mut handle);
+        assert!(handle.as_ref().is_some_and(TransferHandle::is_cancelled));
+        gate.release();
+        drive_transfer(&mut app, &mut handle);
+
+        assert!(matches!(
+            app.transfer().and_then(TransferDisplay::outcome),
+            Some(TransferOutcome::Cancelled)
+        ));
+        assert!(
+            app.notice().is_some_and(
+                |notice| notice.contains("cancelled; source and previous target are unchanged")
+            ),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            std::fs::read(remote.path().join("payload.bin")).expect("source kept"),
+            vec![7_u8; 4096]
+        );
+        assert!(!local.path().join("payload.bin").exists());
+        assert_eq!(
+            std::fs::read_dir(local.path())
+                .expect("destination listing")
+                .count(),
+            0,
+            "staging and temporary files must be cleaned up"
+        );
+    }
+
+    #[test]
+    fn cross_backend_move_succeeds_through_worker_and_failure_preserves_both_sides() {
+        let local_ok = tempfile::tempdir().expect("local destination");
+        let remote_ok = tempfile::tempdir().expect("remote source");
+        std::fs::write(remote_ok.path().join("move-me.txt"), b"moving data").expect("remote file");
+        let (config, profile) = test_config();
+
+        let mut app = app_with_config(config.clone());
+        app.start_both(local_ok.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        load_pending_listings(&mut app, &backends);
+        let backend: Arc<dyn FileBackend> =
+            Arc::new(remote::FakeRemoteBackend::new(remote_ok.path()));
+        attach_remote(&mut app, &mut backends, PanelId::Left, &profile, backend);
+        app.set_active_panel(PanelId::Left);
+        select_panel_entry(&mut app, PanelId::Left, "move-me.txt");
+
+        app.handle_action(Action::Move);
+        run_pending_move(&mut app, &backends);
+        let mut handle = None;
+        run_pending_transfer(&mut app, &mut handle);
+        assert!(handle.is_some());
+        assert!(
+            app.transfer()
+                .is_some_and(|display| display.label().contains("move move-me.txt -> local")),
+            "label: {:?}",
+            app.transfer().map(TransferDisplay::label)
+        );
+        drive_transfer(&mut app, &mut handle);
+        assert!(matches!(
+            app.transfer().and_then(TransferDisplay::outcome),
+            Some(TransferOutcome::Completed(report)) if report.source_removed
+        ));
+        assert_eq!(
+            std::fs::read(local_ok.path().join("move-me.txt")).expect("destination file"),
+            b"moving data"
+        );
+        assert!(!remote_ok.path().join("move-me.txt").exists());
+
+        let local_fail = tempfile::tempdir().expect("local destination with target");
+        let remote_fail = tempfile::tempdir().expect("failing remote source");
+        std::fs::write(local_fail.path().join("payload.bin"), b"old target")
+            .expect("existing target");
+        std::fs::write(remote_fail.path().join("payload.bin"), b"new content")
+            .expect("remote source");
+        let mut failing = app_with_config(config);
+        failing.start_both(local_fail.path());
+        let mut failing_backends =
+            PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        load_pending_listings(&mut failing, &failing_backends);
+        let failing_backend: Arc<dyn FileBackend> =
+            Arc::new(remote::FakeRemoteBackend::new(remote_fail.path()).with_read_failure());
+        attach_remote(
+            &mut failing,
+            &mut failing_backends,
+            PanelId::Left,
+            &profile,
+            failing_backend,
+        );
+        failing.set_active_panel(PanelId::Left);
+        select_panel_entry(&mut failing, PanelId::Left, "payload.bin");
+
+        failing.handle_action(Action::Move);
+        run_pending_move(&mut failing, &failing_backends);
+        let mut failing_handle = None;
+        run_pending_transfer(&mut failing, &mut failing_handle);
+        assert!(failing_handle.is_some());
+        drive_transfer(&mut failing, &mut failing_handle);
+        assert!(matches!(
+            failing.transfer().and_then(TransferDisplay::outcome),
+            Some(TransferOutcome::Failed(message)) if message.contains("already exists")
+        ));
+        assert_eq!(
+            std::fs::read(local_fail.path().join("payload.bin")).expect("old target kept"),
+            b"old target"
+        );
+        assert_eq!(
+            std::fs::read(remote_fail.path().join("payload.bin")).expect("source kept"),
+            b"new content"
+        );
+
+        // A read failure after the target collision is removed preserves the
+        // source and leaves no partial target or staging entry behind.
+        std::fs::remove_file(local_fail.path().join("payload.bin")).expect("remove target");
+        failing.handle_action(Action::Move);
+        run_pending_move(&mut failing, &failing_backends);
+        let mut retry_handle = None;
+        run_pending_transfer(&mut failing, &mut retry_handle);
+        assert!(retry_handle.is_some());
+        drive_transfer(&mut failing, &mut retry_handle);
+        assert!(matches!(
+            failing.transfer().and_then(TransferDisplay::outcome),
+            Some(TransferOutcome::Failed(message)) if message.contains("simulated denial")
+        ));
+        assert_eq!(
+            std::fs::read(remote_fail.path().join("payload.bin")).expect("source kept"),
+            b"new content"
+        );
+        assert_eq!(
+            std::fs::read_dir(local_fail.path())
+                .expect("destination listing")
+                .count(),
+            0,
+            "failed transfer must clean staging files"
+        );
+    }
+
+    #[test]
+    fn remote_to_remote_copy_uses_two_profile_backends_and_background_worker() {
+        let local = tempfile::tempdir().expect("local root");
+        let source_root = tempfile::tempdir().expect("source remote root");
+        let target_root = tempfile::tempdir().expect("target remote root");
+        std::fs::write(source_root.path().join("shared.txt"), b"across servers")
+            .expect("source remote file");
+        let config = Config::from_toml_str(
+            r#"
+[connections]
+profiles = [
+  { name = "lab-a", kind = "ftp", host = "a.example.test", username = "alice" },
+  { name = "lab-b", kind = "ftp", host = "b.example.test", username = "alice" },
+]
+"#,
+        )
+        .expect("two profiles");
+        let profile_a = config.connections.profiles[0].clone();
+        let profile_b = config.connections.profiles[1].clone();
+
+        let mut app = app_with_config(config);
+        app.start_both(local.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        load_pending_listings(&mut app, &backends);
+        let backend_a: Arc<dyn FileBackend> =
+            Arc::new(remote::FakeRemoteBackend::new(source_root.path()));
+        let backend_b: Arc<dyn FileBackend> =
+            Arc::new(remote::FakeRemoteBackend::new(target_root.path()));
+        attach_remote(
+            &mut app,
+            &mut backends,
+            PanelId::Left,
+            &profile_a,
+            backend_a,
+        );
+        attach_remote(
+            &mut app,
+            &mut backends,
+            PanelId::Right,
+            &profile_b,
+            backend_b,
+        );
+        app.set_active_panel(PanelId::Left);
+        select_panel_entry(&mut app, PanelId::Left, "shared.txt");
+
+        app.handle_action(Action::CopyToOtherPanel);
+        run_pending_copy_to_other(&mut app, &backends);
+        let mut handle = None;
+        run_pending_transfer(&mut app, &mut handle);
+        assert!(handle.is_some());
+        assert!(
+            app.transfer()
+                .is_some_and(|display| display.label().contains("copy shared.txt -> lab-b")),
+            "label: {:?}",
+            app.transfer().map(TransferDisplay::label)
+        );
+        drive_transfer(&mut app, &mut handle);
+
+        assert!(matches!(
+            app.transfer().and_then(TransferDisplay::outcome),
+            Some(TransferOutcome::Completed(_))
+        ));
+        assert_eq!(
+            std::fs::read(target_root.path().join("shared.txt")).expect("remote copy"),
+            b"across servers"
+        );
+        assert_eq!(
+            std::fs::read(source_root.path().join("shared.txt")).expect("source kept"),
+            b"across servers"
+        );
+        assert_eq!(backends.profile(PanelId::Left), Some("lab-a"));
+        assert_eq!(backends.profile(PanelId::Right), Some("lab-b"));
+        assert!(!backends.same_backend(PanelId::Left, PanelId::Right));
     }
 }

@@ -46,6 +46,39 @@ fn valid_configuration_is_loaded() {
 }
 
 #[test]
+fn connection_profiles_are_loaded_without_secrets() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    write_config(
+        temp.path(),
+        r#"[connections]
+profiles = [
+  { name = "lab-ftp", kind = "ftp", host = "ftp.example.test", username = "alice" },
+  { name = "lab-sftp", kind = "sftp", host = "sftp.example.test", username = "alice", auth = "agent" },
+]
+"#,
+    );
+
+    let output = run_with_config(temp.path());
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("configuration loaded"),
+        "stderr: {}",
+        stderr(&output)
+    );
+    assert!(
+        stdout(&output).contains("remote connections"),
+        "stdout: {}",
+        stdout(&output)
+    );
+    assert!(
+        !stderr(&output).contains("alice"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn missing_configuration_falls_back_to_defaults() {
     let temp = tempfile::tempdir().expect("temporary directory");
 

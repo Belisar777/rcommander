@@ -242,12 +242,15 @@ impl ReadGate {
         }
     }
 
-    pub(crate) fn wait_until_entered(&self) {
+    pub(crate) fn wait_until_entered(&self) -> bool {
         let (lock, condvar) = &*self.entered;
-        let mut entered = lock.lock().expect("entered lock");
-        while !*entered {
-            entered = condvar.wait(entered).expect("entered wait");
-        }
+        let entered = lock.lock().expect("entered lock");
+        let (entered, _) = condvar
+            .wait_timeout_while(entered, std::time::Duration::from_secs(5), |entered| {
+                !*entered
+            })
+            .expect("entered wait");
+        *entered
     }
 
     pub(crate) fn release(&self) {
@@ -288,10 +291,7 @@ impl FileBackend for FakeRemoteBackend {
             .collect())
     }
 
-    fn stat(
-        &self,
-        path: &std::path::Path,
-    ) -> rcommander_core::Result<rcommander_core::FileEntry> {
+    fn stat(&self, path: &std::path::Path) -> rcommander_core::Result<rcommander_core::FileEntry> {
         let mut entry = self.inner.stat(&self.local(path))?;
         entry.path = path.to_path_buf();
         Ok(entry)
@@ -377,11 +377,7 @@ impl FileBackend for FakeRemoteBackend {
             .map(|path| self.remote(&path))
     }
 
-    fn remove_entry(
-        &self,
-        path: &std::path::Path,
-        recursive: bool,
-    ) -> rcommander_core::Result<()> {
+    fn remove_entry(&self, path: &std::path::Path, recursive: bool) -> rcommander_core::Result<()> {
         self.inner.remove_entry(&self.local(path), recursive)
     }
 
@@ -447,10 +443,7 @@ mod tests {
             &backends.connected("nas").expect("connected profile"),
             &remote
         ));
-        assert!(!backends
-            .backend_for(PanelId::Right)
-            .capabilities()
-            .symlink);
+        assert!(!backends.backend_for(PanelId::Right).capabilities().symlink);
     }
 
     #[derive(Debug)]

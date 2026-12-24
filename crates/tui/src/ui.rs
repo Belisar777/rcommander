@@ -1095,10 +1095,7 @@ fn render_connections_dialog(frame: &mut Frame<'_>, app: &App, theme: Theme) {
 
     let profiles = &app.config().connections.profiles;
     if profiles.is_empty() {
-        frame.render_widget(
-            Paragraph::new("No connection profiles configured."),
-            inner,
-        );
+        frame.render_widget(Paragraph::new("No connection profiles configured."), inner);
         return;
     }
 
@@ -3117,6 +3114,54 @@ mod tests {
             "notice: {:?}",
             app.notice()
         );
+    }
+
+    #[test]
+    fn connections_overlay_and_remote_panel_markers_are_rendered() {
+        let config = Config::from_toml_str(
+            r#"
+[connections]
+profiles = [
+  { name = "lab-ftp", kind = "ftp", host = "ftp.example.test", username = "alice" },
+  { name = "lab-sftp", kind = "sftp", host = "sftp.example.test", username = "bob", auth = "agent" },
+]
+"#,
+        )
+        .expect("valid profiles");
+        let keymap = config.keymap().expect("keymap");
+        let mut app = App::with_options(ShellOptions {
+            keymap,
+            config,
+            ..ShellOptions::default()
+        });
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+
+        app.handle_action(Action::ShowConnections);
+        assert!(app.connections_open());
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Remote connections"), "{rendered}");
+        assert!(rendered.contains("lab-ftp"), "{rendered}");
+        assert!(
+            rendered.contains("alice@ftp.example.test:21 (ftp)"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("lab-sftp"), "{rendered}");
+
+        app.handle_action(Action::Cancel);
+        assert!(!app.connections_open());
+        assert!(!app.is_quitting());
+
+        let profile = app.config().connections.profiles[0].clone();
+        app.finish_connection(
+            &crate::app::ConnectionRequest {
+                panel: PanelId::Left,
+                profile,
+            },
+            Ok(()),
+        );
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Left [lab-ftp]"), "{rendered}");
+        assert!(rendered.contains("remote lab-ftp"), "{rendered}");
     }
 
     #[test]

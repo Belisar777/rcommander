@@ -884,7 +884,11 @@ impl App {
 
     /// Requests cancellation of the running background transfer.
     pub fn request_transfer_cancel(&mut self) {
-        if self.transfer.as_ref().is_some_and(TransferDisplay::is_running) {
+        if self
+            .transfer
+            .as_ref()
+            .is_some_and(TransferDisplay::is_running)
+        {
             self.transfer_cancel_requested = true;
             self.notice = Some("Cancelling transfer...".to_owned());
         } else {
@@ -3857,54 +3861,53 @@ impl App {
             return;
         }
 
-        let (archive, target_dir, target_panel, selected) =
-            if let Some(panel) = self.archive_panel.as_ref() {
-                let Some(selected) = panel.extraction_selection() else {
-                    self.set_notice("No archive entry selected for extraction.");
-                    return;
-                };
-                let target_panel = panel.source_panel().other();
-                let Some(target_dir) = self.panels[target_panel.index()]
-                    .current_directory()
-                    .map(Path::to_path_buf)
-                else {
-                    self.set_notice("The destination panel has no directory for extraction.");
-                    return;
-                };
-                (
-                    panel.archive_path().to_path_buf(),
-                    target_dir,
-                    target_panel,
-                    selected,
-                )
-            } else {
-                let entry = self.panels[self.active_panel.index()]
-                    .current_entry(self.show_hidden)
-                    .cloned();
-                match entry {
-                    Some(entry) if entry.kind == EntryKind::Archive => {
-                        let target_panel = self.active_panel.other();
-                        let Some(target_dir) = self.panels[target_panel.index()]
-                            .current_directory()
-                            .map(Path::to_path_buf)
-                        else {
-                            self.set_notice(
-                                "The destination panel has no directory for extraction.",
-                            );
-                            return;
-                        };
-                        (entry.path, target_dir, target_panel, Vec::new())
-                    }
-                    Some(_) => {
-                        self.set_notice("Select an archive file to extract.");
-                        return;
-                    }
-                    None => {
-                        self.set_notice("There is no entry to extract.");
-                        return;
-                    }
-                }
+        let (archive, target_dir, target_panel, selected) = if let Some(panel) =
+            self.archive_panel.as_ref()
+        {
+            let Some(selected) = panel.extraction_selection() else {
+                self.set_notice("No archive entry selected for extraction.");
+                return;
             };
+            let target_panel = panel.source_panel().other();
+            let Some(target_dir) = self.panels[target_panel.index()]
+                .current_directory()
+                .map(Path::to_path_buf)
+            else {
+                self.set_notice("The destination panel has no directory for extraction.");
+                return;
+            };
+            (
+                panel.archive_path().to_path_buf(),
+                target_dir,
+                target_panel,
+                selected,
+            )
+        } else {
+            let entry = self.panels[self.active_panel.index()]
+                .current_entry(self.show_hidden)
+                .cloned();
+            match entry {
+                Some(entry) if entry.kind == EntryKind::Archive => {
+                    let target_panel = self.active_panel.other();
+                    let Some(target_dir) = self.panels[target_panel.index()]
+                        .current_directory()
+                        .map(Path::to_path_buf)
+                    else {
+                        self.set_notice("The destination panel has no directory for extraction.");
+                        return;
+                    };
+                    (entry.path, target_dir, target_panel, Vec::new())
+                }
+                Some(_) => {
+                    self.set_notice("Select an archive file to extract.");
+                    return;
+                }
+                None => {
+                    self.set_notice("There is no entry to extract.");
+                    return;
+                }
+            }
+        };
         if !self.panel_is_local_or_notice(target_panel, "Archive extraction") {
             return;
         }

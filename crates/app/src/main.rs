@@ -154,9 +154,10 @@ fn non_interactive_notice() -> String {
          terminal, so the TUI was not started; no escape sequences were written.\n\n\
          Local browsing, selection, directory and file creation, renaming,\n\
          copying, moving, permanent deletion, symbolic or hard links as well\n\
-         as opening files via GIO, the configured external editor and\n\
-         confirmed execution are available in the terminal UI. Further\n\
-         operations are still in progress.\n\n\
+         as opening files via GIO, the configured external editor,\n\
+         confirmed execution, saved remote connections (FTP/FTPS, SFTP,\n\
+         SMB) and background server transfers are available in the terminal\n\
+         UI. Further operations are still in progress.\n\n\
          Run 'rcommander --help' for available options.\n\
          See TASKS.md and PROGRESS.md for the current stage.\n",
         cli::version_text()
