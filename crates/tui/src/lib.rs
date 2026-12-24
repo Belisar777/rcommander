@@ -258,6 +258,7 @@ fn event_loop(
         load_pending_listings(&mut app, &backends);
         run_pending_transfers(&mut app, &transfer_queue);
         poll_transfer_queue_cancel(&mut app, &transfer_queue);
+        poll_transfer_queue_controls(&mut app, &transfer_queue);
         poll_transfer_queue_updates(&mut app, &transfer_queue);
         poll_directory_sizes(
             &mut app,
@@ -630,6 +631,24 @@ fn poll_transfer_queue_cancel(app: &mut App, queue: &TransferQueue) {
     };
     if !queue.cancel(id) {
         app.set_notice("Cannot cancel transfer: the transfer queue is unavailable.");
+    }
+}
+
+/// Forwards UI pause/resume requests to the active queued operation.
+fn poll_transfer_queue_controls(app: &mut App, queue: &TransferQueue) {
+    if app.take_transfer_pause_request() {
+        match app.active_transfer_id() {
+            Some(id) if queue.pause(id) => {}
+            Some(_) => app.set_notice("Cannot pause transfer: the transfer queue is unavailable."),
+            None => app.set_notice("Cannot pause transfer: no active transfer was found."),
+        }
+    }
+    if app.take_transfer_resume_request() {
+        match app.active_transfer_id() {
+            Some(id) if queue.resume(id) => {}
+            Some(_) => app.set_notice("Cannot resume transfer: the transfer queue is unavailable."),
+            None => app.set_notice("Cannot resume transfer: no paused transfer was found."),
+        }
     }
 }
 
@@ -2410,6 +2429,157 @@ mod tests {
         );
         assert_eq!(app.running_transfer_count(), 0);
         assert_eq!(app.queued_transfer_count(), 0);
+    }
+
+    #[test]
+    fn pause_and_resume_actions_control_queued_transfer_without_damaging_target() {
+        let local = tempfile::tempdir().expect("local root");
+        let remote = tempfile::tempdir().expect("remote root");
+        let payload = vec![5_u8; 2048];
+        std::fs::write(remote.path().join("payload.bin"), &payload).expect("remote payload");
+        let (config, profile) = test_config();
+
+        let mut app = app_with_config(config);
+        app.start_both(local.path());
+        let mut backends = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        load_pending_listings(&mut app, &backends);
+        let gate = remote::ReadGate::new();
+        let backend: Arc<dyn FileBackend> =
+            Arc::new(remote::FakeRemoteBackend::new(remote.path()).with_read_gate(gate.clone()));
+        attach_remote(&mut app, &mut backends, PanelId::Left, &profile, backend);
+        select_panel_entry(&mut app, PanelId::Left, "payload.bin");
+
+        app.handle_action(Action::CopyToOtherPanel);
+        run_pending_copy_to_other(&mut app, &backends);
+        let queue = TransferQueue::new().expect("transfer queue");
+        run_pending_transfers(&mut app, &queue);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.running_transfer_count() != 1
+            || !app.transfer().is_some_and(TransferDisplay::is_running)
+        {
+            poll_transfer_queue_updates(&mut app, &queue);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "queued transfer did not start"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            gate.wait_until_entered(),
+            "worker never reached the gated source read"
+        );
+
+        app.handle_action(Action::PauseTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Pausing transfer")),
+            "notice: {:?}",
+            app.notice()
+        );
+        poll_transfer_queue_controls(&mut app, &queue);
+        while app.paused_transfer_count() != 1 {
+            poll_transfer_queue_updates(&mut app, &queue);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pause request did not reach the operation queue"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("paused at a safe checkpoint") && notice.contains("staging")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        // The event loop remains responsive while the transfer is paused.
+        app.handle_action(Action::CommandPalette);
+        assert!(app.palette_open());
+        app.handle_action(Action::Cancel);
+        assert!(!app.palette_open());
+
+        gate.release();
+        let staging_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let staged = std::fs::read_dir(local.path())
+                .expect("local destination listing")
+                .flatten()
+                .any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".rcommander-transfer-tmp-")
+                        && std::fs::read(entry.path()).is_ok_and(|bytes| bytes == payload)
+                });
+            if staged {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < staging_deadline,
+                "first write never reached transfer staging"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        poll_transfer_queue_updates(&mut app, &queue);
+        assert_eq!(app.paused_transfer_count(), 1);
+        assert!(!local.path().join("payload.bin").exists());
+        assert!(app.transfer().is_some_and(TransferDisplay::is_running));
+        assert!(app.transfer().and_then(TransferDisplay::outcome).is_none());
+
+        app.handle_action(Action::ResumeTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Resuming transfer")),
+            "notice: {:?}",
+            app.notice()
+        );
+        poll_transfer_queue_controls(&mut app, &queue);
+        let finish_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app
+            .transfer()
+            .is_none_or(|display| display.outcome().is_none())
+        {
+            poll_transfer_queue_updates(&mut app, &queue);
+            assert!(
+                std::time::Instant::now() < finish_deadline,
+                "resumed transfer did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        assert!(matches!(
+            app.transfer().and_then(TransferDisplay::outcome),
+            Some(TransferOutcome::Completed(_))
+        ));
+        assert_eq!(
+            std::fs::read(local.path().join("payload.bin")).expect("copied payload"),
+            payload
+        );
+        assert_eq!(
+            std::fs::read(remote.path().join("payload.bin")).expect("source kept"),
+            payload
+        );
+        assert_eq!(app.paused_transfer_count(), 0);
+        assert_eq!(app.running_transfer_count(), 0);
+        let names: Vec<String> = std::fs::read_dir(local.path())
+            .expect("destination listing")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec!["payload.bin".to_owned()]);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("completed")),
+            "notice: {:?}",
+            app.notice()
+        );
     }
 
     use rcommander_config::{Action, Config, ConnectionProfile};

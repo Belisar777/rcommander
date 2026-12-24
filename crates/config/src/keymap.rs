@@ -367,6 +367,10 @@ pub enum Action {
     /// Request cancellation of the running background transfer
     /// (features 128, 129).
     CancelTransfer,
+    /// Pause the running background transfer at a safe checkpoint (feature 185).
+    PauseTransfer,
+    /// Resume the paused background transfer (feature 186).
+    ResumeTransfer,
     /// Close a dialog or cancel the current operation.
     Cancel,
 }
@@ -422,6 +426,8 @@ impl fmt::Display for Action {
             Self::ShowConnections => "remote connections",
             Self::CopyToOtherPanel => "copy to other panel",
             Self::CancelTransfer => "cancel transfer",
+            Self::PauseTransfer => "pause transfer",
+            Self::ResumeTransfer => "resume transfer",
             Self::Cancel => "cancel",
         };
         formatter.write_str(name)
@@ -746,6 +752,28 @@ impl Keymap {
                     Key::Char('x'),
                 ),
                 action: Action::CancelTransfer,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('s'),
+                ),
+                action: Action::PauseTransfer,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('r'),
+                ),
+                action: Action::ResumeTransfer,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -1178,6 +1206,14 @@ mod tests {
             keymap.action_for(&chord("Alt+Shift+T")),
             Some(Action::TestArchive)
         );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+Shift+S")),
+            Some(Action::PauseTransfer)
+        );
+        assert_eq!(
+            keymap.action_for(&chord("Alt+Shift+R")),
+            Some(Action::ResumeTransfer)
+        );
         assert_eq!(keymap.action_for(&chord("Up")), Some(Action::MoveUp));
         assert_eq!(keymap.profile(), KeyProfile::Default);
         assert_eq!(
@@ -1234,7 +1270,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 46);
+        assert_eq!(keymap.bindings().len(), 48);
     }
 
     #[test]

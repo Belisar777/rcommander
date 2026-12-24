@@ -348,9 +348,14 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   `download_to`/`upload_from`, chunkované SFTP/SMB kopie); přenosy mezi
   servery přenášejí soubor celý přes `read_file`/`write_file`, takže průběh
   je hlášen po fázích a dokončených souborech, ne po bajtových blocích.
-  Fronta přenosů (E7-T01) je mimo render smyčku, kooperativně ruší a
-  zachovává zdroj i původní cíl; uživatelská pauza/resume podle schopností
-  backendu a ověření integrity patří navazujícím úkolům etapy 7.
+  Fronta přenosů (E7-T01) je mimo render smyčku a kooperativně ruší se
+  zachováním zdroje i původního cíle. Pauza (`Alt+Shift+S`) zastaví přenos
+  jen na bezpečném checkpointu, staging zůstane izolovaný a existující cíl se
+  nemění; pokračování (`Alt+Shift+R`) naváže na téže operaci. Obnovení
+  přerušeného přenosu je podmíněné `Capabilities::resume` obou backendů
+  (`ensure_resume_supported`); nepodporovaný backend vrátí `Unsupported`
+  s důvodem a data se nesimulují ani neztratí. Ověření integrity a další
+  body etapy 7 zbývají.
 
 ## Testy
 

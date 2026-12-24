@@ -2132,3 +2132,61 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   a responzivity UI během blokovaného I/O a 1 render test stavového řádku.
   Povinné kontroly prošly (`cargo test --workspace`: 916 testů, 0 selhalo,
   7 ignorovaných; release build bez varování).
+
+## ADR-053 — Pozastavení a pokračování přenosu (E7-T02)
+
+- **Datum:** 2026-12-24
+- **Stav:** přijato
+- **Kontext:** E7-T02 (funkce 125, 126, 185, 186) vyžaduje uživatelské
+  pozastavení a pokračování přenosu a bezpečné obnovení přerušeného přenosu
+  jen tam, kde to backend skutečně podporuje. Vestavěné backendy (lokální,
+  FTP/FTPS, SFTP, SMB) poctivě hlásí `Capabilities::resume = false`; živá
+  pauza přitom nesmí simulovat backendový resume, poškodit existující cíl
+  ani ztratit zdroj.
+- **Rozhodnutí:**
+  - Živá pauza a pokračování jsou kooperativní pozastavení **téže běžící
+    operace** ve frontě: `Action::PauseTransfer` (`Alt+Shift+S`) a
+    `Action::ResumeTransfer` (`Alt+Shift+R`) jsou v keymapě, validaci,
+    ukázkové konfiguraci a příkazové paletě. `App` drží požadavek na
+    pauzu/resume, event loop jej neblokujícím způsobem předá
+    `TransferQueue::{pause,resume}` a požadavek se zruší při dokončení
+    operace nebo při zrušení přenosu.
+  - `App` rozlišuje stavy `Running`/`Paused`/`Queued` a vrací srozumitelná
+    oznámení (`Pausing transfer …`, `Transfer … paused at a safe checkpoint;
+    staging is preserved.`, `Transfer … resumed.`) i pro neplatné akce bez
+    běžícího nebo pozastaveného přenosu. `active_transfer_id` zahrnuje
+    running i paused; stavový řádek dál vykresluje paused/queued počty.
+  - Worker volá `JobContext::checkpoint` v každém progress callbacku.
+    Při pauze se zastaví čtení dalších souborů a worker blokuje jen své
+    vlákno; staging v cílové složce zůstává izolovaný a existující cíl se
+    nemění. Resume pokračuje od dalšího checkpointu ve stejné operaci.
+    Chyba uprostřed přenosu nebo zrušení staging uklidí a zachová zdroj
+    i původní cíl (ověřeno testy).
+  - `rcommander_fs_remote::ensure_resume_supported(source, destination)`
+    ověří `Capabilities::resume` obou backendů a při chybějící schopnosti
+    vrátí `CoreError::Unsupported` s názvem chybějící strany (`source`/
+    `destination`) a operací `resume interrupted transfer`, aniž by změnil
+    data. Obnovení přerušeného přenosu po ukončení procesu/chybě se smí
+    provést jen po úspěšné kontrole; vestavěné backendy jej proto odmítnou
+    a nic nesimulují. Živé un-pause tento backendový příznak nepotřebuje,
+    protože nejde o restart přerušeného přenosu.
+- **Důsledky:** Uživatel může přes TUI bezpečně pozastavit a pokračovat
+  běžící přenos na pozadí bez ohledu na typ backendu, aniž by byl cíl
+  poškozen nebo byl simulován nepodporovaný restart. Skutečný backendový
+  resume zůstává budoucností až do implementace backendu, který jej bezpečně
+  umí; do té doby `ensure_resume_supported` vrací srozumitelnou chybu.
+  Paralelní limit `transfers.concurrency` a ověření integrity zůstávají
+  E7-T03/E7-T04. `SPEC.md` zůstává nezměněn.
+- **Ověření:** `crates/fs-remote/src/transfer.rs` přidává test
+  `interrupted_resume_is_refused_without_mutating_target_or_source`
+  (odmítnutí bez `resume`, chybějící source/destination, kladný případ);
+  `crates/tui/src/transfer_worker.rs` testy
+  `pause_stops_further_files_and_resume_completes_without_damaging_target`
+  a `failure_in_the_middle_of_queued_transfer_preserves_target_and_source`;
+  `crates/tui/src/lib.rs` test
+  `pause_and_resume_actions_control_queued_transfer_without_damaging_target`;
+  `crates/tui/src/app.rs` test
+  `pause_and_resume_requests_follow_queue_state_and_explain_invalid_states`;
+  keymap/palette/example-config testy ověřují nové akce a zkratky. Povinné
+  kontroly prošly (`cargo test --workspace`: 921 testů, 0 selhalo,
+  7 ignorovaných; release build bez varování).

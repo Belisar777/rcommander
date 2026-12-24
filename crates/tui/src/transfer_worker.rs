@@ -290,9 +290,11 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::{Condvar, Mutex};
+    use std::thread;
 
     use rcommander_core::Result;
     use rcommander_core::backend::{Capabilities, FileEntry};
+    use rcommander_core::queue::OperationState;
     use rcommander_fs_local::LocalBackend;
 
     use super::*;
@@ -369,18 +371,41 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct BlockingReadBackend {
-        inner: LocalBackend,
-        entered: Arc<(Mutex<bool>, Condvar)>,
-        release: Arc<(Mutex<bool>, Condvar)>,
+    enum ReadBehavior {
+        BlockAll,
+        BlockPath(PathBuf),
+        FailPath(PathBuf),
     }
 
-    impl BlockingReadBackend {
+    #[derive(Debug)]
+    struct ControlledReadBackend {
+        inner: LocalBackend,
+        behavior: ReadBehavior,
+        entered: Arc<(Mutex<bool>, Condvar)>,
+        release: Arc<(Mutex<bool>, Condvar)>,
+        reads: Arc<Mutex<Vec<PathBuf>>>,
+    }
+
+    impl ControlledReadBackend {
         fn new() -> Self {
+            Self::with_behavior(ReadBehavior::BlockAll)
+        }
+
+        fn blocking(path: &Path) -> Self {
+            Self::with_behavior(ReadBehavior::BlockPath(path.to_path_buf()))
+        }
+
+        fn failing(path: &Path) -> Self {
+            Self::with_behavior(ReadBehavior::FailPath(path.to_path_buf()))
+        }
+
+        fn with_behavior(behavior: ReadBehavior) -> Self {
             Self {
                 inner: LocalBackend::new(),
+                behavior,
                 entered: Arc::new((Mutex::new(false), Condvar::new())),
                 release: Arc::new((Mutex::new(false), Condvar::new())),
+                reads: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
@@ -397,9 +422,28 @@ mod tests {
             *lock.lock().expect("release lock") = true;
             condvar.notify_all();
         }
+
+        fn reads(&self) -> Vec<PathBuf> {
+            self.reads.lock().expect("reads lock").clone()
+        }
+
+        fn block(&self) {
+            {
+                let (lock, condvar) = &*self.entered;
+                *lock.lock().expect("entered lock") = true;
+                condvar.notify_all();
+            }
+            {
+                let (lock, condvar) = &*self.release;
+                let mut released = lock.lock().expect("release lock");
+                while !*released {
+                    released = condvar.wait(released).expect("release wait");
+                }
+            }
+        }
     }
 
-    impl FileBackend for BlockingReadBackend {
+    impl FileBackend for ControlledReadBackend {
         fn capabilities(&self) -> Capabilities {
             self.inner.capabilities()
         }
@@ -421,17 +465,21 @@ mod tests {
         }
 
         fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
-            {
-                let (lock, condvar) = &*self.entered;
-                *lock.lock().expect("entered lock") = true;
-                condvar.notify_all();
-            }
-            {
-                let (lock, condvar) = &*self.release;
-                let mut released = lock.lock().expect("release lock");
-                while !*released {
-                    released = condvar.wait(released).expect("release wait");
+            self.reads
+                .lock()
+                .expect("reads lock")
+                .push(path.to_path_buf());
+            match &self.behavior {
+                ReadBehavior::BlockAll => self.block(),
+                ReadBehavior::BlockPath(blocked) if path == blocked => self.block(),
+                ReadBehavior::BlockPath(_) => {}
+                ReadBehavior::FailPath(failed) if path == failed => {
+                    return Err(CoreError::io(
+                        path,
+                        io::Error::new(io::ErrorKind::PermissionDenied, "simulated read failure"),
+                    ));
                 }
+                ReadBehavior::FailPath(_) => {}
             }
             self.inner.read_file(path)
         }
@@ -508,7 +556,7 @@ mod tests {
         let target = destination_dir.join("target.bin");
         fs::write(&target, b"old target").expect("old target");
 
-        let backend = Arc::new(BlockingReadBackend::new());
+        let backend = Arc::new(ControlledReadBackend::new());
         let task = TransferTask {
             label: "blocked transfer".to_owned(),
             source_backend: Arc::clone(&backend) as Arc<dyn FileBackend>,
@@ -579,5 +627,207 @@ mod tests {
             })
             .collect();
         assert_eq!(names, vec!["target.bin".to_owned()]);
+    }
+
+    fn wait_for_queue_state(queue: &TransferQueue, id: OperationId, expected: &OperationState) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match queue.recv_timeout(Duration::from_millis(50)) {
+                Ok(rcommander_core::queue::QueueEvent::StateChanged {
+                    id: event_id,
+                    state,
+                    ..
+                }) if event_id == id && &state == expected => return,
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => panic!("transfer queue disconnected"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for transfer state {expected}"
+            );
+        }
+    }
+
+    fn wait_for_queue_outcome(queue: &TransferQueue, id: OperationId) -> TransferOutcome {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match queue.recv_timeout(Duration::from_millis(50)) {
+                Ok(rcommander_core::queue::QueueEvent::Finished {
+                    id: finished,
+                    outcome,
+                }) if finished == id => return outcome.into(),
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => panic!("transfer queue disconnected"),
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for outcome");
+        }
+    }
+
+    fn staging_entry_with_child<F>(directory: &Path, child: &str, predicate: F) -> Option<PathBuf>
+    where
+        F: Fn(&Path) -> bool,
+    {
+        for entry in fs::read_dir(directory).ok()?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(".rcommander-transfer-tmp-") {
+                continue;
+            }
+            let path = entry.path();
+            if predicate(&path.join(child)) {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn pause_stops_further_files_and_resume_completes_without_damaging_target() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source_tree = temp.path().join("src").join("tree");
+        fs::create_dir_all(&source_tree).expect("source tree");
+        let first = source_tree.join("a.txt");
+        let second = source_tree.join("b.txt");
+        fs::write(&first, b"alpha").expect("first source");
+        fs::write(&second, b"beta!").expect("second source");
+        let out = temp.path().join("out");
+        fs::create_dir(&out).expect("out");
+        let target = out.join("target");
+        fs::create_dir(&target).expect("old target directory");
+        fs::write(target.join("old.txt"), b"old target").expect("old target file");
+
+        let backend = Arc::new(ControlledReadBackend::blocking(&first));
+        let queue = TransferQueue::new().expect("transfer queue");
+        let id = queue
+            .submit(TransferTask {
+                label: "pausable tree".to_owned(),
+                source_backend: Arc::clone(&backend) as Arc<dyn FileBackend>,
+                source: source_tree.clone(),
+                destination_backend: Arc::new(LocalBackend::new()),
+                destination_parent: out.clone(),
+                name: OsString::from("target"),
+                options: TransferOptions::copy().with_replace(true),
+            })
+            .expect("submit transfer");
+        backend.wait_until_reading();
+
+        assert!(queue.pause(id), "pause request");
+        wait_for_queue_state(&queue, id, &OperationState::Paused);
+        backend.release();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let staging = loop {
+            if let Some(staging) = staging_entry_with_child(&out, "a.txt", |path| {
+                fs::read(path).is_ok_and(|content| content == b"alpha")
+            }) {
+                break staging;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "first file never appeared in transfer staging"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        thread::sleep(Duration::from_millis(60));
+
+        assert_eq!(
+            backend.reads(),
+            vec![first.clone()],
+            "pause must stop before reading the second source file"
+        );
+        assert!(!staging.join("b.txt").exists());
+        assert_eq!(
+            fs::read(target.join("old.txt")).expect("old target preserved"),
+            b"old target"
+        );
+        assert!(!target.join("a.txt").exists());
+        assert!(!out.join("target").join("b.txt").exists());
+        assert_eq!(fs::read(&first).expect("first source kept"), b"alpha");
+        assert_eq!(fs::read(&second).expect("second source kept"), b"beta!");
+
+        assert!(queue.resume(id), "resume request");
+        let outcome = wait_for_queue_outcome(&queue, id);
+        let TransferOutcome::Completed(report) = outcome else {
+            panic!("paused transfer did not complete after resume: {outcome:?}");
+        };
+        assert_eq!(report.files, 2);
+        assert_eq!(report.directories, 1);
+        assert_eq!(report.bytes, 10);
+        assert!(!report.source_removed);
+        assert_eq!(fs::read(target.join("a.txt")).expect("a copied"), b"alpha");
+        assert_eq!(fs::read(target.join("b.txt")).expect("b copied"), b"beta!");
+        assert!(!target.join("old.txt").exists());
+        assert_eq!(fs::read(&first).expect("first source kept"), b"alpha");
+        assert_eq!(fs::read(&second).expect("second source kept"), b"beta!");
+        let names: Vec<String> = fs::read_dir(&out)
+            .expect("out listing")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec!["target".to_owned()]);
+    }
+
+    #[test]
+    fn failure_in_the_middle_of_queued_transfer_preserves_target_and_source() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source_tree = temp.path().join("src").join("tree");
+        fs::create_dir_all(&source_tree).expect("source tree");
+        let first = source_tree.join("a.txt");
+        let second = source_tree.join("b.txt");
+        fs::write(&first, b"alpha").expect("first source");
+        fs::write(&second, b"beta!").expect("second source");
+        let out = temp.path().join("out");
+        fs::create_dir(&out).expect("out");
+        let target = out.join("target");
+        fs::create_dir(&target).expect("old target directory");
+        fs::write(target.join("old.txt"), b"old target").expect("old target file");
+
+        let backend = Arc::new(ControlledReadBackend::failing(&second));
+        let queue = TransferQueue::new().expect("transfer queue");
+        let id = queue
+            .submit(TransferTask {
+                label: "failing tree".to_owned(),
+                source_backend: Arc::clone(&backend) as Arc<dyn FileBackend>,
+                source: source_tree.clone(),
+                destination_backend: Arc::new(LocalBackend::new()),
+                destination_parent: out.clone(),
+                name: OsString::from("target"),
+                options: TransferOptions::copy().with_replace(true),
+            })
+            .expect("submit transfer");
+        let outcome = wait_for_queue_outcome(&queue, id);
+        let TransferOutcome::Failed(message) = outcome else {
+            panic!("mid-transfer failure must fail: {outcome:?}");
+        };
+        assert!(message.contains("simulated read failure"), "{message}");
+        assert!(message.contains("b.txt"), "{message}");
+        assert_eq!(
+            fs::read(target.join("old.txt")).expect("old target preserved"),
+            b"old target"
+        );
+        assert!(!target.join("a.txt").exists());
+        assert!(!target.join("b.txt").exists());
+        assert_eq!(fs::read(&first).expect("first source kept"), b"alpha");
+        assert_eq!(fs::read(&second).expect("second source kept"), b"beta!");
+        let names: Vec<String> = fs::read_dir(&out)
+            .expect("out listing")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec!["target".to_owned()]);
+        assert_eq!(
+            backend.reads(),
+            vec![first, second],
+            "failure must abort before verification rereads"
+        );
     }
 }

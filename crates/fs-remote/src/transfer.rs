@@ -77,6 +77,41 @@ impl TransferOptions {
     }
 }
 
+/// Verifies that both backends may safely resume an interrupted transfer
+/// (feature 126).
+///
+/// Pausing and resuming a live transfer keeps the staging entry in place and
+/// continues at the next safe checkpoint, so it does not depend on this
+/// capability. Restarting after an interruption (process exit, cancellation
+/// or failed write) is only safe when the source and destination backends
+/// explicitly advertise [`Capabilities::resume`]. Callers must not restart
+/// an interrupted transfer when this returns an error; all built-in backends
+/// currently report `resume = false`.
+pub fn ensure_resume_supported(
+    source_backend: &dyn FileBackend,
+    destination_backend: &dyn FileBackend,
+) -> Result<()> {
+    let source = source_backend.capabilities();
+    let destination = destination_backend.capabilities();
+    let mut missing = Vec::new();
+    if !source.resume {
+        missing.push("source");
+    }
+    if !destination.resume {
+        missing.push("destination");
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(CoreError::Unsupported {
+            operation: format!(
+                "resume interrupted transfer: {} backend does not advertise safe resume",
+                missing.join(" and ")
+            ),
+        })
+    }
+}
+
 /// Summary of a completed transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TransferReport {
@@ -736,6 +771,7 @@ mod tests {
     struct FakeBackend {
         state: Arc<Mutex<FakeState>>,
         symlink: bool,
+        resume: bool,
         streaming: bool,
     }
 
@@ -749,8 +785,14 @@ mod tests {
                     ..FakeState::default()
                 })),
                 symlink,
+                resume: false,
                 streaming: true,
             }
+        }
+
+        fn with_resume(mut self, resume: bool) -> Self {
+            self.resume = resume;
+            self
         }
 
         fn with_streaming(mut self, streaming: bool) -> Self {
@@ -893,6 +935,7 @@ mod tests {
         fn capabilities(&self) -> Capabilities {
             Capabilities {
                 symlink: self.symlink,
+                resume: self.resume,
                 streaming: self.streaming,
                 ..Capabilities::default()
             }
@@ -1709,5 +1752,74 @@ mod tests {
             Some(&b"new-data"[..])
         );
         assert!(!has_internal_entries(&destination));
+    }
+
+    #[test]
+    fn interrupted_resume_is_refused_without_mutating_target_or_source() {
+        let source = FakeBackend::new(false);
+        let destination = FakeBackend::new(false);
+        source.add_file("/src/data.txt", b"new source");
+        destination.add_file("/dst/data.txt", b"old target");
+
+        let error = ensure_resume_supported(&source, &destination)
+            .expect_err("built-in capabilities do not support resume");
+        assert!(
+            matches!(error, CoreError::Unsupported { ref operation } if operation.contains("resume")),
+            "error: {error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("source"), "message: {message}");
+        assert!(message.contains("destination"), "message: {message}");
+        assert!(message.contains("resume"), "message: {message}");
+        assert_eq!(
+            source.file("/src/data.txt").as_deref(),
+            Some(&b"new source"[..])
+        );
+        assert_eq!(
+            destination.file("/dst/data.txt").as_deref(),
+            Some(&b"old target"[..])
+        );
+
+        let resume_source = FakeBackend::new(false).with_resume(true);
+        let resume_destination = FakeBackend::new(false).with_resume(true);
+        assert!(ensure_resume_supported(&resume_source, &resume_destination).is_ok());
+        assert_eq!(
+            resume_source.capabilities(),
+            Capabilities {
+                resume: true,
+                streaming: true,
+                ..Capabilities::default()
+            }
+        );
+        assert_eq!(
+            resume_destination.capabilities(),
+            Capabilities {
+                resume: true,
+                streaming: true,
+                ..Capabilities::default()
+            }
+        );
+
+        let only_source = FakeBackend::new(false).with_resume(true);
+        let message = ensure_resume_supported(&only_source, &destination)
+            .expect_err("destination without resume must be refused")
+            .to_string();
+        assert!(message.contains("destination"), "message: {message}");
+        assert!(!message.contains("source"), "message: {message}");
+
+        let only_destination = FakeBackend::new(false).with_resume(true);
+        let message = ensure_resume_supported(&source, &only_destination)
+            .expect_err("source without resume must be refused")
+            .to_string();
+        assert!(message.contains("source"), "message: {message}");
+        assert!(!message.contains("destination"), "message: {message}");
+        assert_eq!(
+            source.file("/src/data.txt").as_deref(),
+            Some(&b"new source"[..])
+        );
+        assert_eq!(
+            destination.file("/dst/data.txt").as_deref(),
+            Some(&b"old target"[..])
+        );
     }
 }

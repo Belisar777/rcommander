@@ -110,17 +110,21 @@ Secret Service neběžely (viz `docs/security.md`); offline části scénáře 6
 připojení a přenosů prošly. Etapa 7 je rozpracovaná: E7-T01 přinesla
 frontu operací s typovanými stavy (`Queued -> Running -> Completed/Failed/
 Cancelled`, `Paused -> Running`), kooperativní pauzou a zrušením a napojením
-přenosů v TUI na frontu mimo render smyčku (ADR-052).
+přenosů v TUI na frontu mimo render smyčku (ADR-052). E7-T02 přidal
+uživatelské pozastavení (`Alt+Shift+S`) a pokračování (`Alt+Shift+R`)
+běžícího přenosu na bezpečném checkpointu bez poškození cíle a ověření
+`Capabilities::resume` pro obnovení přerušeného přenosu; nepodporovaný
+backend vrátí `Unsupported` a data zůstanou nedotčená (ADR-053).
 
-Co zatím **není** implementované: dokončení etapy 7 (uživatelské
-pozastavení/pokračování přenosu podle schopností backendu, paralelní
-kopírování podle `transfers.concurrency`, ověření integrity, synchronizace
-adresářů, log operací a úplné vynucení read-only pro všechny zápisy),
-Linux integrace (etapa 8), stabilizace (etapa 9), ukládání změn z
-konfiguračního dialogu a uložených filtrů do souboru. Dále nejsou dokončeny E2-T11 (kopírování do schránky: chybí OSC 52
-a testy, používá se `wl-copy`/`xclip` a chyba se tiše ignoruje) a E2-T12
-(Undo běžného přejmenování/kopie: `Action::Undo` obsluhuje jen dávku
-hromadného přejmenování; `Journal::undo` je pro běžné operace jen stub).
+Co zatím **není** implementované: dokončení etapy 7 (paralelní kopírování
+podle `transfers.concurrency`, ověření integrity, synchronizace adresářů,
+log operací a úplné vynucení read-only pro všechny zápisy), Linux integrace
+(etapa 8), stabilizace (etapa 9), ukládání změn z konfiguračního dialogu a
+uložených filtrů do souboru. Dále nejsou dokončeny E2-T11 (kopírování do
+schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip` a chyba se tiše
+ignoruje) a E2-T12 (Undo běžného přejmenování/kopie: `Action::Undo`
+obsluhuje jen dávku hromadného přejmenování; `Journal::undo` je pro běžné
+operace jen stub).
 Podrobný přehled je v `TASKS.md` a `PROGRESS.md`.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
@@ -159,8 +163,9 @@ Co v projektu existuje:
   `streaming = true` označuje proudové metody uvnitř backendů,
   `FileBackend::read_file`/`write_file` a server-to-server přenos jsou
   celosouborové); fronta přenosů s pořadím a stavy je hotová v E7-T01,
-  uživatelská pauza/resume (126, 185, 186), paralelní limit (187) a
-  ověření integrity (188) patří do navazujících úkolů etapy 7;
+  uživatelská pauza/resume (125, 126, 185, 186) v E7-T02; skutečný
+  backendový resume zůstává `false`, paralelní limit (187) a ověření
+  integrity (188) patří do navazujících úkolů etapy 7;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
@@ -218,8 +223,9 @@ Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
 Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové vazby
 `batch_rename` (`Ctrl+Shift+R`), `undo` (`Ctrl+Z`) a archivní akce
 `extract_archive` (`Ctrl+Shift+E`), `create_archive` (`Ctrl+Shift+A`),
-`add_to_archive` (`Alt+Shift+A`), `test_archive` (`Alt+Shift+T`) jsou
-v příkladu uvedené. `general.read_only = true` zapíná režim pouze pro čtení
+`add_to_archive` (`Alt+Shift+A`), `test_archive` (`Alt+Shift+T`) a přenosové
+akce `pause_transfer` (`Alt+Shift+S`) a `resume_transfer` (`Alt+Shift+R`)
+jsou v příkladu uvedené. `general.read_only = true` zapíná režim pouze pro čtení
 (v etapě 5 blokuje zápisy archivů; úplné vynucení dokončí etapa 7).
 
 Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)

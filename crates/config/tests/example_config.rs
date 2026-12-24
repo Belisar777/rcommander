@@ -87,6 +87,8 @@ fn example_config_parses_and_validates() {
             show_connections: "Alt+K".to_owned(),
             copy_to_other_panel: "Alt+Shift+D".to_owned(),
             cancel_transfer: "Alt+Shift+X".to_owned(),
+            pause_transfer: "Alt+Shift+S".to_owned(),
+            resume_transfer: "Alt+Shift+R".to_owned(),
         }
     );
     assert_eq!(
@@ -140,6 +142,8 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.show_connections,
         &config.keybindings.copy_to_other_panel,
         &config.keybindings.cancel_transfer,
+        &config.keybindings.pause_transfer,
+        &config.keybindings.resume_transfer,
     ] {
         assert!(
             !chord.starts_with('F'),

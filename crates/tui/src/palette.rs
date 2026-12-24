@@ -310,6 +310,18 @@ mod tests {
             .expect("cycle sort is bound");
         assert_eq!(sort.label, "cycle sort");
         assert_eq!(sort.shortcut, "Alt+S");
+        let pause = items
+            .iter()
+            .find(|item| item.action == Action::PauseTransfer)
+            .expect("pause transfer is bound");
+        assert_eq!(pause.label, "pause transfer");
+        assert_eq!(pause.shortcut, "Alt+Shift+S");
+        let resume = items
+            .iter()
+            .find(|item| item.action == Action::ResumeTransfer)
+            .expect("resume transfer is bound");
+        assert_eq!(resume.label, "resume transfer");
+        assert_eq!(resume.shortcut, "Alt+Shift+R");
 
         let labels: Vec<String> = items.iter().map(|item| item.label.clone()).collect();
         let mut sorted = labels.clone();

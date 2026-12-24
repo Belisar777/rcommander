@@ -121,6 +121,20 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   `try_recv`; stavový řádek zobrazuje paused/queued počty. Výchozí počet
   slotů je zatím 1, napojení `transfers.concurrency` patří E7-T03.
   Podrobnosti: ADR-052.
+- Pozastavení a pokračování přenosu (`crates/fs-remote/src/transfer.rs`,
+  `crates/tui/src/{app,lib,transfer_worker}.rs`, funkce 125, 126, 185, 186):
+  akce `PauseTransfer` (`Alt+Shift+S`) a `ResumeTransfer` (`Alt+Shift+R`)
+  jsou v keymapě, paletě i ukázkové konfiguraci. `App` drží požadavek na
+  pauzu/resume a event loop jej předá `TransferQueue::{pause,resume}` bez
+  blokování; worker volá `JobContext::checkpoint` na každém progress
+  callbacku, takže pauza zastaví čtení dalších souborů a ponechá staging
+  izolovaný, aniž by změnila existující cíl. Resume pokračuje ve stejné
+  operaci od dalšího checkpointu; chyba nebo zrušení staging uklidí a
+  zachovají zdroj i původní cíl. `ensure_resume_supported(source,
+  destination)` ověří `Capabilities::resume` obou backendů pro bezpečné
+  obnovení přerušeného přenosu a jinak vrátí `CoreError::Unsupported` s
+  názvem chybějící strany; vestavěné backendy hlásí `resume = false`.
+  Podrobnosti: ADR-053.
 - Napojení vzdálených systémů do aplikace/TUI (`crates/app/src/main.rs`,
   `crates/tui/src/{remote,lib,app,ui}.rs`, funkce 108–110, 113, 120–124,
   128, 129): aplikace předává načtenou konfiguraci včetně
@@ -142,7 +156,7 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
 
   | Backend | `atomic_rename` | `chmod`/`chown` | `symlink`/`hardlink` | `resume` | `streaming` |
   |---|---|---|---|---|---|
-  | `LocalBackend` | ano | ano | ano | ne (etapa 7) | ano |
+  | `LocalBackend` | ano | ano | ano | ne (jen kontroly bezpečného resume) | ano |
   | FTP / explicitní FTPS | ne | ne | ne | ne | ano |
   | SFTP | ne | ne | ne | ne | ano |
   | SMB/Samba | ne | ne | ne | ne | ano |
@@ -217,7 +231,9 @@ Queued -> Running -> Completed
 
 - `Paused`/`Running` jsou dosažitelné přes `OperationQueue::{pause,resume}`
   a `JobContext::checkpoint` bez blokování render smyčky; uživatelské
-  ovládání pauzy/resume v TUI a podpora resume na backendu patří E7-T02.
+  ovládání pauzy/resume je napojené v E7-T02 (`Alt+Shift+S`/`Alt+Shift+R`)
+  a obnovení přerušeného přenosu je podmíněné `Capabilities::resume` obou
+  backendů přes `ensure_resume_supported` (jinak `Unsupported` bez změny dat).
 - Neplatné přechody vrací `TransitionError` a stav records ponechají beze
   změny; terminální stav už nelze změnit.
 - Undo journal existuje jen pro vratné operace; u hromadného přejmenování drží

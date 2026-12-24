@@ -124,8 +124,10 @@ zobrazují jen jako metadata, žádný interní prohlížeč se nespouští.
 | `Alt+K` | dialog uložených profilů připojení (`[connections] profiles`) |
 | `Alt+Shift+D` | kopírovat vybranou položku do druhého panelu přes pracovní vlákno |
 | `Alt+Shift+X` | zrušit běžící přenos na pozadí |
+| `Alt+Shift+S` | pozastavit běžící přenos na bezpečné hranici |
+| `Alt+Shift+R` | pokračovat v pozastaveném přenosu |
 
-Všechny tři akce jsou dostupné i z příkazové palety (`Ctrl+P`) a jejich
+Všech pět akcí je dostupných i z příkazové palety (`Ctrl+P`) a jejich
 zkratky lze přepsat v `[keybindings]`. Dialog profilů se ovládá šipkami
 (včetně `PageUp`/`PageDown`, `Home`/`End`), `Enter` připojí vybraný profil
 do aktivního panelu a `Esc` dialog zavře. Připojení (včetně klíčenky) běží
@@ -135,9 +137,18 @@ ponechá panel lokální a zobrazí bezpečné oznámení bez tajných údajů.
 
 Přenos na pozadí zobrazuje průběh a chybový stav ve stavovém řádku;
 `Alt+Shift+X` požádá o kooperativní zrušení a zachová zdroj i původní cíl.
-Kopírování `Alt+D` otevírá dialog kopie v rámci backendu aktivního panelu;
-`Alt+P` přesune vybranou položku do druhého panelu a při rozdílných
-backendech použije stejný transfer worker na pozadí. Vzdálené panely
-odmítají lokální otevření/editor/spuštění/náhled/hledání/archivy s jasným
-oznámením a zápisy závislé na `Capabilities` (např. práva, symbolické
-odkazy) vrátí srozumitelný důvod, pokud je backend nepodporuje.
+`Alt+Shift+S` pozastaví běžící přenos na dalším bezpečném checkpointu, takže
+se přestanou číst další data a dočasný staging zůstane izolovaný od
+původního cíle; `Alt+Shift+R` pokračuje ve stejné operaci od tohoto bodu.
+Pozastavit nelze ještě nezařazenou (queued) položku a opakovaná pauza nebo
+resume vrátí srozumitelné oznámení. Pokud přenos skončil nebo byl přerušen,
+lze jej znovu bezpečně spustit či navázat jen tehdy, když oba backendy
+deklarují `Capabilities::resume`; jinak `ensure_resume_supported` vrátí
+typovanou chybu `Unsupported` s důvodem a data se nemění (vestavěné backendy
+`resume = false` poctivě uvádějí). Kopírování `Alt+D` otevírá dialog kopie
+v rámci backendu aktivního panelu; `Alt+P` přesune vybranou položku do
+druhého panelu a při rozdílných backendech použije stejný transfer worker na
+pozadí. Vzdálené panely odmítají lokální otevření/editor/spuštění/náhled/
+hledání/archivy s jasným oznámením a zápisy závislé na `Capabilities` (např.
+práva, symbolické odkazy) vrátí srozumitelný důvod, pokud je backend
+nepodporuje.

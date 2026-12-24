@@ -104,6 +104,10 @@ test_archive = "Alt+Shift+T"
 show_connections = "Alt+K"
 copy_to_other_panel = "Alt+Shift+D"
 cancel_transfer = "Alt+Shift+X"
+# Pauza běžícího přenosu na bezpečné hranici (Alt+Shift+S) a pokračování
+# pozastaveného přenosu (Alt+Shift+R).
+pause_transfer = "Alt+Shift+S"
+resume_transfer = "Alt+Shift+R"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).

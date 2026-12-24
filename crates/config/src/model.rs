@@ -86,7 +86,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 38] = [
+        let entries: [(&str, &str, &str, Action); 40] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -309,6 +309,18 @@ impl Config {
                 &bindings.cancel_transfer,
                 &defaults.cancel_transfer,
                 Action::CancelTransfer,
+            ),
+            (
+                "keybindings.pause_transfer",
+                &bindings.pause_transfer,
+                &defaults.pause_transfer,
+                Action::PauseTransfer,
+            ),
+            (
+                "keybindings.resume_transfer",
+                &bindings.resume_transfer,
+                &defaults.resume_transfer,
+                Action::ResumeTransfer,
             ),
         ];
 
@@ -594,6 +606,10 @@ pub struct Keybindings {
     /// Key chord cancelling the running background transfer
     /// (features 128, 129).
     pub cancel_transfer: String,
+    /// Key chord pausing the running background transfer (feature 185).
+    pub pause_transfer: String,
+    /// Key chord resuming the paused background transfer (feature 186).
+    pub resume_transfer: String,
 }
 
 impl Default for Keybindings {
@@ -639,6 +655,8 @@ impl Default for Keybindings {
             show_connections: "Alt+K".to_owned(),
             copy_to_other_panel: "Alt+Shift+D".to_owned(),
             cancel_transfer: "Alt+Shift+X".to_owned(),
+            pause_transfer: "Alt+Shift+S".to_owned(),
+            resume_transfer: "Alt+Shift+R".to_owned(),
         }
     }
 }

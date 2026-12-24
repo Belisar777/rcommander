@@ -19,6 +19,6 @@ pub use profile::{ProfileBackendConfig, connect_profile, resolve_profile};
 pub use sftp::{SftpAuth, SftpBackend, SftpConfig};
 pub use smb::{SmbBackend, SmbConfig, SmbCredentials};
 pub use transfer::{
-    TransferMode, TransferOptions, TransferPhase, TransferProgress, TransferReport, transfer_entry,
-    transfer_entry_with_progress,
+    TransferMode, TransferOptions, TransferPhase, TransferProgress, TransferReport,
+    ensure_resume_supported, transfer_entry, transfer_entry_with_progress,
 };

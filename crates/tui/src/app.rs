@@ -576,6 +576,8 @@ pub struct App {
     transfer_queue: BTreeMap<OperationId, TransferQueueItem>,
     active_transfer_id: Option<OperationId>,
     transfer_cancel_requested: bool,
+    transfer_pause_requested: bool,
+    transfer_resume_requested: bool,
     quick_preview: Option<QuickPreview>,
     directory_sizes: BTreeMap<PathBuf, u64>,
     pending_rename: Option<RenameRequest>,
@@ -668,6 +670,8 @@ impl App {
             transfer_queue: BTreeMap::new(),
             active_transfer_id: None,
             transfer_cancel_requested: false,
+            transfer_pause_requested: false,
+            transfer_resume_requested: false,
             quick_preview: None,
             directory_sizes: BTreeMap::new(),
             pending_rename: None,
@@ -934,6 +938,8 @@ impl App {
                 });
         if has_running {
             self.transfer_cancel_requested = true;
+            self.transfer_pause_requested = false;
+            self.transfer_resume_requested = false;
             self.notice = Some("Cancelling transfer...".to_owned());
         } else {
             self.set_notice("No transfer is running.");
@@ -944,6 +950,81 @@ impl App {
     #[must_use]
     pub fn take_transfer_cancel_request(&mut self) -> bool {
         std::mem::take(&mut self.transfer_cancel_requested)
+    }
+
+    /// Requests pause of the running background transfer at its next safe
+    /// checkpoint (feature 185).
+    pub fn request_transfer_pause(&mut self) {
+        let Some((label, state)) = self
+            .active_transfer_item()
+            .map(|item| (item.label.clone(), item.state.clone()))
+        else {
+            self.set_notice("No transfer is running.");
+            return;
+        };
+        match state {
+            OperationState::Running => {
+                self.transfer_pause_requested = true;
+                self.transfer_resume_requested = false;
+                self.notice = Some(format!("Pausing transfer {label}..."));
+            }
+            OperationState::Paused => {
+                self.set_notice(format!("Transfer {label} is already paused."));
+            }
+            OperationState::Queued => {
+                self.set_notice(format!(
+                    "Transfer {label} is queued and cannot be paused before it starts."
+                ));
+            }
+            OperationState::Completed
+            | OperationState::Failed { .. }
+            | OperationState::Cancelled => {
+                self.set_notice("No transfer is running.");
+            }
+        }
+    }
+
+    /// Takes the pending pause request for the event loop.
+    #[must_use]
+    pub fn take_transfer_pause_request(&mut self) -> bool {
+        std::mem::take(&mut self.transfer_pause_requested)
+    }
+
+    /// Requests resume of the paused background transfer (feature 186).
+    pub fn request_transfer_resume(&mut self) {
+        let Some((label, state)) = self
+            .active_transfer_item()
+            .map(|item| (item.label.clone(), item.state.clone()))
+        else {
+            self.set_notice("No transfer is paused.");
+            return;
+        };
+        match state {
+            OperationState::Paused => {
+                self.transfer_resume_requested = true;
+                self.transfer_pause_requested = false;
+                self.notice = Some(format!("Resuming transfer {label}..."));
+            }
+            OperationState::Running => {
+                self.set_notice(format!("Transfer {label} is already running."));
+            }
+            OperationState::Queued => {
+                self.set_notice(format!(
+                    "Transfer {label} is queued and cannot be resumed before it starts."
+                ));
+            }
+            OperationState::Completed
+            | OperationState::Failed { .. }
+            | OperationState::Cancelled => {
+                self.set_notice("No transfer is paused.");
+            }
+        }
+    }
+
+    /// Takes the pending resume request for the event loop.
+    #[must_use]
+    pub fn take_transfer_resume_request(&mut self) -> bool {
+        std::mem::take(&mut self.transfer_resume_requested)
     }
 
     /// Visible state of the latest transfer (feature 128).
@@ -986,7 +1067,7 @@ impl App {
             .count()
     }
 
-    /// Identifier of the currently running operation, if any.
+    /// Identifier of the currently running or paused operation, if any.
     #[must_use]
     pub fn active_transfer_id(&self) -> Option<OperationId> {
         self.active_transfer_id.or_else(|| {
@@ -995,6 +1076,23 @@ impl App {
                 .find(|item| matches!(item.state, OperationState::Running | OperationState::Paused))
                 .map(|item| item.id)
         })
+    }
+
+    fn active_transfer_item(&self) -> Option<&TransferQueueItem> {
+        self.active_transfer_id
+            .and_then(|id| self.transfer_queue.get(&id))
+            .or_else(|| {
+                self.transfer_queue
+                    .values()
+                    .find(|item| {
+                        matches!(item.state, OperationState::Running | OperationState::Paused)
+                    })
+                    .or_else(|| {
+                        self.transfer_queue
+                            .values()
+                            .find(|item| item.state == OperationState::Queued)
+                    })
+            })
     }
 
     /// Creates the running display before the worker is spawned.
@@ -1016,6 +1114,7 @@ impl App {
     ) {
         match event {
             QueueEvent::StateChanged { id, label, state } => {
+                let previous = self.transfer_queue.get(&id).map(|item| item.state.clone());
                 if state.is_terminal() {
                     if let Some(item) = self.transfer_queue.get_mut(&id) {
                         item.state = state;
@@ -1039,6 +1138,17 @@ impl App {
                             self.notice = None;
                         }
                     }
+                    if state == OperationState::Paused
+                        && previous.as_ref() != Some(&OperationState::Paused)
+                    {
+                        self.notice = Some(format!(
+                            "Transfer {label} paused at a safe checkpoint; staging is preserved."
+                        ));
+                    } else if state == OperationState::Running
+                        && previous == Some(OperationState::Paused)
+                    {
+                        self.notice = Some(format!("Transfer {label} resumed."));
+                    }
                     self.transfer_queue
                         .insert(id, TransferQueueItem { id, label, state });
                 }
@@ -1055,6 +1165,8 @@ impl App {
                 if self.active_transfer_id == Some(id) {
                     self.active_transfer_id = None;
                 }
+                self.transfer_pause_requested = false;
+                self.transfer_resume_requested = false;
                 let display_label = self
                     .transfer
                     .as_ref()
@@ -1771,6 +1883,8 @@ impl App {
             Action::ShowConnections => self.open_connections(),
             Action::CopyToOtherPanel => self.start_copy_to_other(),
             Action::CancelTransfer => self.request_transfer_cancel(),
+            Action::PauseTransfer => self.request_transfer_pause(),
+            Action::ResumeTransfer => self.request_transfer_resume(),
             Action::Cancel => self.quit(),
         }
     }
@@ -7972,5 +8086,108 @@ mod tests {
         fresh.size = Some(4096);
         app.apply_listing(PanelId::Left, Path::new("/work"), vec![fresh]);
         assert_eq!(app.panel(PanelId::Left).entries()[0].size, Some(2048));
+    }
+    #[test]
+    fn pause_and_resume_requests_follow_queue_state_and_explain_invalid_states() {
+        use rcommander_core::queue::OperationOutcome;
+
+        let mut app = App::new();
+        app.handle_action(Action::PauseTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("No transfer is running")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(!app.take_transfer_pause_request());
+
+        app.handle_action(Action::ResumeTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("No transfer is paused")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(!app.take_transfer_resume_request());
+
+        app.apply_transfer_queue_event(QueueEvent::StateChanged {
+            id: 7,
+            label: "queued job".to_owned(),
+            state: OperationState::Queued,
+        });
+        app.handle_action(Action::PauseTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("queued and cannot be paused")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(!app.take_transfer_pause_request());
+
+        app.apply_transfer_queue_event(QueueEvent::StateChanged {
+            id: 7,
+            label: "queued job".to_owned(),
+            state: OperationState::Running,
+        });
+        assert_eq!(app.running_transfer_count(), 1);
+        assert_eq!(app.active_transfer_id(), Some(7));
+        app.handle_action(Action::PauseTransfer);
+        assert!(app.take_transfer_pause_request());
+        app.handle_action(Action::ResumeTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("already running")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(!app.take_transfer_resume_request());
+
+        app.apply_transfer_queue_event(QueueEvent::StateChanged {
+            id: 7,
+            label: "queued job".to_owned(),
+            state: OperationState::Paused,
+        });
+        assert_eq!(app.paused_transfer_count(), 1);
+        assert_eq!(app.active_transfer_id(), Some(7));
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("paused at a safe checkpoint") && notice.contains("staging")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        app.handle_action(Action::PauseTransfer);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("already paused")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(!app.take_transfer_pause_request());
+        app.handle_action(Action::ResumeTransfer);
+        assert!(app.take_transfer_resume_request());
+
+        app.apply_transfer_queue_event(QueueEvent::StateChanged {
+            id: 7,
+            label: "queued job".to_owned(),
+            state: OperationState::Running,
+        });
+        assert_eq!(app.paused_transfer_count(), 0);
+        assert_eq!(app.running_transfer_count(), 1);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("resumed")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        app.apply_transfer_queue_event(QueueEvent::Finished {
+            id: 7,
+            outcome: OperationOutcome::Cancelled,
+        });
+        assert_eq!(app.running_transfer_count(), 0);
+        assert_eq!(app.active_transfer_id(), None);
+        assert!(!app.take_transfer_pause_request());
+        assert!(!app.take_transfer_resume_request());
     }
 }

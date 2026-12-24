@@ -1350,7 +1350,19 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   - nepodporovaný resume se nesimuluje a neztratí data;
   - testy pokryjí pauzu, pokračování, nepodporovaný backend, chybu uprostřed
     a zachování původního cíle.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-24). `crates/config` přidává akce
+  `PauseTransfer` (`Alt+Shift+S`) a `ResumeTransfer` (`Alt+Shift+R`) včetně
+  validace a ukázkové konfigurace; `App` a event loop je předávají frontě
+  jako kooperativní pauzu/resume bez blokování render smyčky. Worker
+  kontroluje checkpoint v každém progress callbacku, takže pauza zastaví
+  čtení dalších souborů a ponechá staging izolovaný od původního cíle; chyba
+  uprostřed přenosu staging uklidí a zachová zdroj i původní cíl.
+  `rcommander_fs_remote::ensure_resume_supported` ověří `Capabilities::resume`
+  obou backendů pro obnovení přerušeného přenosu a jinak vrátí
+  `Unsupported` s důvodem bez změny dat; vestavěné backendy poctivě hlásí
+  `resume = false`. Testy pokrývají pauzu, pokračování, nepodporovaný
+  backend, chybu uprostřed, zachování zdroje a původního cíle, validní
+  stavy/oznámení a dostupnost akcí v paletě. ADR-053.
 
 ### E7-T03 — Paralelní kopírování s omezenou souběžností
 
