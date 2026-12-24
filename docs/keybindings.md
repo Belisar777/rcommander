@@ -116,3 +116,28 @@ Zobrazí textový nebo metadatový náhled aktuální položky v druhém panelu.
 `Esc` nebo druhý stisk `Alt+Q` náhled zavře; jiná akce jej nejprve zavře
 a teprve potom provede svou činnost. Binární soubory, obrázky a PDF se
 zobrazují jen jako metadata, žádný interní prohlížeč se nespouští.
+
+## Vzdálené systémy a přenosy
+
+| Klávesa | Akce |
+|---|---|
+| `Alt+K` | dialog uložených profilů připojení (`[connections] profiles`) |
+| `Alt+Shift+D` | kopírovat vybranou položku do druhého panelu přes pracovní vlákno |
+| `Alt+Shift+X` | zrušit běžící přenos na pozadí |
+
+Všechny tři akce jsou dostupné i z příkazové palety (`Ctrl+P`) a jejich
+zkratky lze přepsat v `[keybindings]`. Dialog profilů se ovládá šipkami
+(včetně `PageUp`/`PageDown`, `Home`/`End`), `Enter` připojí vybraný profil
+do aktivního panelu a `Esc` dialog zavře. Připojení (včetně klíčenky) běží
+v pracovním vlákně, takže TUI zůstává responzivní; úspěch přepne aktivní
+panel na vzdálenou cestu `/`, chyba (např. nedostupná klíčenka nebo server)
+ponechá panel lokální a zobrazí bezpečné oznámení bez tajných údajů.
+
+Přenos na pozadí zobrazuje průběh a chybový stav ve stavovém řádku;
+`Alt+Shift+X` požádá o kooperativní zrušení a zachová zdroj i původní cíl.
+Kopírování `Alt+D` otevírá dialog kopie v rámci backendu aktivního panelu;
+`Alt+P` přesune vybranou položku do druhého panelu a při rozdílných
+backendech použije stejný transfer worker na pozadí. Vzdálené panely
+odmítají lokální otevření/editor/spuštění/náhled/hledání/archivy s jasným
+oznámením a zápisy závislé na `Capabilities` (např. práva, symbolické
+odkazy) vrátí srozumitelný důvod, pokud je backend nepodporuje.

@@ -1907,7 +1907,7 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 ## ADR-049 — Akceptace etapy 6 a dokumentovaná omezení vzdálených systémů
 
 - **Datum:** 2026-12-23
-- **Stav:** přijato, upřesněno ADR-050
+- **Stav:** přijato, upřesněno ADR-050 a ADR-051
 - **Kontext:** E6-T07 (funkce 108–110, 112–113, 120–124, 128–129) má ověřit
   scénář 6 z `SPEC.md` §7 (FTP/FTPS, SFTP klíčem i agentem, SMB, přenos
   oběma směry, přerušení nepoškodí původní cíl), zdokumentovat profily,
@@ -1958,7 +1958,7 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 ## ADR-050 — Audit etapy 6: částečná akceptace, oprava stavu a počtů
 
 - **Datum:** 2026-12-23
-- **Stav:** přijato
+- **Stav:** přijato, výhrada vyřešena ADR-051
 - **Kontext:** Uživatel před pokračováním na etapu 7 požadoval ověřit, že
   etapa 6 je skutečně hotová a že stav v Markdown souborech odpovídá
   reálnému kódu. Audit porovnal `SPEC.md` §3.6, §7 a §8 s workspace a s
@@ -2014,3 +2014,62 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`, `cargo build --release`) a jejich výsledek
   zaznamenán v `PROGRESS.md`. Kód se v rámci auditu neměnil.
+
+
+## ADR-051 — Napojení vzdálených připojení, profilů a přenosů do aplikace/TUI
+
+- **Datum:** 2026-12-24
+- **Stav:** přijato
+- **Kontext:** E6-T08 vznikl po auditu ADR-050, protože vzdálené backendy,
+  profily, klíčenka a transfer worker byly hotové jen v knihovnách. Běžící
+  aplikace neměla způsob, jak načíst `[connections] profiles`, připojit
+  vybraný profil do panelu ani spustit přenos na pozadí s průběhem a
+  zrušením. Akceptace E6-T08 vyžaduje produkční volající
+  `App::request_transfer`, bezpečné chyby bez tajných údajů, respektování
+  `Capabilities` a offline testy bez reálných serverů.
+- **Rozhodnutí:**
+  - `crates/app/src/main.rs` předává načtenou konfiguraci včetně
+    `[connections]` v `ShellOptions.config` a produkční `rcommander_tui::run`
+    používá `SystemProfileConnector` (`connect_profile` + `SystemKeyring`).
+    `crates/app` tak nepotřebuje přímou závislost na `rcommander-fs-remote`;
+    TUI zůstává vlastníkem backend routingu i připojení.
+  - `crates/tui/src/remote.rs` zavádí `ProfileConnector`, `BackendRouter` a
+    `PanelBackends`: každý panel má přiřazený lokální nebo připojený vzdálený
+    backend a připojené backendy se znovu použijí podle názvu profilu.
+    Testovací `FakeRemoteBackend` a fake `ProfileConnector` umožňují plné
+    offline ověření bez sítě a bez klíčenky.
+  - Nová akce `ShowConnections` (`Alt+K`, v keymapě, paletě, konfiguraci a
+    `config.example.toml`) otevře dialog uložených profilů. Připojení běží
+    v pracovním vlákně; TUI zůstává responzivní, výsledek se aplikuje až po
+    úspěchu a při chybě panel zůstane na původním backendu. Úspěch přepne
+    panel na vzdálenou cestu `/`, vyčistí zastaralý journal/batch-rename
+    stav a načte výpis; chyby jsou bezpečné a neobsahují hesla ani účty.
+  - `CopyToOtherPanel` (`Alt+Shift+D`) a přesun `Move` mezi rozdílnými
+    backendy vytvoří `TransferTask` a předají jej `spawn_transfer`;
+    `transfer_entry_with_progress` zajišťuje ověřenou kopii, bezpečnou
+    náhradu a kooperativní zrušení. Stejný backend používá přímou metodu
+    backendu (kopie v dialogu, přesun v rámci backendu). `CancelTransfer`
+    (`Alt+Shift+X`) požádá worker o zrušení. Existující cíl bez nahrazení
+    transfer odmítne a zachová zdroj i původní cíl; fronta přenosů zůstává
+    etapě 7.
+  - Vzdálené panely odmítají lokální otevření, editor, spuštění, rychlý
+    náhled, hledání a archivy s vysvětlujícím oznámením. Operace závislé na
+    schopnostech (`create_symlink`, `create_hardlink`, `chmod`, `chown`)
+    kontrolují `Capabilities` před zápisem a vrací `CoreError::Unsupported`
+    s názvem operace; přenosy ověřují schopnosti cíle preflightem.
+  - Klávesy zůstávají v `[keybindings]`, výchozí profil dál nepoužívá
+    F1–F10 a všechny nové akce jsou v příkazové paletě.
+- **Důsledky:** Funkce 108–110, 113, 120–124, 128 a 129 jsou uživatelsky
+  dostupné z běžící aplikace. Etapa 6 je tím uzavřená bez výhrady
+  k uživatelskému napojení; volitelné live SFTP/SMB/keyring testy zůstávají
+  `#[ignore]` kvůli prostředí bez serverů a izolované klíčenky. Etapa 7
+  (fronty, pauza/resume, úplné read-only 198) se bez schválení nezačíná.
+- **Ověření:** `crates/tui/src/lib.rs` přidává 8 offline testů (profily
+  z akce i palety, asynchronní připojení a navigace, chyba připojení a
+  chybějící profily, omezení vzdáleného panelu a `Capabilities`, kopie
+  z palety přes background worker, zrušení se zachováním zdroje a
+  responzivitou UI, přesun mezi backendy včetně selhání, přenos mezi dvěma
+  profily), `crates/tui/src/ui.rs` test vykreslení dialogu a označení panelu
+  a `crates/app/tests/config_diagnostics.rs` test načtení profilů bez
+  citlivých údajů. Povinné kontroly prošly (`cargo test --workspace`: 908
+  testů, 0 selhalo, 7 ignorovaných; release build bez varování).

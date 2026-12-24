@@ -1038,22 +1038,20 @@ extrakcí; prototyp tvorby zbývá dokončit v E5-T03.
   `README.md` a `config.example.toml`. Všechny povinné kontroly prošly
   (773 testů, 0 selhalo; release build bez varování).
 
-## Etapa 6 — Vzdálené systémy (DONE s výhradou)
+## Etapa 6 — Vzdálené systémy (DONE)
 
 Funkční rozsah: 108–110, 112–113, 120–124, 128–129 (`SPEC.md` §3.6 a §8).
 Funkce 111 (SCP), 114–119 jsou **Neimplementovat**. Fronta přenosů 125–126
 a pauza/pokračování patří do etapy 7. Hesla nikdy do TOML, logů ani
 repozitáře; TLS certifikáty a SSH host keys se ověřují.
-**Výjimka (audit 2026-12-23):** E6-T06 nesplňuje plnou akceptaci běžícího
-produktu. Vzdálené backendy, profily a transfer worker jsou hotové jen
-v knihovnách: `crates/app` nezávisí na `rcommander-fs-remote`, TUI používá
-jediný lokální backend a `App::request_transfer` se v produkčním kódu nevolá
-(volá ho jen test v `crates/tui/src/lib.rs`). V běžící binárce proto nelze
-vybrat profil, připojit FTP/FTPS/SFTP/SMB ani spustit přenos na pozadí
-(funkce 108–110, 113, 120, 124, 128 a 129 jsou dostupné jen z knihovny/testů).
-Doplnění řeší **E6-T08 (TODO)**; etapa 6 není plně uzavřená. Live testy SFTP
-(klíč/agent), SMB a keyring navíc v tomto prostředí neběžely, takže scénář 6
-není plně end-to-end ověřený.
+
+**Uzavření (2026-12-24):** E6-T01 až E6-T08 jsou hotové a otestované; E6-T08
+napojil profily, připojení a přenosy na pozadí do běžící aplikace/TUI, takže
+dřívější výhrada auditu 2026-12-23 je vyřešená. Volitelné live testy SFTP
+(klíč/agent), SMB a skutečný keyring roundtrip v tomto prostředí neběžely
+(`sshd`, `smbd`/`smbpasswd` ani izolovaná Secret Service nejsou dostupné);
+offline akceptace a všechny povinné kontroly prošly. To je omezení prostředí
+pro volitelné `#[ignore]` testy, nikoli nehotový úkol.
 
 ### E6-T01 — FTP a FTPS backend
 
@@ -1209,7 +1207,8 @@ není plně end-to-end ověřený.
     responzivní (ověřeno kanálem a testem stavu);
   - přerušení/chyba nepoškodí původní cílový soubor;
   - testy pokryjí průběh, chybový stav, souběh s ovládáním UI a úklid dat.
-- Stav: **TODO** (částečná implementace; audit 2026-12-23) —
+- Stav: **DONE** (2026-12-24; původní částečná implementace doplněna
+  produkčním napojením v E6-T08) —
   `crates/fs-remote/src/transfer.rs` rozšířen o
   `transfer_entry_with_progress`, `TransferProgress` (fáze, celkový a
   přenesený počet souborů/bajtů) a kooperativní zrušení přes chybu callbacku;
@@ -1222,13 +1221,11 @@ není plně end-to-end ověřený.
   Testy: 3 nové fs-remote testy průběhu a zrušení (13 transfer celkem),
   2 worker testy (pozadí, zrušení se zachováním cíle a zdroje, UI reaguje
   na vstup při blokovaném přenosu), 1 test přes event-loop helpery a 1 render
-  test průběhu/chyby. ADR-048. **Akceptace „spouštět přenosy na pozadí“ však
-  není v běžící aplikaci splněna:** `App::request_transfer` se v produkčním
-  kódu nevolá (jen v testu `crates/tui/src/lib.rs`), neexistuje produkční
-  akce/paleta/dialog pro připojení profilu nebo spuštění vzdáleného přenosu
-  a `crates/app` nezávisí na `rcommander-fs-remote`. Worker a vykreslení
-  průběhu jsou hotové a otestované, ale uživatel je z TUI nemůže spustit;
-  doplnění řeší E6-T08.
+  test průběhu/chyby. ADR-048. Produkční volající `App::request_transfer`
+  (`run_pending_copy_to_other` a `run_pending_move` pro přenosy mezi různými
+  backendy), akce `CopyToOtherPanel`/`CancelTransfer` a vykreslení stavu
+  doplnil E6-T08; akceptace „spouštět přenosy na pozadí“ je splněna
+  v běžící aplikaci (ověřeno offline testy E6-T08).
 
 ### E6-T07 — Akceptační scénáře, dokumentace a regrese etapy 6
 
@@ -1262,10 +1259,9 @@ není plně end-to-end ověřený.
   `sshd`, `smbd`/`smbclient`/`smbpasswd` a izolovaná Secret Service v
   prostředí chybí, takže live SFTP/SMB/keyring testy neběžely. Známá
   omezení: chybějící uživatelské napojení vzdálených připojení, profilů
-  a přenosů na pozadí do TUI/aplikace (evidováno jako E6-T08 TODO, kvůli
-  tomu je E6-T06 částečný a etapa 6 DONE s výhradou), jen explicitní FTPS,
-  průběh po souborech a fronta/resume až v etapě 7. ADR-049, upřesněno
-  ADR-050.
+  a přenosů na pozadí do TUI/aplikace (v době E6-T07; doplněno v E6-T08),
+  jen explicitní FTPS, průběh po souborech a fronta/resume až v etapě 7.
+  ADR-049, upřesněno ADR-050 a ADR-051.
 
 ### E6-T08 — Napojení vzdálených připojení, profilů a přenosů do aplikace/TUI
 
@@ -1294,7 +1290,25 @@ není plně end-to-end ověřený.
     profilu, spuštění transferu z akce/palety, průběh, chybu, zrušení a
     responzivitu UI; chybějící klíčenka/síť nespadne;
   - dokumentace a klávesy jsou aktualizované, povinné kontroly projdou.
-- Stav: **TODO** (audit 2026-12-23).
+- Stav: **DONE** (2026-12-24). `crates/app/src/main.rs` předává načtenou
+  konfiguraci včetně `[connections] profiles` do TUI; produkční `run` používá
+  `SystemProfileConnector` (`connect_profile` + `SystemKeyring`). TUI drží
+  `PanelBackends` s lokálním backendem a připojenými vzdálenými backendy,
+  `ShowConnections` (`Alt+K`) otevře dialog uložených profilů, připojení
+  probíhá v pracovním vlákně a úspěch přepne aktivní panel na vzdálenou cestu
+  `/` (chyba ponechá lokální panel a bezpečné oznámení). `CopyToOtherPanel`
+  (`Alt+Shift+D`) a přesun `Move` mezi různými backendy spouštějí
+  `transfer_entry_with_progress` přes `TransferTask`/transfer worker
+  s průběhem, chybou a zrušením (`CancelTransfer`, `Alt+Shift+X`); přenos na
+  sebe, existující cíl bez potvrzení a chyby zachovají zdroj i původní cíl.
+  Vzdálené panely odmítají lokální otevření/editor/spuštění/náhled/hledání/
+  archivy a operace respektují `Capabilities` (`Unsupported` s důvodem).
+  Testy: 8 nových TUI testů (výběr a asynchronní připojení profilu včetně
+  navigace, chyba připojení bez pádu, omezení a schopnosti vzdáleného panelu,
+  kopie z palety přes worker, zrušení se zachováním zdroje a responzivitou,
+  přesun mezi backendy včetně selhání, přenos mezi dvěma profily, vykreslení
+  dialogu a označení panelu) a 1 app integrační test načtení profilů bez
+  citlivých údajů. ADR-051.
 
 ## Etapa 7 — Fronty a synchronizace (TODO)
 

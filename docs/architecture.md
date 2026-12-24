@@ -20,7 +20,7 @@ rozsah funkcí je `SPEC.md`; tento dokument nevymýšlí nové funkce.
 ## Směr závislostí
 
 ```
-app ──> tui ──> config, archive, rename, search
+app ──> tui ──> config, archive, rename, search, fs-remote
  │       └──> core <── fs-local, fs-remote, archive, rename, search
  ├──> config, fs-local
  └──> core
@@ -108,12 +108,23 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   přes kanál; `App::request_transfer` + event-loop helpery startují a
   odebírají aktualizace neblokujícím `try_recv`, `TransferDisplay` nese
   průběh i chybový stav a stavový řádek jej vykreslí. Fronta přenosů patří
-  etapě 7. **Audit 2026-12-23:** `App::request_transfer` nemá produkčního
-  volajícího (volá ho jen test v `crates/tui/src/lib.rs`), `crates/app`
-  nezávisí na `rcommander-fs-remote` a chybí akce/paleta/dialog pro výběr
-  profilu, připojení vzdáleného backendu či spuštění přenosu; worker a
-  vykreslení jsou dostupné jen testům, takže E6-T06 je částečný TODO a
-  doplnění řeší E6-T08 TODO. Podrobnosti: ADR-048, ADR-050.
+  etapě 7. Podrobnosti: ADR-048.
+- Napojení vzdálených systémů do aplikace/TUI (`crates/app/src/main.rs`,
+  `crates/tui/src/{remote,lib,app,ui}.rs`, funkce 108–110, 113, 120–124,
+  128, 129): aplikace předává načtenou konfiguraci včetně
+  `[connections] profiles` v `ShellOptions::config`; produkční `run` používá
+  `SystemProfileConnector` (`connect_profile` + `SystemKeyring`) a TUI drží
+  `PanelBackends` s lokálním backendem, připojenými profily a přiřazením
+  backendu k panelu. `ShowConnections` (`Alt+K`) otevře dialog uložených
+  profilů, připojení běží v pracovním vlákně a úspěch přepne aktivní panel
+  na vzdálenou cestu `/` (chyba ponechá lokální panel a bezpečné oznámení).
+  `CopyToOtherPanel` (`Alt+Shift+D`) a přesun `Move` mezi různými backendy
+  předají `TransferTask` transfer workeru; `CancelTransfer` (`Alt+Shift+X`)
+  požádá o kooperativní zrušení. Vzdálené panely odmítají lokální otevření,
+  editor, spuštění, náhled, hledání a archivy; zápisy kontrolují
+  `Capabilities` a nepodporované operace vrací `Unsupported` s důvodem.
+  `App::request_transfer` má produkční volající v event-loop helperu
+  `run_pending_copy_to_other`/`run_pending_move`. Podrobnosti: ADR-051.
 - Schopnosti backendů (`Capabilities`) jsou poctivé a odpovídají skutečně
   implementovaným metodám:
 

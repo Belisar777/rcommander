@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 6 DONE s výhradou (výhrady v etapě 2), etapa 7 nezačata
+## Stav: etapa 6 DONE (výhrady v etapě 2), etapa 7 nezačata
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -90,34 +90,34 @@ sekci „Co zatím není implementované“ a `TASKS.md`:
   obrázků a PDF. Uložené filtry se validují a ukládají do běžící
   konfigurace `[search]` (do souboru `config.toml` se zatím nezapisují).
 
-Etapa 6 (vzdálené systémy) je **DONE s výhradou** (audit 2026-12-23):
-v knihovnách jsou hotové FTP/FTPS, SFTP (klíč i ssh-agent), SMB/Samba,
-uložené profily s klíčenkou, ověřené přenosy mezi servery
-v `rcommander-fs-remote` a průběh přenosů na pozadí s workerem
-v `rcommander-tui`. **Výhrada:**
-běžící aplikace vzdálené systémy nenabízí — `crates/app` nezávisí na
-`rcommander-fs-remote`, TUI používá jediný lokální backend a
-`App::request_transfer` se v produkčním kódu nevolá (jen v testu
-`crates/tui/src/lib.rs`). Chybí akce/paleta/dialog pro výběr profilu,
-připojení FTP/FTPS/SFTP/SMB a spuštění přenosu na pozadí (funkce 108–110,
-113, 120, 124, 128 a 129 jsou uživatelsky dostupné jen z knihovny/testů);
-doplnění řeší **E6-T08 (TODO)**, kvůli tomu je E6-T06 částečný TODO a etapa
-6 není plně uzavřená. Volitelné live síťové testy jsou připravené a
-dokumentované, ale v prostředí bez `sshd`/`smbd`/izolované Secret Service
-neběžely (viz `docs/security.md`); offline části scénáře 6 (FTP/FTPS
-loopback, SFTP validace/known_hosts, SMB fake seam) prošly.
+Etapa 6 (vzdálené systémy) je **DONE** (2026-12-24): v knihovnách jsou
+hotové FTP/FTPS, SFTP (klíč i ssh-agent), SMB/Samba, uložené profily
+s klíčenkou, ověřené přenosy mezi servery v `rcommander-fs-remote` a průběh
+přenosů na pozadí s workerem v `rcommander-tui`. Napojení do běžící
+aplikace (E6-T08) načítá `[connections] profiles` z konfigurace a používá
+`SystemProfileConnector` (`connect_profile` + `SystemKeyring`); v TUI lze
+akcí `Alt+K` nebo z příkazové palety vybrat uložený profil a připojit
+vzdálený backend do aktivního panelu (připojení běží v pracovním vlákně,
+chyba ponechá lokální panel). Kopie do druhého panelu (`Alt+Shift+D`) a
+přesun mezi různými backendy běží přes transfer worker na pozadí s průběhem,
+chybovým stavem a zrušením (`Alt+Shift+X`); selhání ani zrušení nepoškodí
+zdroj nebo původní cíl. Vzdálené panely odmítají lokální otevření/editor/
+spuštění/náhled/hledání/archivy a operace respektují `Capabilities` backendu
+(nepodporované vrátí srozumitelný důvod). Volitelné live síťové testy jsou
+připravené a dokumentované, ale v prostředí bez `sshd`/`smbd`/izolované
+Secret Service neběžely (viz `docs/security.md`); offline části scénáře 6
+(FTP/FTPS loopback, SFTP validace/known_hosts, SMB fake seam) a TUI testy
+připojení a přenosů prošly.
 
 Co zatím **není** implementované: fronty a synchronizace, včetně fronty
 přenosů, pauzy/resume a paralelního kopírování (etapa 7; úplné vynucení
 read-only pro všechny zápisy), Linux integrace (etapa 8), stabilizace
 (etapa 9), ukládání změn z konfiguračního dialogu a uložených filtrů do
-souboru. Dále nejsou dokončeny E6-T08 a plná akceptace E6-T06 (napojení
-vzdálených připojení, profilů a transfer workeru do aplikace/TUI),
-E2-T11 (kopírování do schránky: chybí OSC 52 a testy, používá se
-`wl-copy`/`xclip` a chyba se tiše ignoruje) a E2-T12 (Undo běžného
-přejmenování/kopie: `Action::Undo` obsluhuje jen dávku hromadného
-přejmenování; `Journal::undo` je pro běžné operace jen stub). Podrobný
-přehled je v `TASKS.md` a `PROGRESS.md`.
+souboru. Dále nejsou dokončeny E2-T11 (kopírování do schránky: chybí OSC 52
+a testy, používá se `wl-copy`/`xclip` a chyba se tiše ignoruje) a E2-T12
+(Undo běžného přejmenování/kopie: `Action::Undo` obsluhuje jen dávku
+hromadného přejmenování; `Journal::undo` je pro běžné operace jen stub).
+Podrobný přehled je v `TASKS.md` a `PROGRESS.md`.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.
 
@@ -131,29 +131,29 @@ Co v projektu existuje:
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
   030, 032–036, 041–044, 046, 049, 051–057, 059–065, 070–075, 080–089,
   140–142, 145, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
-  105–107; schránka 037, 038, 040 je jen částečná — 039 je zakázaná)
-  s testy vykreslení přes `TestBackend` a korektním obnovením terminálu;
+  105–107, 108–110, 113, 120–124, 128–129; schránka 037, 038, 040 je jen
+  částečná — 039 je zakázaná) s testy vykreslení přes `TestBackend`
+  a korektním obnovením terminálu; součástí je dialog vzdálených profilů,
+  asynchronní připojení backendu a přenosy na pozadí s průběhem/zrušením;
 - archivy v `rcommander-archive` (funkce 090–093, 095–096, 099–103,
   105–107): ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR (RAR jen čtení/extrakce),
   detekce podle magic bytes, bezpečná extrakce, tvorba, přebalení, integrita,
   hesla u podporovaných formátů, limity a read-only odmítnutí zápisů;
   v TUI `Enter` otevře read-only virtuální panel archivu, extrakce/tvorba/
   přidání/integrita jsou v keymapě i paletě a běží na pozadí;
-- vzdálené backendy v `rcommander-fs-remote`: FTP/FTPS (funkce 108, 109),
-  SFTP s ověřením SSH host key, klíčem i ssh-agentem (funkce 110, 112, 121,
-  122), SMB/Samba (funkce 113, čistě Rust `smb2`, jen pojmenované účty,
-  podepisování, bezpečný zápis přes dočasný soubor), profily připojení
-  a klíčenka Secret Service (funkce 120, 123), ověřený přenos mezi servery
-  (funkce 124) a průběh přenosů na pozadí ve workeru (funkce 128, 129).
-  **Výhrada auditu 2026-12-23:** tyto funkce jsou dostupné jen z knihovny
-  a testů, ne z běžící aplikace/TUI (chybějící napojení profilů, připojení
-  a přenosů na pozadí eviduje E6-T08 TODO; E6-T06 je proto částečný).
+- vzdálené backendy v `rcommander-fs-remote` a jejich napojení v TUI:
+  FTP/FTPS (funkce 108, 109), SFTP s ověřením SSH host key, klíčem
+  i ssh-agentem (funkce 110, 112, 121, 122), SMB/Samba (funkce 113, čistě
+  Rust `smb2`, jen pojmenované účty, podepisování, bezpečný zápis přes
+  dočasný soubor), profily připojení a klíčenka Secret Service (funkce 120,
+  123), ověřený přenos mezi servery (funkce 124) a průběh přenosů na pozadí
+  ve workeru (funkce 128, 129). Profily se načítají z `[connections]`,
+  připojení a přenosy spouští TUI z akcí/palety (viz `docs/keybindings.md`).
   Známá omezení: jen explicitní FTPS, SFTP/SMB bez atomického rename,
   chmod/chown/symlinků a resume, průběh po souborech (ne bajtových blocích;
   `streaming = true` označuje proudové metody uvnitř backendů,
   `FileBackend::read_file`/`write_file` a server-to-server přenos jsou
-  celosouborové) a chybějící uživatelské napojení vzdálených připojení do
-  TUI;
+  celosouborové); fronta přenosů, pauza a resume patří do etapy 7;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,

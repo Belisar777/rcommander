@@ -319,28 +319,26 @@ SMB používá in-memory fake interního seamu `SmbOps` a SFTP ověřuje validac
 | SMB/Samba | 37 fake-seam testů backendu (bezpečný zápis, kopie, přesun, mazání bez následování odkazů) | `smb_round_trip_against_local_server` proti izolovanému `smbd` |
 | Přerušení nepoškodí původní cíl | `scenario_6_*` zruší přenos před instalací a simuluje selhání `STOR`; původní `keep.bin` zůstane beze změny a po sobě není žádný dočasný soubor. Dále `transfer::tests::cancellation_*`, `failure_in_the_middle_*`, `install_rename_failure_*`, `content_verification_failure_*` a TUI `transfer_worker::tests::cancellation_preserves_target_and_source_and_ui_handles_input_while_running` | ručně na izolovaném serveru: cílový soubor existuje, přenos přerušte (zrušení workeru nebo uzavření spojení) a ověřte, že původní cíl má stejný obsah/checksum a v cílové složce nezůstala dočasná data |
 
-**Stav ověření (2026-12-23):** všechny offline testy scénáře 6 prošly.
-V tomto prostředí nejsou dostupné `sshd`, `smbd`/`smbclient`/`smbpasswd` ani
-izolovaná Secret Service, proto se volitelné live testy SFTP, SMB a skutečný
-keyring roundtrip nespustily; v `TASKS.md` a `PROGRESS.md` je to uvedené jako
-známé omezení prostředí. Před ruční akceptací na jiném stroji je spusťte
-podle tabulky výše v jednorázovém kontejneru. Offline průchod testů sám
-neznamená plnou akceptaci běžící aplikace: etapa 6 je po auditu 2026-12-23
-`DONE s výhradou`, protože napojení vzdálených backendů, profilů a transfer
-workeru do `rcommander-app`/TUI chybí (E6-T06 částečný, E6-T08 TODO; viz
-známá omezení níže).
+**Stav ověření (2026-12-24):** všechny offline testy scénáře 6 a TUI testy
+připojení a přenosů prošly. V tomto prostředí nejsou dostupné `sshd`,
+`smbd`/`smbclient`/`smbpasswd` ani izolovaná Secret Service, proto se
+volitelné live testy SFTP, SMB a skutečný keyring roundtrip nespustily;
+v `TASKS.md` a `PROGRESS.md` je to uvedené jako omezení prostředí. Před
+ruční akceptací na jiném stroji je spusťte podle tabulky výše v
+jednorázovém kontejneru. Offline průchod testů nenahrazuje live ověření
+proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
+(E6-T08) **DONE**.
 
 ### Známá omezení etapy 6
 
-- **Výhrada auditu 2026-12-23:** etapa 6 je `DONE s výhradou`. Vzdálené
-  backendy, profily a transfer worker jsou hotové v knihovnách, ale běžící
-  aplikace je nepoužívá: `crates/app` nezávisí na `rcommander-fs-remote`,
-  TUI používá jediný lokální backend a `App::request_transfer` nemá
-  produkčního volajícího (jen test v `crates/tui/src/lib.rs`). Chybí
-  akce/paleta/dialog pro výběr profilu, připojení FTP/FTPS/SFTP/SMB a
-  spuštění přenosu na pozadí (funkce 108–110, 113, 120, 124, 128 a 129 jsou
-  uživatelsky dostupné jen z knihovny/testů); E6-T06 je proto částečný TODO
-  a doplnění řeší E6-T08 TODO.
+- **Napojení do TUI (E6-T08):** aplikace načítá `[connections] profiles`
+  a TUI připojuje vybraný profil přes `SystemProfileConnector` na pozadí;
+  tajné údaje se nikdy nedostanou do chybového oznámení (sdílený backend
+  vrací jen bezpečně naformátované chyby). Vzdálené panely odmítají lokální
+  otevření/editor/spuštění/náhled/hledání/archivy, protože by předávaly
+  vzdálenou cestu lokálním nástrojům. Kopie do druhého panelu a přesun mezi
+  různými backendy běží přes transfer worker; existující cíl přenos bez
+  nahrazení odmítne a zachová zdroj i původní cíl (tichý overwrite neexistuje).
 - Explicitní FTPS (`AUTH TLS`) je podporované; implicitní FTPS ne.
 - SFTP a SMB nedeklarují `atomic_rename`, `chmod`, `chown`, `symlink`,
   `hardlink` ani `resume`; nepodporované metody vrací `Unsupported`.
@@ -370,3 +368,13 @@ integraci archivů pokrývají testy `crates/tui` přes `TestBackend` (vstup do
 archivu, navigace, extrakce na pozadí, chybové cesty s přesnou cestou,
 klávesové mapování, malý terminál, read-only blokace). Žádná reálná
 uživatelská data se nepoužívají.
+
+Vzdálené TUI napojení testují `crates/tui` zcela offline s fake
+`ProfileConnector` a `FakeRemoteBackend` nad dočasným adresářem: otevření
+profilů z akce i palety, asynchronní připojení a navigaci, chybu připojení
+bez pádu, omezení lokálních akcí a kontrolu `Capabilities`, kopii z palety
+přes transfer worker, zrušení se zachováním zdroje a původního cíle,
+přesun mezi backendy včetně selhání, přenos mezi dvěma profily a vykreslení
+dialogu/označení panelu. `crates/app` ověřuje načtení `[connections]` bez
+citlivých údajů; testy nepoužívají reálné servery, klíčenku ani uživatelské
+adresáře.
