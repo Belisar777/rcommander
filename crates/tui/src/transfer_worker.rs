@@ -1,22 +1,24 @@
-//! Background server-to-server and local transfer worker (features 128, 129).
+//! Background server-to-server and local transfer worker (features 128, 129,
+//! 184).
 //!
-//! Transfers run in a dedicated thread and report progress through a standard
-//! channel, so the terminal event loop stays responsive. Cancellation is
-//! cooperative: the worker checks the atomic flag at progress boundaries and
-//! the transfer layer cleans up staging data while preserving both the source
-//! and any previous target. The transfer queue itself belongs to stage 7.
+//! Transfers are queued through [`rcommander_core::queue::OperationQueue`],
+//! which runs a manager and worker threads outside the terminal event loop
+//! and reports typed states, progress and outcomes through a channel. The
+//! queue keeps the UI responsive; cancellation and pausing are cooperative at
+//! progress boundaries, and the transfer layer cleans up staging data while
+//! preserving both the source and any previous target.
 
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
-use std::thread;
-use std::time::Duration;
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+use std::time::{Duration, Instant};
 
 use rcommander_core::CoreError;
 use rcommander_core::backend::FileBackend;
+use rcommander_core::queue::{JobContext, OperationId, OperationOutcome, OperationQueue};
 use rcommander_fs_remote::{
     TransferOptions, TransferProgress, TransferReport, transfer_entry_with_progress,
 };
@@ -85,39 +87,13 @@ pub enum TransferUpdate {
     Finished(TransferOutcome),
 }
 
-/// Handle to a running background transfer.
-#[derive(Debug)]
-pub struct TransferHandle {
-    updates: Receiver<TransferUpdate>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl TransferHandle {
-    /// Receives one pending update without blocking.
-    pub fn try_recv(&self) -> Result<TransferUpdate, TryRecvError> {
-        self.updates.try_recv()
-    }
-
-    /// Waits up to `timeout` for one update (used by tests and callers).
-    pub fn recv_timeout(&self, timeout: Duration) -> Result<TransferUpdate, RecvTimeoutError> {
-        self.updates.recv_timeout(timeout)
-    }
-
-    /// Requests cooperative cancellation of the transfer.
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-
-    /// True once cancellation was requested or the handle was dropped.
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
-    }
-}
-
-impl Drop for TransferHandle {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+impl From<OperationOutcome<TransferReport>> for TransferOutcome {
+    fn from(outcome: OperationOutcome<TransferReport>) -> Self {
+        match outcome {
+            OperationOutcome::Completed(report) => Self::Completed(report),
+            OperationOutcome::Failed(message) => Self::Failed(message),
+            OperationOutcome::Cancelled => Self::Cancelled,
+        }
     }
 }
 
@@ -127,52 +103,184 @@ fn cancelled_error() -> CoreError {
     }
 }
 
-/// Starts a transfer on a worker thread and returns its update handle.
+fn execute_transfer(
+    task: TransferTask,
+    context: &JobContext<TransferProgress, TransferReport>,
+) -> Result<TransferReport, String> {
+    transfer_entry_with_progress(
+        task.source_backend.as_ref(),
+        &task.source,
+        task.destination_backend.as_ref(),
+        &task.destination_parent,
+        &task.name,
+        task.options,
+        &mut |progress| {
+            if context.checkpoint().is_err() {
+                return Err(cancelled_error());
+            }
+            context.progress(progress.clone());
+            Ok(())
+        },
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Background queue for transfers (features 125, 129, 184).
 ///
-/// Dropping the handle requests cancellation and closes the update channel.
-/// The worker then stops at the next progress boundary and never removes the
-/// source before the destination was verified.
+/// Jobs keep submission order and report typed state changes, progress and
+/// final outcomes through a non-blocking channel. A single worker slot is the
+/// default until configurable bounded concurrency is wired in E7-T03.
+pub struct TransferQueue {
+    queue: OperationQueue<TransferProgress, TransferReport>,
+}
+
+impl std::fmt::Debug for TransferQueue {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TransferQueue")
+            .finish_non_exhaustive()
+    }
+}
+
+impl TransferQueue {
+    /// Starts a transfer queue with one worker slot.
+    pub fn new() -> io::Result<Self> {
+        Self::with_concurrency(1)
+    }
+
+    /// Starts a transfer queue with a bounded number of worker slots.
+    pub fn with_concurrency(max_concurrency: usize) -> io::Result<Self> {
+        Ok(Self {
+            queue: OperationQueue::new(max_concurrency)?,
+        })
+    }
+
+    /// Enqueues one transfer without blocking the caller.
+    pub fn submit(&self, task: TransferTask) -> io::Result<OperationId> {
+        let label = task.label.clone();
+        self.queue
+            .submit(label, move |context| execute_transfer(task, context))
+            .map_err(|error| io::Error::new(io::ErrorKind::BrokenPipe, error))
+    }
+
+    /// Requests pause of a running transfer at its next progress boundary.
+    #[must_use]
+    pub fn pause(&self, id: OperationId) -> bool {
+        self.queue.pause(id).is_ok()
+    }
+
+    /// Resumes a paused transfer.
+    #[must_use]
+    pub fn resume(&self, id: OperationId) -> bool {
+        self.queue.resume(id).is_ok()
+    }
+
+    /// Requests cooperative cancellation of a queued or running transfer.
+    #[must_use]
+    pub fn cancel(&self, id: OperationId) -> bool {
+        self.queue.cancel(id).is_ok()
+    }
+
+    /// Receives one pending queue event without blocking.
+    pub fn try_recv(
+        &self,
+    ) -> Result<rcommander_core::queue::QueueEvent<TransferProgress, TransferReport>, TryRecvError>
+    {
+        self.queue.try_recv()
+    }
+
+    /// Waits up to `timeout` for one queue event.
+    pub fn recv_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<
+        rcommander_core::queue::QueueEvent<TransferProgress, TransferReport>,
+        RecvTimeoutError,
+    > {
+        self.queue.recv_timeout(timeout)
+    }
+}
+
+/// Handle to one running background transfer (compatibility wrapper used by
+/// the single-transfer API and its existing tests).
+#[derive(Debug)]
+pub struct TransferHandle {
+    queue: OperationQueue<TransferProgress, TransferReport>,
+    id: OperationId,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl TransferHandle {
+    /// Receives one pending update without blocking.
+    pub fn try_recv(&self) -> Result<TransferUpdate, TryRecvError> {
+        loop {
+            match self.queue.try_recv()? {
+                rcommander_core::queue::QueueEvent::Progress { id, progress } if id == self.id => {
+                    return Ok(TransferUpdate::Progress(progress));
+                }
+                rcommander_core::queue::QueueEvent::Finished { id, outcome } if id == self.id => {
+                    return Ok(TransferUpdate::Finished(outcome.into()));
+                }
+                rcommander_core::queue::QueueEvent::StateChanged { .. }
+                | rcommander_core::queue::QueueEvent::Progress { .. }
+                | rcommander_core::queue::QueueEvent::Finished { .. } => {}
+            }
+        }
+    }
+
+    /// Waits up to `timeout` for one update (used by tests and callers).
+    pub fn recv_timeout(&self, timeout: Duration) -> Result<TransferUpdate, RecvTimeoutError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(RecvTimeoutError::Timeout);
+            }
+            match self.queue.recv_timeout(remaining)? {
+                rcommander_core::queue::QueueEvent::Progress { id, progress } if id == self.id => {
+                    return Ok(TransferUpdate::Progress(progress));
+                }
+                rcommander_core::queue::QueueEvent::Finished { id, outcome } if id == self.id => {
+                    return Ok(TransferUpdate::Finished(outcome.into()));
+                }
+                rcommander_core::queue::QueueEvent::StateChanged { .. }
+                | rcommander_core::queue::QueueEvent::Progress { .. }
+                | rcommander_core::queue::QueueEvent::Finished { .. } => {}
+            }
+        }
+    }
+
+    /// Requests cooperative cancellation of the transfer.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        let _ = self.queue.cancel(self.id);
+    }
+
+    /// True once cancellation was requested or the handle was dropped.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for TransferHandle {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+/// Starts a transfer on a background queue and returns its update handle.
+///
+/// Dropping the handle requests cancellation. The worker then stops at the
+/// next progress boundary and never removes the source before the destination
+/// was verified.
 pub fn spawn_transfer(task: TransferTask) -> io::Result<TransferHandle> {
-    let (sender, receiver) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = Arc::clone(&cancel);
-
-    thread::Builder::new()
-        .name("rcommander-transfer".to_owned())
-        .spawn(move || {
-            let result = transfer_entry_with_progress(
-                task.source_backend.as_ref(),
-                &task.source,
-                task.destination_backend.as_ref(),
-                &task.destination_parent,
-                &task.name,
-                task.options,
-                &mut |progress| {
-                    if worker_cancel.load(Ordering::Relaxed) {
-                        return Err(cancelled_error());
-                    }
-                    if sender
-                        .send(TransferUpdate::Progress(progress.clone()))
-                        .is_err()
-                    {
-                        worker_cancel.store(true, Ordering::Relaxed);
-                        return Err(cancelled_error());
-                    }
-                    Ok(())
-                },
-            );
-
-            let outcome = match result {
-                Ok(report) => TransferOutcome::Completed(report),
-                Err(_) if worker_cancel.load(Ordering::Relaxed) => TransferOutcome::Cancelled,
-                Err(error) => TransferOutcome::Failed(error.to_string()),
-            };
-            let _ = sender.send(TransferUpdate::Finished(outcome));
-        })?;
-
+    let queue = TransferQueue::new()?;
+    let id = queue.submit(task)?;
     Ok(TransferHandle {
-        updates: receiver,
-        cancel,
+        queue: queue.queue,
+        id,
+        cancelled: Arc::new(AtomicBool::new(false)),
     })
 }
 

@@ -70,7 +70,7 @@ pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, ConnectionRequest, CopyRequest, CreateRequest,
     DeleteRequest, FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind,
     OpenRequest, PanelConnection, PermissionChange, PermissionRequest, RenameRequest, ShellOptions,
-    TransferDisplay, UndoOutcome, connection_label,
+    TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
@@ -104,7 +104,7 @@ pub use search_worker::{SearchOutcome, SearchRequest, execute_search, spawn_sear
 pub use selection::{Matcher, SelectionDialog, SelectionMode};
 pub use theme::{EntryKind, Theme};
 pub use transfer_worker::{
-    TransferHandle, TransferOutcome, TransferTask, TransferUpdate, spawn_transfer,
+    TransferHandle, TransferOutcome, TransferQueue, TransferTask, TransferUpdate, spawn_transfer,
 };
 pub use virtual_panel::{ResultEntry, VirtualPanel};
 
@@ -228,7 +228,7 @@ fn event_loop(
     let mut connection: Option<PendingConnection> = None;
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
     let mut archive_results: Option<Receiver<ArchiveOutcome>> = None;
-    let mut transfer_handle: Option<TransferHandle> = None;
+    let transfer_queue = TransferQueue::new()?;
     let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
     let mut requested_directory_sizes: BTreeSet<PathBuf> = BTreeSet::new();
 
@@ -256,9 +256,9 @@ fn event_loop(
         run_pending_permission(&mut app, &backends);
         run_pending_open(&mut app, terminal, launcher)?;
         load_pending_listings(&mut app, &backends);
-        run_pending_transfer(&mut app, &mut transfer_handle);
-        poll_transfer_cancel(&mut app, &mut transfer_handle);
-        poll_transfer_updates(&mut app, &mut transfer_handle);
+        run_pending_transfers(&mut app, &transfer_queue);
+        poll_transfer_queue_cancel(&mut app, &transfer_queue);
+        poll_transfer_queue_updates(&mut app, &transfer_queue);
         poll_directory_sizes(
             &mut app,
             &mut directory_size_results,
@@ -611,7 +611,48 @@ fn run_pending_copy_to_other<R: BackendRouter + ?Sized>(app: &mut App, router: &
     });
 }
 
+/// Submits all requested transfers to the background queue without blocking.
+fn run_pending_transfers(app: &mut App, queue: &TransferQueue) {
+    while let Some(task) = app.take_transfer_task() {
+        if let Err(error) = queue.submit(task) {
+            app.finish_transfer_failure(format!("Cannot start transfer worker: {error}"));
+        }
+    }
+}
+
+/// Forwards a UI cancellation request to the active queued operation.
+fn poll_transfer_queue_cancel(app: &mut App, queue: &TransferQueue) {
+    if !app.take_transfer_cancel_request() {
+        return;
+    }
+    let Some(id) = app.active_transfer_id() else {
+        return;
+    };
+    if !queue.cancel(id) {
+        app.set_notice("Cannot cancel transfer: the transfer queue is unavailable.");
+    }
+}
+
+/// Applies pending queue events without blocking the event loop.
+fn poll_transfer_queue_updates(app: &mut App, queue: &TransferQueue) {
+    let mut disconnected = false;
+    loop {
+        match queue.try_recv() {
+            Ok(event) => app.apply_transfer_queue_event(event),
+            Err(TryRecvError::Empty) => break,
+            Err(TryRecvError::Disconnected) => {
+                disconnected = true;
+                break;
+            }
+        }
+    }
+    if disconnected && app.transfer().is_some_and(TransferDisplay::is_running) {
+        app.finish_transfer_failure("Transfer queue stopped without returning a result.");
+    }
+}
+
 /// Forwards a UI cancellation request to the running transfer worker.
+#[cfg(test)]
 fn poll_transfer_cancel(app: &mut App, handle: &mut Option<TransferHandle>) {
     if !app.take_transfer_cancel_request() {
         return;
@@ -622,6 +663,7 @@ fn poll_transfer_cancel(app: &mut App, handle: &mut Option<TransferHandle>) {
 }
 
 /// Starts a requested background transfer when no worker is active.
+#[cfg(test)]
 fn run_pending_transfer(app: &mut App, handle: &mut Option<TransferHandle>) {
     if handle.is_some() {
         return;
@@ -639,6 +681,7 @@ fn run_pending_transfer(app: &mut App, handle: &mut Option<TransferHandle>) {
 }
 
 /// Applies pending transfer updates without blocking the event loop.
+#[cfg(test)]
 fn poll_transfer_updates(app: &mut App, handle: &mut Option<TransferHandle>) {
     let mut finished = false;
     if let Some(active) = handle.as_ref() {
@@ -2241,6 +2284,132 @@ mod tests {
             "notice: {:?}",
             app.notice()
         );
+    }
+
+    #[test]
+    fn transfer_queue_runs_multiple_requests_in_order_and_keeps_ui_responsive() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let remote_root = tempfile::tempdir().expect("remote root");
+        let out = temp.path().join("out");
+        std::fs::create_dir(&out).expect("out");
+        std::fs::write(remote_root.path().join("first.bin"), b"first payload")
+            .expect("first source");
+        let second_source = temp.path().join("second.txt");
+        std::fs::write(&second_source, b"second payload").expect("second source");
+
+        let gate = remote::ReadGate::new();
+        let remote_backend: Arc<dyn FileBackend> = Arc::new(
+            remote::FakeRemoteBackend::new(remote_root.path()).with_read_gate(gate.clone()),
+        );
+        let local_backend: Arc<dyn FileBackend> =
+            Arc::new(rcommander_fs_local::LocalBackend::new());
+
+        let mut app = App::new();
+        app.request_transfer(TransferTask {
+            label: "first transfer".to_owned(),
+            source_backend: remote_backend,
+            source: PathBuf::from("/first.bin"),
+            destination_backend: Arc::clone(&local_backend),
+            destination_parent: out.clone(),
+            name: std::ffi::OsString::from("first.bin"),
+            options: TransferOptions::copy(),
+        });
+        app.request_transfer(TransferTask {
+            label: "second transfer".to_owned(),
+            source_backend: Arc::clone(&local_backend),
+            source: second_source,
+            destination_backend: Arc::clone(&local_backend),
+            destination_parent: out.clone(),
+            name: std::ffi::OsString::from("second.txt"),
+            options: TransferOptions::copy(),
+        });
+        app.request_transfer(TransferTask {
+            label: "missing transfer".to_owned(),
+            source_backend: local_backend,
+            source: temp.path().join("missing.txt"),
+            destination_backend: Arc::new(rcommander_fs_local::LocalBackend::new()),
+            destination_parent: out.clone(),
+            name: std::ffi::OsString::from("missing.txt"),
+            options: TransferOptions::copy(),
+        });
+
+        let queue = TransferQueue::new().expect("transfer queue");
+        run_pending_transfers(&mut app, &queue);
+        assert_eq!(app.pending_transfer_count(), 0);
+        assert!(
+            gate.wait_until_entered(),
+            "the first queued transfer never reached the gated read"
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !(app.running_transfer_count() == 1 && app.queued_transfer_count() == 2) {
+            poll_transfer_queue_updates(&mut app, &queue);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "queue did not report one running and two queued transfers"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            app.transfer().map(TransferDisplay::label),
+            Some("first transfer")
+        );
+        let labels: Vec<String> = app
+            .queue_items()
+            .map(|item| format!("{}:{:?}", item.label(), item.state()))
+            .collect();
+        assert!(
+            labels
+                .iter()
+                .any(|item| item.starts_with("second transfer:Queued")),
+            "queue: {labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|item| item.starts_with("missing transfer:Queued")),
+            "queue: {labels:?}"
+        );
+
+        // The event loop side is not blocked while a transfer waits in I/O.
+        app.handle_action(Action::CommandPalette);
+        assert!(app.palette_open());
+        app.handle_action(Action::Cancel);
+        assert!(!app.palette_open());
+
+        gate.release();
+        while app.queue_items().next().is_some()
+            || app
+                .transfer()
+                .is_none_or(|display| display.outcome().is_none())
+        {
+            poll_transfer_queue_updates(&mut app, &queue);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "queued transfers did not drain in time"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        assert_eq!(
+            std::fs::read(out.join("first.bin")).expect("first target"),
+            b"first payload"
+        );
+        assert_eq!(
+            std::fs::read(out.join("second.txt")).expect("second target"),
+            b"second payload"
+        );
+        assert!(matches!(
+            app.transfer().and_then(TransferDisplay::outcome),
+            Some(TransferOutcome::Failed(message)) if message.contains("missing.txt")
+        ));
+        assert!(
+            app.notice().is_some_and(|notice| notice.contains("failed")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(app.running_transfer_count(), 0);
+        assert_eq!(app.queued_transfer_count(), 0);
     }
 
     use rcommander_config::{Action, Config, ConnectionProfile};

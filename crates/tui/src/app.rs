@@ -9,7 +9,7 @@
 //! requested from `FileBackend` by the event loop and applied here only when
 //! the result still belongs to the panel's current directory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,7 @@ use rcommander_config::{
     SortKey,
 };
 use rcommander_core::journal::BatchRenameChange;
+use rcommander_core::queue::{OperationId, OperationState, QueueEvent};
 use rcommander_core::{CoreError, Result};
 use rcommander_fs_remote::{TransferProgress, TransferReport};
 use rcommander_rename::{
@@ -63,6 +64,35 @@ pub struct TransferDisplay {
     label: String,
     progress: TransferProgress,
     outcome: Option<TransferOutcome>,
+    queue_id: Option<OperationId>,
+}
+
+/// One non-terminal entry in the background operation queue (feature 184).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferQueueItem {
+    id: OperationId,
+    label: String,
+    state: OperationState,
+}
+
+impl TransferQueueItem {
+    /// Queue operation identifier.
+    #[must_use]
+    pub fn id(&self) -> OperationId {
+        self.id
+    }
+
+    /// Human-readable operation label.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Current typed queue state.
+    #[must_use]
+    pub fn state(&self) -> &OperationState {
+        &self.state
+    }
 }
 
 impl TransferDisplay {
@@ -541,8 +571,10 @@ pub struct App {
     archive_panel: Option<ArchivePanel>,
     pending_archive_request: Option<ArchiveRequest>,
     pending_search: Option<SearchRequest>,
-    pending_transfer: Option<TransferTask>,
+    pending_transfers: VecDeque<TransferTask>,
     transfer: Option<TransferDisplay>,
+    transfer_queue: BTreeMap<OperationId, TransferQueueItem>,
+    active_transfer_id: Option<OperationId>,
     transfer_cancel_requested: bool,
     quick_preview: Option<QuickPreview>,
     directory_sizes: BTreeMap<PathBuf, u64>,
@@ -631,8 +663,10 @@ impl App {
             archive_panel: None,
             pending_archive_request: None,
             pending_search: None,
-            pending_transfer: None,
+            pending_transfers: VecDeque::new(),
             transfer: None,
+            transfer_queue: BTreeMap::new(),
+            active_transfer_id: None,
             transfer_cancel_requested: false,
             quick_preview: None,
             directory_sizes: BTreeMap::new(),
@@ -863,17 +897,24 @@ impl App {
 
     /// Requests a background transfer handled by the event loop.
     ///
-    /// The request is not executed here so UI state stays pure; the event
-    /// loop starts the worker and applies channel updates non-blockingly.
+    /// Requests are appended to a queue so several transfers never overwrite
+    /// each other. The event loop submits them to the worker queue and applies
+    /// channel updates non-blockingly.
     pub fn request_transfer(&mut self, task: TransferTask) {
-        self.pending_transfer = Some(task);
+        self.pending_transfers.push_back(task);
         self.notice = None;
     }
 
-    /// Takes the pending background transfer request for the event loop.
+    /// Takes the next pending background transfer request for the event loop.
     #[must_use]
     pub fn take_transfer_task(&mut self) -> Option<TransferTask> {
-        self.pending_transfer.take()
+        self.pending_transfers.pop_front()
+    }
+
+    /// Number of requested transfers not yet submitted to the queue.
+    #[must_use]
+    pub fn pending_transfer_count(&self) -> usize {
+        self.pending_transfers.len()
     }
 
     /// Takes a pending copy-to-other-panel request (features 124, 128, 129).
@@ -884,11 +925,14 @@ impl App {
 
     /// Requests cancellation of the running background transfer.
     pub fn request_transfer_cancel(&mut self) {
-        if self
-            .transfer
-            .as_ref()
-            .is_some_and(TransferDisplay::is_running)
-        {
+        let has_running =
+            self.transfer
+                .as_ref()
+                .is_some_and(TransferDisplay::is_running)
+                || self.transfer_queue.values().any(|item| {
+                    matches!(item.state, OperationState::Running | OperationState::Paused)
+                });
+        if has_running {
             self.transfer_cancel_requested = true;
             self.notice = Some("Cancelling transfer...".to_owned());
         } else {
@@ -908,14 +952,132 @@ impl App {
         self.transfer.as_ref()
     }
 
+    /// Iterates over non-terminal queued operations (feature 184).
+    pub fn queue_items(&self) -> impl Iterator<Item = &TransferQueueItem> {
+        self.transfer_queue
+            .values()
+            .filter(|item| !item.state.is_terminal())
+    }
+
+    /// Number of queued operations waiting for a worker slot.
+    #[must_use]
+    pub fn queued_transfer_count(&self) -> usize {
+        self.transfer_queue
+            .values()
+            .filter(|item| item.state == OperationState::Queued)
+            .count()
+    }
+
+    /// Number of operations currently running.
+    #[must_use]
+    pub fn running_transfer_count(&self) -> usize {
+        self.transfer_queue
+            .values()
+            .filter(|item| item.state == OperationState::Running)
+            .count()
+    }
+
+    /// Number of operations paused at a cooperative checkpoint.
+    #[must_use]
+    pub fn paused_transfer_count(&self) -> usize {
+        self.transfer_queue
+            .values()
+            .filter(|item| item.state == OperationState::Paused)
+            .count()
+    }
+
+    /// Identifier of the currently running operation, if any.
+    #[must_use]
+    pub fn active_transfer_id(&self) -> Option<OperationId> {
+        self.active_transfer_id.or_else(|| {
+            self.transfer_queue
+                .values()
+                .find(|item| matches!(item.state, OperationState::Running | OperationState::Paused))
+                .map(|item| item.id)
+        })
+    }
+
     /// Creates the running display before the worker is spawned.
     pub fn begin_transfer(&mut self, label: impl Into<String>) {
         self.transfer = Some(TransferDisplay {
             label: label.into(),
             progress: TransferProgress::default(),
             outcome: None,
+            queue_id: None,
         });
         self.notice = None;
+    }
+
+    /// Applies one queue event (state, progress or final outcome) without
+    /// blocking the event loop (feature 184).
+    pub fn apply_transfer_queue_event(
+        &mut self,
+        event: QueueEvent<TransferProgress, TransferReport>,
+    ) {
+        match event {
+            QueueEvent::StateChanged { id, label, state } => {
+                if state.is_terminal() {
+                    if let Some(item) = self.transfer_queue.get_mut(&id) {
+                        item.state = state;
+                    }
+                    if self.active_transfer_id == Some(id) {
+                        self.active_transfer_id = None;
+                    }
+                } else {
+                    if matches!(state, OperationState::Running) {
+                        self.active_transfer_id = Some(id);
+                        let current = self.transfer.as_ref().is_some_and(|display| {
+                            display.is_running() && display.queue_id == Some(id)
+                        });
+                        if !current {
+                            self.transfer = Some(TransferDisplay {
+                                label: label.clone(),
+                                progress: TransferProgress::default(),
+                                outcome: None,
+                                queue_id: Some(id),
+                            });
+                            self.notice = None;
+                        }
+                    }
+                    self.transfer_queue
+                        .insert(id, TransferQueueItem { id, label, state });
+                }
+            }
+            QueueEvent::Progress { id, progress } => {
+                if let Some(display) = self.transfer.as_mut()
+                    && display.queue_id == Some(id)
+                {
+                    display.progress = progress;
+                }
+            }
+            QueueEvent::Finished { id, outcome } => {
+                let queued_label = self.transfer_queue.remove(&id).map(|item| item.label);
+                if self.active_transfer_id == Some(id) {
+                    self.active_transfer_id = None;
+                }
+                let display_label = self
+                    .transfer
+                    .as_ref()
+                    .filter(|display| display.queue_id == Some(id))
+                    .map(|display| display.label.clone());
+                let label = display_label
+                    .or(queued_label)
+                    .unwrap_or_else(|| "transfer".to_owned());
+                if self
+                    .transfer
+                    .as_ref()
+                    .is_none_or(|display| display.queue_id != Some(id))
+                {
+                    self.transfer = Some(TransferDisplay {
+                        label,
+                        progress: TransferProgress::default(),
+                        outcome: None,
+                        queue_id: Some(id),
+                    });
+                }
+                self.apply_transfer_update(TransferUpdate::Finished(outcome.into()));
+            }
+        }
     }
 
     /// Applies one channel update from the transfer worker.
@@ -970,6 +1132,7 @@ impl App {
             label: "transfer".to_owned(),
             progress: TransferProgress::default(),
             outcome: None,
+            queue_id: None,
         });
         display.outcome = Some(TransferOutcome::Failed(message.clone()));
         self.set_notice(format!("Transfer failed: {message}"));

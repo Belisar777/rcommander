@@ -2073,3 +2073,62 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   a `crates/app/tests/config_diagnostics.rs` test načtení profilů bez
   citlivých údajů. Povinné kontroly prošly (`cargo test --workspace`: 908
   testů, 0 selhalo, 7 ignorovaných; release build bez varování).
+
+## ADR-052 — Model fronty operací a stavy (E7-T01)
+
+- **Datum:** 2026-12-24
+- **Stav:** přijato
+- **Kontext:** E7-T01 (funkce 184) vyžaduje frontu operací se stavy
+  `Queued -> Running -> Completed/Failed/Cancelled` a `Paused -> Running`,
+  která běží mimo render smyčku a výsledky doručuje kanálem. Zároveň musí být
+  znovupoužitelná pro přenosy v TUI bez rozbití stávajícího
+  `spawn_transfer`/`TransferHandle` API a testů z etapy 6.
+- **Rozhodnutí:**
+  - `crates/core/src/queue.rs` definuje `OperationId`, typovaný
+    `OperationState`, `OperationRecord::transition_to` s `TransitionError`
+    (neplatný přechod record nemění), `OperationOutcome<O>`,
+    `QueueEvent<P,O>` (`StateChanged`/`Progress`/`Finished`) a `QueueError`.
+    Povolené přechody jsou `Queued -> Running/Cancelled`,
+    `Running -> Paused/Completed/Failed/Cancelled`,
+    `Paused -> Running/Completed/Failed/Cancelled`; terminální stavy jsou
+    konečné.
+  - `OperationQueue<P,O>` spravuje vlastní manažerské vlákno a nejvýše
+    `max_concurrency` pracovních vláken. Příkazy (submit/pause/resume/cancel/
+    shutdown) jdou kanálem do manažera; události se vrací kanálem a čtou se
+    neblokujícím `try_recv` nebo `recv_timeout`, takže volající/render smyčka
+    nikdy nečeká na dokončení úlohy. Pořadí úloh se stejnou prioritou drží
+    `VecDeque`; chyba nebo panika jednoho úkolu je izolovaná a převede se na
+    `Failed` s bezpečnou zprávou.
+  - `JobContext::checkpoint` je kooperativní bod na bezpečné hranici dat:
+    při pauze blokuje jen pracovní vlákno (condvar), po zrušení vrátí
+    `OperationCancelled`. Zrušení čekající úlohy ji odstraní z fronty bez
+    spuštění; běžící/pauznutá úloha se označí cancelled a manažer výsledek
+    označí `Cancelled`, jakmile worker skončí. Data ani cílový soubor se při
+    zrušení nemažou/needitují mimo stávající bezpečný staging přenosu.
+  - `crates/tui/src/transfer_worker.rs` obaluje `OperationQueue` do
+    `TransferQueue` (submit/pause/resume/cancel/try_recv/recv_timeout) a
+    worker volá `JobContext::checkpoint` v každém progress callbacku.
+    Přenosy běží výchozí počet jednoho slotu; napojení
+    `[transfers] concurrency` na `with_concurrency` a uživatelské
+    pauza/resume patří E7-T02/E7-T03. Původní `spawn_transfer` a
+    `TransferHandle` zůstávají jako kompatibilní obal nad frontou.
+  - `App` nahrazuje jediný `pending_transfer` frontou
+    `VecDeque<TransferTask>`, eviduje `TransferQueueItem` (id/label/state)
+    pro všechny neterminální operace, aplikuje `QueueEvent` bez blokování
+    a stavový řádek vykresluje počty paused/queued. Event loop používá
+    `run_pending_transfers`, `poll_transfer_queue_cancel` a
+    `poll_transfer_queue_updates`; staré single-transfer helpery zůstávají
+    jen `#[cfg(test)]` pro stávající testy.
+- **Důsledky:** Fronta operací je testovatelná v `core` bez terminálu a sítě;
+  TUI přenosy jsou řazené, izolují chyby a zůstávají responzivní. Uživatel
+  zatím nemá klávesu pro pauzu/resume přenosu a backendy nenabízejí skutečný
+  resume (žádné falešné tvrzení) — to řeší E7-T02. Paralelní přenosy jsou
+  v modelu připravené (test souběhu v core), ale produkční TUI používá jeden
+  slot až do napojení konfigurace v E7-T03. `SPEC.md` zůstává nezměněn.
+- **Ověření:** 6 unit testů v `crates/core/src/queue.rs` (typované přechody
+  a chyby, pořadí a doručení výsledků kanálem, chybový stav a pokračování
+  dalších úloh, zrušení čekající i běžící úlohy, pauza/resume na checkpointu,
+  omezený souběh), 1 TUI test více přenosů v pořadí včetně chybového stavu
+  a responzivity UI během blokovaného I/O a 1 render test stavového řádku.
+  Povinné kontroly prošly (`cargo test --workspace`: 916 testů, 0 selhalo,
+  7 ignorovaných; release build bez varování).

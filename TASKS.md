@@ -1310,7 +1310,7 @@ pro volitelné `#[ignore]` testy, nikoli nehotový úkol.
   dialogu a označení panelu) a 1 app integrační test načtení profilů bez
   citlivých údajů. ADR-051.
 
-## Etapa 7 — Fronty a synchronizace (TODO)
+## Etapa 7 — Fronty a synchronizace (IN_PROGRESS)
 
 Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 §3.9, §3.10 a §8). Funkce 191 (obousměrná synchronizace) je
@@ -1328,7 +1328,14 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   - přechody stavů jsou typované a testované včetně chyb, zrušení a pauzy;
   - fronta běží mimo render smyčku a výsledky doručuje kanálem;
   - testy pokryjí pořadí, souběh, zrušení, chybový stav a responzivitu UI.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-24). `crates/core/src/queue.rs` zavádí typované
+  `OperationState`/`OperationRecord::transition_to` s `TransitionError`,
+  `OperationQueue` s manažerským vláknem, pracovními vlákny a kanálem
+  (`StateChanged`/`Progress`/`Finished`), kooperativní pauzu/cancel přes
+  `JobContext::checkpoint` a omezenou souběžnost. TUI přenosy jsou napojené
+  na `TransferQueue`, `App` drží frontu požadavků a stavy všech položek;
+  testy pokrývají přechody, pořadí, souběh, chybu, pauzu/resume, zrušení,
+  pořadí více přenosů a responzivitu UI. ADR-052.
 
 ### E7-T02 — Pozastavení a pokračování přenosu
 

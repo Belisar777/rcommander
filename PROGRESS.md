@@ -2,28 +2,27 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 6 — Vzdálené systémy (dle `SPEC.md` kapitoly 8) — **DONE**
-  (2026-12-24). E6-T01 až E6-T08 jsou hotové a otestované včetně
-  produkčního napojení profilů, připojení a přenosů na pozadí do
-  aplikace/TUI (E6-T08). Volitelné live SFTP/SMB/keyring testy v tomto
+- **Etapa:** 7 — Fronty a synchronizace (dle `SPEC.md` kapitoly 8) —
+  **IN_PROGRESS** (2026-12-24). Uživatel schválil pokračování etapou 7;
+  E7-T01 je hotový a otestovaný, E7-T02 až E7-T06 zbývají. Etapa 6 je
+  **DONE** včetně E6-T08. Volitelné live SFTP/SMB/keyring testy v tomto
   prostředí neběžely kvůli chybějícím serverům/klíčence (`#[ignore]`).
-- **Poslední ověřený hotový úkol:** E6-T08 — Napojení vzdálených připojení,
-  profilů a přenosů do aplikace/TUI (spolu s doplněním akceptace E6-T06);
-  předtím E6-T07, E6-T05, E6-T04, E6-T03, E6-T02, E6-T01, E5-T07 (etapa 5
-  **DONE**) a etapa 4 **DONE**.
-- **Rozpracovaný úkol:** žádný. Etapa 6 je uzavřená.
-- **Další úkoly:** etapa 7 (Fronty a synchronizace) začíná úkolem E7-T01
-  (model fronty operací); **bez výslovného schválení uživatele se do etapy 7
-  nezačíná**.
-- **Režim schvalování:** uživatel schválil etapu 6 a její dokončení včetně
-  E6-T08. Po uzavření etapy 6 se zastavuje a vyžádá se schválení etapy 7.
+- **Poslední ověřený hotový úkol:** E7-T01 — Model fronty operací a stavy
+  (funkce 184); předtím E6-T08 (napojení vzdálených připojení, profilů a
+  přenosů do aplikace/TUI) a E6-T01 až E6-T07, etapa 5 a etapa 4.
+- **Rozpracovaný úkol:** žádný. Etapa 7 pokračuje, ale další úkol E7-T02
+  nebyl bez výslovného pokynu zahájen.
+- **Další úkoly:** E7-T02 — Pozastavení a pokračování přenosu (funkce
+  125, 126, 185, 186); teprve poté E7-T03 (limit souběžnosti), E7-T04
+  (integrita), E7-T05 (synchronizace) a E7-T06 (log/read-only).
+- **Režim schvalování:** uživatel schválil etapu 7; po každém dokončeném
+  úkolu se zastavuje a hlásí výsledek, další úkol se nezačíná automaticky.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
   se skutečným stavem kódu; 2026-12-24 byly aktualizovány po dokončení
-  E6-T08 (`TASKS.md` E6-T06/E6-T08 `DONE`, etapa 6 `DONE`; `README.md`,
-  `docs/architecture.md`, `docs/security.md`, `docs/keybindings.md` a
-  ADR-051). Předchozí audit 2026-12-23 (ADR-050) správně označil chybějící
-  uživatelské napojení; to je nyní vyřešené. `SPEC.md` zůstává jediný zdroj
-  pravdy a rozsah je celý produkt bez zužování.
+  E7-T01 (`TASKS.md` E7-T01 `DONE`, etapa 7 `IN_PROGRESS`; `README.md`,
+  `docs/architecture.md`, `docs/security.md`, `config.example.toml` a
+  ADR-052). `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt
+  bez zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -372,18 +371,37 @@
   vykreslení dialogu a označení) + 1 app test načtení profilů bez citlivých
   údajů. ADR-051.
 
-### Etapy 7–9 (TODO)
+### Etapa 7 — Fronty a synchronizace (IN_PROGRESS)
 
-- Nezačato. Chybí fronty a synchronizace (etapa 7), úplné vynucení
-  read-only (198), Linux integrace (etapa 8), stabilizace (etapa 9),
-  výkonové ověření a finální dokumentace. Etapa 6 je **DONE**; etapa 7
-  nezačíná bez schválení uživatele.
+- **E7-T01** — Model fronty operací a stavy (184): **DONE** (2026-12-24).
+  `crates/core/src/queue.rs` zavádí `OperationId`, typované
+  `OperationState` (`Queued`/`Running`/`Paused`/`Completed`/`Failed`/
+  `Cancelled`), `OperationRecord::transition_to` s `TransitionError`,
+  `OperationOutcome`, `QueueEvent` (`StateChanged`/`Progress`/`Finished`),
+  `JobContext` (`progress`/`checkpoint`/`is_cancelled`) a `OperationQueue`
+  s manažerským vláknem, pracovními vlákny (omezená souběžnost), kanálem
+  a kooperativní pauzou/zrušením. TUI `TransferQueue` obaluje frontu a
+  zachovává kompatibilní `TransferHandle`/`spawn_transfer`; `App` drží
+  `VecDeque<TransferTask>`, stavy položek v `TransferQueueItem` a aplikuje
+  `QueueEvent` bez blokování; event loop používá `poll_transfer_queue_*`
+  a stavový řádek zobrazuje paused/queued počty. Testy: 6 core queue testů
+  (přechody/chyby, pořadí, chybový stav, cancel, pauza/resume, souběh),
+  1 TUI test fronty více přenosů a responzivity UI a 1 render test
+  stavového řádku. ADR-052.
+- **Zbývá:** E7-T02 až E7-T06 (uživatelská pauza/resume podle backendu,
+  limit `transfers.concurrency`, ověření integrity, synchronizace, log
+  operací a read-only).
+
+### Etapy 8–9 (TODO)
+
+- Nezačato. Chybí Linux integrace (etapa 8), stabilizace (etapa 9),
+  výkonové ověření a finální dokumentace.
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný; etapa 6 (E6-T01 až E6-T08) je uzavřená.
-  Dalším krokem je vyžádat schválení etapy 7 (E7-T01); bez schválení se do
-  etapy 7 nezačíná.
+- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 je hotový
+  a otestovaný, E7-T02 nebyl zahájen. Dalším krokem je E7-T02 po pokynu
+  uživatele.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -393,14 +411,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-24, po dokončení E6-T08 a uzavření etapy 6.
+bez `rustup`). Datum: 2026-12-24, po dokončení E7-T01.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 908 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `fs-remote` 106 unit testů (4 common + 15 FTP + 26 SFTP + 37 SMB + 13 transfer + 11 keyring/profile) + integrační testy: 1 prošlý (`keyring_integration`) a 7 ignorovaných (2 FTP, 2 SFTP, 1 SMB, 2 keyring); `tui` 413 unit testů + 6 akceptačních; `app` 19 unit + 4 CLI + 4 config diagnostics. |
+| `cargo test --workspace` | **Prošlo: 916 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); nově +6 core queue testů a +2 TUI testy (fronta přenosů včetně responzivity UI, render stavového řádku); `tui` 415 unit testů + 6 akceptačních; `fs-remote` 106 unit testů + integrační testy: 1 prošlý (`keyring_integration`) a 7 ignorovaných. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -537,6 +555,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   `ShowConnections`/`CopyToOtherPanel`/`CancelTransfer`, přenosy mezi
   backendy přes transfer worker, omezení lokálních akcí na vzdálených
   panelech, kontrola `Capabilities`; etapa 6 `DONE`.
+  ADR-052 — E7-T01: model fronty operací (`OperationRecord`/`OperationState`/
+  `OperationQueue`/`JobContext`), kooperativní pauza a zrušení, napojení TUI
+  `TransferQueue` a `App` fronty požadavků/stavů, výchozí jeden worker slot;
+  `transfers.concurrency` a uživatelské pause/resume až E7-T02/E7-T03.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -546,9 +568,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- Etapa 6 je **DONE** (E6-T01 až E6-T08 hotové, povinné kontroly a release
-  build prošly). **Zastavit se a vyžádat schválení etapy 7.**
-- Po schválení začít **E7-T01 — Model fronty operací a stavy** (fronta
-  `Queued -> Running -> Completed/Failed/Cancelled`, `Paused -> Running`,
-  mimo render smyčku, výsledky kanálem, testy pořadí/souběhu/zrušení/chyby
-  a responzivity UI). Bez výslovného pokynu se do etapy 7 nezačíná.
+- E7-T01 je **DONE** a povinné kontroly včetně release buildu prošly.
+  **Zastavit se a vyčkat pokynu k E7-T02.**
+- E7-T02 — Pozastavení a pokračování přenosu (125, 126, 185, 186):
+  uživatelsky ovládat pauzu/resume přenosu, na backendu navázat jen tam,
+  kde to `Capabilities`/backend bezpečně umí, jinak srozumitelně odmítnout;
+  testy pauzy, pokračování, nepodporovaného backendu, chyby uprostřed a
+  zachování původního cíle.

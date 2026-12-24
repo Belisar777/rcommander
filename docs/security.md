@@ -347,8 +347,10 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
 - `streaming = true` označuje proudové operace uvnitř backendů (FTP
   `download_to`/`upload_from`, chunkované SFTP/SMB kopie); přenosy mezi
   servery přenášejí soubor celý přes `read_file`/`write_file`, takže průběh
-  je hlášen po fázích a dokončených souborech, ne po bajtových blocích;
-  fronta přenosů, pauza a resume patří do etapy 7.
+  je hlášen po fázích a dokončených souborech, ne po bajtových blocích.
+  Fronta přenosů (E7-T01) je mimo render smyčku, kooperativně ruší a
+  zachovává zdroj i původní cíl; uživatelská pauza/resume podle schopností
+  backendu a ověření integrity patří navazujícím úkolům etapy 7.
 
 ## Testy
 

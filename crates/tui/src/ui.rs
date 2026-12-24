@@ -1494,6 +1494,19 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
         ));
     }
 
+    let paused = app.paused_transfer_count();
+    let queued = app.queued_transfer_count();
+    if paused > 0 || queued > 0 {
+        let mut parts = Vec::new();
+        if paused > 0 {
+            parts.push(format!("{paused} paused"));
+        }
+        if queued > 0 {
+            parts.push(format!("{queued} queued"));
+        }
+        spans.push(Span::raw(format!(" · queue: {}", parts.join(", "))));
+    }
+
     if let Some(notice) = app.notice() {
         spans.push(Span::styled(format!("  {notice}"), theme.notice_style()));
     } else {
@@ -3201,6 +3214,37 @@ profiles = [
         assert_eq!(
             app.transfer().and_then(|display| display.error()),
             Some("I/O error at /dst/target.bin: permission denied")
+        );
+    }
+
+    #[test]
+    fn status_line_renders_paused_and_queued_operations() {
+        let mut app = App::new();
+        app.apply_transfer_queue_event(rcommander_core::queue::QueueEvent::StateChanged {
+            id: 1,
+            label: "copy to sftp".to_owned(),
+            state: rcommander_core::queue::OperationState::Running,
+        });
+        app.apply_transfer_queue_event(rcommander_core::queue::QueueEvent::StateChanged {
+            id: 2,
+            label: "second copy".to_owned(),
+            state: rcommander_core::queue::OperationState::Queued,
+        });
+        app.apply_transfer_queue_event(rcommander_core::queue::QueueEvent::StateChanged {
+            id: 3,
+            label: "third copy".to_owned(),
+            state: rcommander_core::queue::OperationState::Queued,
+        });
+        app.apply_transfer_queue_event(rcommander_core::queue::QueueEvent::StateChanged {
+            id: 1,
+            label: "copy to sftp".to_owned(),
+            state: rcommander_core::queue::OperationState::Paused,
+        });
+
+        let rendered = text(&draw_sized(&app, Theme::new(true), 180, 24));
+        assert!(
+            rendered.contains("queue: 1 paused, 2 queued"),
+            "buffer: {rendered}"
         );
     }
 }

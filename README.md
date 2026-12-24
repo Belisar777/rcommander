@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 6 DONE (výhrady v etapě 2), etapa 7 nezačata
+## Stav: etapa 6 DONE (výhrady v etapě 2), etapa 7 IN_PROGRESS
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -107,13 +107,17 @@ spuštění/náhled/hledání/archivy a operace respektují `Capabilities` backe
 připravené a dokumentované, ale v prostředí bez `sshd`/`smbd`/izolované
 Secret Service neběžely (viz `docs/security.md`); offline části scénáře 6
 (FTP/FTPS loopback, SFTP validace/known_hosts, SMB fake seam) a TUI testy
-připojení a přenosů prošly.
+připojení a přenosů prošly. Etapa 7 je rozpracovaná: E7-T01 přinesla
+frontu operací s typovanými stavy (`Queued -> Running -> Completed/Failed/
+Cancelled`, `Paused -> Running`), kooperativní pauzou a zrušením a napojením
+přenosů v TUI na frontu mimo render smyčku (ADR-052).
 
-Co zatím **není** implementované: fronty a synchronizace, včetně fronty
-přenosů, pauzy/resume a paralelního kopírování (etapa 7; úplné vynucení
-read-only pro všechny zápisy), Linux integrace (etapa 8), stabilizace
-(etapa 9), ukládání změn z konfiguračního dialogu a uložených filtrů do
-souboru. Dále nejsou dokončeny E2-T11 (kopírování do schránky: chybí OSC 52
+Co zatím **není** implementované: dokončení etapy 7 (uživatelské
+pozastavení/pokračování přenosu podle schopností backendu, paralelní
+kopírování podle `transfers.concurrency`, ověření integrity, synchronizace
+adresářů, log operací a úplné vynucení read-only pro všechny zápisy),
+Linux integrace (etapa 8), stabilizace (etapa 9), ukládání změn z
+konfiguračního dialogu a uložených filtrů do souboru. Dále nejsou dokončeny E2-T11 (kopírování do schránky: chybí OSC 52
 a testy, používá se `wl-copy`/`xclip` a chyba se tiše ignoruje) a E2-T12
 (Undo běžného přejmenování/kopie: `Action::Undo` obsluhuje jen dávku
 hromadného přejmenování; `Journal::undo` je pro běžné operace jen stub).
@@ -131,10 +135,11 @@ Co v projektu existuje:
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
   030, 032–036, 041–044, 046, 049, 051–057, 059–065, 070–075, 080–089,
   140–142, 145, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
-  105–107, 108–110, 113, 120–124, 128–129; schránka 037, 038, 040 je jen
-  částečná — 039 je zakázaná) s testy vykreslení přes `TestBackend`
+  105–107, 108–110, 113, 120–124, 128–129, 184; schránka 037, 038, 040 je
+  jen částečná — 039 je zakázaná) s testy vykreslení přes `TestBackend`
   a korektním obnovením terminálu; součástí je dialog vzdálených profilů,
-  asynchronní připojení backendu a přenosy na pozadí s průběhem/zrušením;
+  asynchronní připojení backendu, přenosy na pozadí s průběhem/zrušením
+  a fronta operací s typovanými stavy a stavovým řádkem;
 - archivy v `rcommander-archive` (funkce 090–093, 095–096, 099–103,
   105–107): ZIP, TAR, TAR.GZ, TAR.XZ, 7z a RAR (RAR jen čtení/extrakce),
   detekce podle magic bytes, bezpečná extrakce, tvorba, přebalení, integrita,
@@ -153,7 +158,9 @@ Co v projektu existuje:
   chmod/chown/symlinků a resume, průběh po souborech (ne bajtových blocích;
   `streaming = true` označuje proudové metody uvnitř backendů,
   `FileBackend::read_file`/`write_file` a server-to-server přenos jsou
-  celosouborové); fronta přenosů, pauza a resume patří do etapy 7;
+  celosouborové); fronta přenosů s pořadím a stavy je hotová v E7-T01,
+  uživatelská pauza/resume (126, 185, 186), paralelní limit (187) a
+  ověření integrity (188) patří do navazujících úkolů etapy 7;
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,

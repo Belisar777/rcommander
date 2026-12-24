@@ -118,7 +118,7 @@ editor = ["nano", "{path}"]
 entries = []
 
 [transfers]
-# Maximální počet souběžných přenosů v etapě 7.
+# Maximální počet souběžných přenosů v etapě 7 (napojení fronty připravuje E7-T03).
 concurrency = 2
 
 [search]

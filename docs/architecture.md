@@ -107,8 +107,20 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   (`spawn_transfer`) běží v samostatném vlákně a posílá `Progress`/`Finished`
   přes kanál; `App::request_transfer` + event-loop helpery startují a
   odebírají aktualizace neblokujícím `try_recv`, `TransferDisplay` nese
-  průběh i chybový stav a stavový řádek jej vykreslí. Fronta přenosů patří
-  etapě 7. Podrobnosti: ADR-048.
+  průběh i chybový stav a stavový řádek jej vykreslí. Podrobnosti: ADR-048.
+- Fronta operací (`crates/core/src/queue.rs`, funkce 184):
+  `OperationRecord::transition_to` validuje typované přechody
+  `Queued -> Running -> Completed/Failed/Cancelled` a
+  `Running <-> Paused` s `TransitionError`; `OperationQueue` má manažerské
+  vlákno, až `max_concurrency` pracovních vláken a kanál událostí
+  `StateChanged`/`Progress`/`Finished`. `JobContext::checkpoint` umožňuje
+  kooperativní pauzu, resume a zrušení na bezpečných hranicích; chyba nebo
+  panika jednoho úkolu neovlivní ostatní. TUI obaluje frontu do
+  `TransferQueue` (`crates/tui/src/transfer_worker.rs`), `App` drží frontu
+  požadavků a stavy položek a event loop je odesílá i odebírá neblokujícím
+  `try_recv`; stavový řádek zobrazuje paused/queued počty. Výchozí počet
+  slotů je zatím 1, napojení `transfers.concurrency` patří E7-T03.
+  Podrobnosti: ADR-052.
 - Napojení vzdálených systémů do aplikace/TUI (`crates/app/src/main.rs`,
   `crates/tui/src/{remote,lib,app,ui}.rs`, funkce 108–110, 113, 120–124,
   128, 129): aplikace předává načtenou konfiguraci včetně
@@ -192,9 +204,9 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
 - Zápis: dočasný soubor ve stejné cílové složce, poté atomické přejmenování;
   při chybě zůstává původní cíl nedotčen. Podrobnosti: ADR-023.
 
-## Plánované stavy operací
+## Stavy operací
 
-Fronta operací (etapa 7) používá stavy:
+Fronta operací (E7-T01) používá typované stavy:
 
 ```
 Queued -> Running -> Completed
@@ -203,7 +215,11 @@ Queued -> Running -> Completed
              \-> Paused -> Running
 ```
 
-- `Paused`/`Running` musí být dosažitelné z UI bez blokování render smyčky.
+- `Paused`/`Running` jsou dosažitelné přes `OperationQueue::{pause,resume}`
+  a `JobContext::checkpoint` bez blokování render smyčky; uživatelské
+  ovládání pauzy/resume v TUI a podpora resume na backendu patří E7-T02.
+- Neplatné přechody vrací `TransitionError` a stav records ponechají beze
+  změny; terminální stav už nelze změnit.
 - Undo journal existuje jen pro vratné operace; u hromadného přejmenování drží
   poslední úspěšnou dávku (`directory` + páry původní/cílový název) a provádí
   ji přes stejný dvoufázový plán (funkce 050, 071). Trvalé mazání Undo nemá a
@@ -405,7 +421,7 @@ stále odpovídá aktuálnímu adresáři panelu. Start načte pracovní adresá
 obou panelů, `Enter` vstoupí do adresáře nebo symlinku na adresář a u souboru
 zatím zobrazí poctivé oznámení, `Backspace` přejde do nadřazeného adresáře.
 Název se zobrazuje lossy, ale `PanelEntry::path` zůstává přesná cesta. Výpis
-je v etapě 2 synchronní a krátký; dlouhé přenosy patří do fronty etapy 7.
+je v etapě 2 synchronní a krátký; dlouhé přenosy jdou přes frontu operací.
 Podrobnosti: ADR-024.
 
 TUI se spouští jen při terminálovém stdout; piping vypíše oznámení bez escape
