@@ -1397,7 +1397,17 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
     backendu; neshoda zablokuje dokončení a zachová původní cíl;
   - testy pokryjí shodnou kopii, poškozený/zkrácený soubor, chybějící
     položku, symlink a chybu čtení.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-25). `rcommander_fs_local::copy::verify_copy`
+  (interní, bez externího nástroje a bez SHA-256) přímo po blocích
+  porovnává strukturu, typy, velikosti, obsah souborů a cíle symlinků;
+  neshoda vrací `CoreError::Io` s `InvalidData` a přesnou cestou. `copy`
+  ověřuje staging před instalací (soubor, symlink i strom), takže neshoda
+  uklidí staging a zachová původní cíl; přesun mezi soubory/disky používá
+  stejné ověření před odstraněním zdroje. Testy pokrývají shodnou kopii,
+  poškození stejné velikosti, zkrácení, chybějící položku, změnu typu,
+  změnu cíle symlinku, chybu čtení s přesnou cestou a zachování cíle při
+  neshodě stagingu souboru i adresáře; `fs-remote` ověření zůstává pokryté
+  existujícími testy přenosů.
 
 ### E7-T05 — Synchronizace adresářů
 

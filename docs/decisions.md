@@ -2225,3 +2225,40 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `transfer_concurrency_comes_from_validated_configuration`. Povinné
   kontroly prošly (`cargo test --workspace`: 924 testů, 0 selhalo,
   7 ignorovaných; release build bez varování).
+
+## ADR-055 — Ověření integrity po kopírování (E7-T04)
+
+- **Datum:** 2026-12-25
+- **Stav:** přijato
+- **Kontext:** E7-T04 (funkce 188) vyžaduje interní ověření dokončené kopie
+  před nahrazením cíle nebo odstraněním zdroje. Samostatný nástroj SHA-256
+  (funkce 048) je podle `SPEC.md` zakázaný, takže ověření musí být součástí
+  aplikace a vycházet z přímého porovnání dat.
+- **Rozhodnutí:**
+  - `rcommander_fs_local::copy::verify_copy` je interní funkce (bez externího
+    procesu a bez hashovací utility), která bez následování symlinků ověří
+    typy, velikosti a obsah souborů po blocích, strukturu adresářů a cíle
+    symbolických odkazů. Chybějící položka nebo neshoda vrací
+    `CoreError::Io` s `ErrorKind::InvalidData` a přesnou cestou; chyba čtení
+    zdroje/cíle propaguje původní `Io` s přesnou cestou.
+  - Lokální `copy_entry` zapisuje do stagingu a před instalací volá
+    `verify_copy`; při neshodě staging uklidí a existující cíl zůstane
+    nedotčen. Stejné ověření používá přesun mezi soubory/disky před
+    odstraněním zdroje a existující backendové ověření `fs-remote` pro
+    přenosy mezi backends zůstává zachované.
+  - Ověření porovnává celý obsah souborů, nikoli jen velikost nebo časová
+    razítka, aby zachytilo i poškození stejné velikosti.
+- **Důsledky:** Lokální kopie a přesuny jsou bezpečnější bez nových
+  závislostí a bez zakázaného nástroje SHA-256; cena je opakované čtení
+  zdroje a cíle během ověření, což odpovídá požadavku na bezpečnost dat.
+  Chování zůstává kompatibilní s `FileBackend` a `SPEC.md` se nemění.
+- **Ověření:** `crates/fs-local/src/copy.rs` přidává 7 unit testů
+  (`matching_copy_passes_internal_verification`,
+  `verification_detects_same_size_corruption_and_truncation`,
+  `verification_detects_missing_entries_and_type_changes`,
+  `verification_detects_symlink_target_changes`,
+  `verification_reports_target_read_errors_with_the_exact_path`,
+  `mismatched_staged_file_keeps_existing_target_and_cleans_staging`,
+  `mismatched_staged_directory_keeps_existing_target_and_cleans_staging`).
+  Povinné kontroly prošly (`cargo test --workspace`: 931 testů, 0 selhalo,
+  7 ignorovaných; release build bez varování).

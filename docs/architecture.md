@@ -135,6 +135,12 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   obnovení přerušeného přenosu a jinak vrátí `CoreError::Unsupported` s
   názvem chybějící strany; vestavěné backendy hlásí `resume = false`.
   Podrobnosti: ADR-053.
+- Ověření integrity (`crates/fs-local/src/copy.rs`, funkce 188):
+  `verify_copy` porovnává bez externích nástrojů a bez SHA-256 strukturu,
+  typy, velikosti, obsah souborů po blocích a cíle symlinků; staging se
+  ověří před instalací, neshoda jej uklidí a zachová původní cíl. Přesun
+  mezi soubory/disky používá stejné ověření před odstraněním zdroje.
+  Podrobnosti: ADR-055.
 - Napojení vzdálených systémů do aplikace/TUI (`crates/app/src/main.rs`,
   `crates/tui/src/{remote,lib,app,ui}.rs`, funkce 108–110, 113, 120–124,
   128, 129): aplikace předává načtenou konfiguraci včetně

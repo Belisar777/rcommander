@@ -6,8 +6,7 @@
 //! verified, and only then is the source removed. A failed copy or
 //! verification never removes the source.
 
-use std::collections::BTreeSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -78,7 +77,7 @@ pub(crate) fn move_local_entry(
     move_with_copy_fallback(
         || try_rename(source, &target, replace),
         || crate::copy::copy_entry(source, parent, name, replace).map(|_| ()),
-        || verify_copy(source, &source_metadata, &target),
+        || crate::copy::verify_copy(source, &target),
         || remove_tree(source),
     )?;
 
@@ -105,75 +104,6 @@ fn try_rename(source: &Path, target: &Path, replace: bool) -> Result<RenameAttem
             Ok(RenameAttempt::CrossDevice)
         }
         Err(error) => Err(CoreError::io(if replace { target } else { source }, error)),
-    }
-}
-
-fn verify_copy(source: &Path, source_metadata: &fs::Metadata, target: &Path) -> Result<()> {
-    let target_metadata =
-        fs::symlink_metadata(target).map_err(|error| CoreError::io(target, error))?;
-    let source_type = source_metadata.file_type();
-    let target_type = target_metadata.file_type();
-
-    if source_type.is_dir() != target_type.is_dir()
-        || source_type.is_file() != target_type.is_file()
-        || source_type.is_symlink() != target_type.is_symlink()
-    {
-        return Err(verification_failed(target));
-    }
-
-    if source_type.is_file() && source_metadata.len() != target_metadata.len() {
-        return Err(verification_failed(target));
-    }
-
-    if source_type.is_symlink() {
-        let source_link = fs::read_link(source).map_err(|error| CoreError::io(source, error))?;
-        let target_link = fs::read_link(target).map_err(|error| CoreError::io(target, error))?;
-        if source_link != target_link {
-            return Err(verification_failed(target));
-        }
-        return Ok(());
-    }
-
-    if source_type.is_dir() {
-        verify_directory(source, target)?;
-    }
-
-    Ok(())
-}
-
-/// Checks that the copied tree has the same names, entry types, file sizes
-/// and symbolic link targets as its source at every level.
-fn verify_directory(source: &Path, target: &Path) -> Result<()> {
-    let source_names = directory_names(source)?;
-    let target_names = directory_names(target)?;
-    if source_names != target_names {
-        return Err(verification_failed(target));
-    }
-
-    for name in source_names {
-        let source_child = source.join(&name);
-        let target_child = target.join(&name);
-        let source_metadata = fs::symlink_metadata(&source_child)
-            .map_err(|error| CoreError::io(&source_child, error))?;
-        verify_copy(&source_child, &source_metadata, &target_child)?;
-    }
-
-    Ok(())
-}
-
-fn directory_names(directory: &Path) -> Result<BTreeSet<OsString>> {
-    let mut names = BTreeSet::new();
-    let entries = fs::read_dir(directory).map_err(|error| CoreError::io(directory, error))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| CoreError::io(directory, error))?;
-        names.insert(entry.file_name());
-    }
-    Ok(names)
-}
-
-fn verification_failed(target: &Path) -> CoreError {
-    CoreError::Refused {
-        reason: format!("copy verification failed for {}", target.display()),
     }
 }
 
