@@ -354,8 +354,11 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   nemění; pokračování (`Alt+Shift+R`) naváže na téže operaci. Obnovení
   přerušeného přenosu je podmíněné `Capabilities::resume` obou backendů
   (`ensure_resume_supported`); nepodporovaný backend vrátí `Unsupported`
-  s důvodem a data se nesimulují ani neztratí. Ověření integrity a další
-  body etapy 7 zbývají.
+  s důvodem a data se nesimulují ani neztratí. Ověření integrity (E7-T04),
+  jednosměrná synchronizace adresářů s plánem a dvoufázovým potvrzením
+  mazání (E7-T05; obousměrná 191 není dostupná a plán s konfliktem se
+  odmítne) jsou hotové; log operací bez tajných údajů a úplné vynucení
+  read-only zbývají v E7-T06.
 
 ## Testy
 

@@ -1416,8 +1416,8 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   schváleného plánu; před destruktivní změnou vždy zobrazit plán a vyžádat
   potvrzení.
 - Závislosti: E4-T04, E7-T04.
-- Soubory: `crates/search/src/compare.rs`, `crates/core/src/operation.rs`,
-  `crates/tui/src/{app,ui}.rs`.
+- Soubory: `crates/search/src/compare.rs`,
+  `crates/tui/src/{sync_dialog,sync_worker,app,lib,ui}.rs`.
 - Akceptace:
   - plán obsahuje přesné cesty a typ změny (kopie, aktualizace, smazání);
   - tvorba ani aktualizace cíle nepoškodí existující data při chybě;
@@ -1425,7 +1425,20 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   - obousměrná synchronizace 191 není dostupná;
   - testy pokryjí jednostrannou synchronizaci, konflikt, potvrzení/odmítnutí
     mazání, chybu uprostřed a symlinky.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-25). `plan_sync_directories` v
+  `crates/search/src/compare.rs` vytváří deterministický jednosměrný plán
+  s `SyncChangeKind::{Copy, Update, Delete}`, přesnými `PathBuf` zdroje a cíle,
+  konflikty (typová neshoda, speciální soubory) a chybami čtení; překrývající
+  se kořeny odmítne a `bidirectional_sync_available() == false`. TUI
+  `SyncDialog` zobrazí plán a u trvalého mazání vyžádá druhé výslovné
+  potvrzení se seznamem přesných cílů; `Esc` vždy zavře bez změny dat.
+  `sync_worker` plánuje i provádí na pozadí přes `FileBackend` se stagingem a
+  ověřením integrity, zastaví se na první chybě a bez potvrzení mazání
+  neprovede. Akce `SynchronizeDirectories` (`Alt+Y`) platí pro dva různé
+  lokální panely, read-only ji odmítne. Testy: 3 plánovací v `search`,
+  4 dialogové, 6 workerových, 3 app a 1 vykreslovací + keymap/palette/config;
+  povinné kontroly prošly (948 testů, 0 selhalo, 7 ignorovaných, release
+  build bez varování). ADR-056.
 
 ### E7-T06 — Log operací a režim pouze pro čtení
 

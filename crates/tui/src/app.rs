@@ -27,7 +27,7 @@ use rcommander_fs_remote::{TransferProgress, TransferReport};
 use rcommander_rename::{
     Candidate, ExecutionFailure, ExecutionOutcome, ItemState, RecoveryIssue, RenamePlan,
 };
-use rcommander_search::{Preview, PreviewKind, PreviewOptions};
+use rcommander_search::{Preview, PreviewKind, PreviewOptions, SyncDirection, SyncPlan};
 
 use crate::archive_panel::ArchivePanel;
 use crate::archive_worker::{ArchiveOutcome, ArchiveRequest};
@@ -54,6 +54,8 @@ use crate::rename_dialog::RenameDialog;
 use crate::search_dialog::{SearchDialog, SearchDialogAction, external_tools};
 use crate::search_worker::{SearchOutcome, SearchRequest};
 use crate::selection::{SelectionDialog, SelectionMode};
+use crate::sync_dialog::{SyncDialog, SyncDialogAction};
+use crate::sync_worker::{SyncApplyRequest, SyncExecutionOutcome, SyncRequest};
 use crate::theme::EntryKind;
 use crate::transfer_worker::{TransferOutcome, TransferTask, TransferUpdate};
 use crate::virtual_panel::VirtualPanel;
@@ -567,10 +569,14 @@ pub struct App {
     link_dialog: Option<LinkDialog>,
     permission_dialog: Option<PermissionDialog>,
     search_dialog: Option<SearchDialog>,
+    sync_dialog: Option<SyncDialog>,
     virtual_panel: Option<VirtualPanel>,
     archive_panel: Option<ArchivePanel>,
     pending_archive_request: Option<ArchiveRequest>,
     pending_search: Option<SearchRequest>,
+    pending_sync_plan: Option<SyncRequest>,
+    pending_sync_apply: Option<SyncApplyRequest>,
+    sync_in_progress: bool,
     pending_transfers: VecDeque<TransferTask>,
     transfer: Option<TransferDisplay>,
     transfer_queue: BTreeMap<OperationId, TransferQueueItem>,
@@ -661,10 +667,14 @@ impl App {
             link_dialog: None,
             permission_dialog: None,
             search_dialog: None,
+            sync_dialog: None,
             virtual_panel: None,
             archive_panel: None,
             pending_archive_request: None,
             pending_search: None,
+            pending_sync_plan: None,
+            pending_sync_apply: None,
+            sync_in_progress: false,
             pending_transfers: VecDeque::new(),
             transfer: None,
             transfer_queue: BTreeMap::new(),
@@ -856,6 +866,31 @@ impl App {
     #[must_use]
     pub fn search_dialog_open(&self) -> bool {
         self.search_dialog.is_some()
+    }
+
+    /// Open one-way synchronization plan review, if any (features 047, 189,
+    /// 190).
+    #[must_use]
+    pub fn sync_dialog(&self) -> Option<&SyncDialog> {
+        self.sync_dialog.as_ref()
+    }
+
+    /// True while the synchronization plan dialog owns the keyboard.
+    #[must_use]
+    pub fn sync_dialog_open(&self) -> bool {
+        self.sync_dialog.is_some()
+    }
+
+    /// Takes the pending background synchronization planning request.
+    #[must_use]
+    pub fn take_sync_plan_request(&mut self) -> Option<SyncRequest> {
+        self.pending_sync_plan.take()
+    }
+
+    /// Takes the confirmed synchronization plan awaiting execution.
+    #[must_use]
+    pub fn take_sync_apply_request(&mut self) -> Option<SyncApplyRequest> {
+        self.pending_sync_apply.take()
     }
 
     /// Virtual results panel, if any (feature 087).
@@ -1671,6 +1706,13 @@ impl App {
             return;
         }
 
+        if self.sync_dialog.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.cancel_sync_dialog();
+            }
+            return;
+        }
+
         if self.search_dialog.is_some() {
             if matches!(action, Action::Cancel) {
                 self.search_dialog = None;
@@ -1892,6 +1934,7 @@ impl App {
             Action::CancelTransfer => self.request_transfer_cancel(),
             Action::PauseTransfer => self.request_transfer_pause(),
             Action::ResumeTransfer => self.request_transfer_resume(),
+            Action::SynchronizeDirectories => self.start_sync_plan(),
             Action::Cancel => self.quit(),
         }
     }
@@ -3348,6 +3391,8 @@ impl App {
             || self.copy_dialog.is_some()
             || self.link_dialog.is_some()
             || self.permission_dialog.is_some()
+            || self.search_dialog.is_some()
+            || self.sync_dialog.is_some()
             || self.confirm_open()
         {
             return;
@@ -3433,6 +3478,7 @@ impl App {
             || self.connections_open
             || self.info_open
             || self.search_dialog.is_some()
+            || self.sync_dialog.is_some()
             || self.virtual_panel.is_some()
             || self.archive_panel.is_some()
             || self.config_dialog.is_some()
@@ -3679,6 +3725,190 @@ impl App {
         self.search_dialog = Some(SearchDialog::new());
         self.context_menu = None;
         self.notice = None;
+    }
+
+    /// Starts a read-only one-way comparison of the two panel directories.
+    ///
+    /// The active panel is the source and the other panel is the target, so
+    /// switching panels chooses the direction. Bidirectional synchronization
+    /// (feature 191) is not offered. Planning runs on a background worker and
+    /// the resulting exact plan is shown for explicit confirmation before any
+    /// write. Read-only mode refuses starting a write operation.
+    fn start_sync_plan(&mut self) {
+        if self.sync_in_progress {
+            self.set_notice("Synchronization is already in progress; wait for it to finish.");
+            return;
+        }
+        if self.read_only {
+            self.set_notice("Read-only mode: directory synchronization is disabled.");
+            return;
+        }
+        if self.panel_connections.iter().any(Option::is_some) {
+            self.set_notice(
+                "Directory synchronization is only available when both panels use the local backend.",
+            );
+            return;
+        }
+        let left = self.panels[PanelId::Left.index()]
+            .current_directory()
+            .map(Path::to_path_buf);
+        let right = self.panels[PanelId::Right.index()]
+            .current_directory()
+            .map(Path::to_path_buf);
+        let (Some(left), Some(right)) = (left, right) else {
+            self.set_notice("Both panels need a directory to synchronize.");
+            return;
+        };
+        if left == right {
+            self.set_notice(
+                "Both panels show the same directory; choose two different directories to synchronize.",
+            );
+            return;
+        }
+        let direction = match self.active_panel {
+            PanelId::Left => SyncDirection::LeftToRight,
+            PanelId::Right => SyncDirection::RightToLeft,
+        };
+        self.pending_sync_plan = Some(SyncRequest {
+            left,
+            right,
+            direction,
+        });
+        self.pending_sync_apply = None;
+        self.sync_dialog = None;
+        self.context_menu = None;
+        self.sync_in_progress = true;
+        self.notice = Some("Comparing directories...".to_owned());
+    }
+
+    /// Shows a completed plan in the review dialog or reports planning errors.
+    pub fn apply_sync_plan_result(&mut self, result: std::result::Result<SyncPlan, String>) {
+        self.sync_in_progress = false;
+        match result {
+            Ok(plan) => {
+                self.sync_dialog = Some(SyncDialog::new(plan));
+                self.notice = None;
+            }
+            Err(message) => {
+                self.sync_dialog = None;
+                self.notice = Some(format!("Cannot plan synchronization: {message}"));
+            }
+        }
+    }
+
+    /// Reports a planning worker that could not start or returned no result.
+    pub fn finish_sync_plan_failure(&mut self, message: impl Into<String>) {
+        self.sync_in_progress = false;
+        self.sync_dialog = None;
+        self.notice = Some(message.into());
+    }
+
+    /// Closes the synchronization dialog without touching either directory.
+    fn cancel_sync_dialog(&mut self) {
+        self.sync_dialog = None;
+        self.notice = Some("Synchronization cancelled; no changes were made.".to_owned());
+    }
+
+    /// Applies one synchronization-dialog keystroke.
+    ///
+    /// Returns false when the dialog is not open, so the caller can fall back
+    /// to the configured keymap. Enter reviews the plan and, when deletions
+    /// are planned, opens the separate permanent-deletion confirmation.
+    pub fn handle_sync_input(&mut self, input: FilterInput) -> bool {
+        if self.sync_dialog.is_none() {
+            return false;
+        }
+
+        let action = self
+            .sync_dialog
+            .as_mut()
+            .map_or(SyncDialogAction::Cancel, |dialog| {
+                dialog.handle_input(input)
+            });
+
+        match action {
+            SyncDialogAction::Continue => {}
+            SyncDialogAction::Apply => self.submit_sync_apply(),
+            SyncDialogAction::Cancel => self.cancel_sync_dialog(),
+        }
+
+        true
+    }
+
+    fn submit_sync_apply(&mut self) {
+        if self.pending_sync_apply.is_some() {
+            return;
+        }
+        if self.read_only {
+            if let Some(dialog) = self.sync_dialog.as_mut() {
+                dialog.set_error("Read-only mode: directory synchronization is disabled.");
+            }
+            return;
+        }
+        let Some(dialog) = self.sync_dialog.as_ref() else {
+            return;
+        };
+        let plan = dialog.plan().clone();
+        if !plan.is_applicable() {
+            return;
+        }
+        let confirm_deletions = plan.has_deletions() && dialog.is_confirming_delete();
+        if plan.has_deletions() && !confirm_deletions {
+            return;
+        }
+        let backend_panel = match plan.direction {
+            SyncDirection::LeftToRight => PanelId::Left,
+            SyncDirection::RightToLeft => PanelId::Right,
+        };
+        self.pending_sync_apply = Some(SyncApplyRequest {
+            backend_panel,
+            plan,
+            confirm_deletions,
+        });
+        self.sync_in_progress = true;
+        self.sync_dialog = None;
+        self.notice = Some("Synchronizing directories...".to_owned());
+    }
+
+    /// Applies the result of a background synchronization execution.
+    ///
+    /// Both panels reload so listings show exactly what reached the target.
+    /// A mid-operation failure states how many actions completed, the exact
+    /// failed action and that later actions were not attempted.
+    pub fn apply_sync_outcome(&mut self, outcome: SyncExecutionOutcome) {
+        self.sync_in_progress = false;
+        self.sync_dialog = None;
+        for id in PanelId::ALL {
+            self.panels[id.index()].request_reload();
+        }
+        match outcome {
+            SyncExecutionOutcome::Completed { applied, deleted } => {
+                self.notice = Some(format!(
+                    "Synchronization complete: {applied} action(s) applied, {deleted} permanent deletion(s)."
+                ));
+            }
+            SyncExecutionOutcome::Refused { message } => {
+                self.notice = Some(format!("Synchronization refused: {message}"));
+            }
+            SyncExecutionOutcome::Failed {
+                applied,
+                action,
+                message,
+            } => {
+                self.notice = Some(format!(
+                    "Synchronization stopped after {applied} action(s) at {} {}: {message}. Later actions were not attempted.",
+                    action.kind.label(),
+                    action.target.display()
+                ));
+            }
+        }
+    }
+
+    /// Reports a synchronization worker that could not start or returned no result.
+    pub fn finish_sync_failure(&mut self, message: impl Into<String>) {
+        self.sync_in_progress = false;
+        self.sync_dialog = None;
+        self.notice = Some(message.into());
     }
 
     /// Applies one search-dialog keystroke.
@@ -8222,5 +8452,227 @@ mod tests {
         assert_eq!(app.active_transfer_id(), None);
         assert!(!app.take_transfer_pause_request());
         assert!(!app.take_transfer_resume_request());
+    }
+
+    fn app_with_two_directories(left: &Path, right: &Path) -> App {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).visit_directory(left);
+        app.panel_mut(PanelId::Right).visit_directory(right);
+        let _ = app.take_listing_requests();
+        app
+    }
+
+    fn sync_plan_for(app: &mut App) -> crate::sync_worker::SyncRequest {
+        app.handle_action(Action::SynchronizeDirectories);
+        app.take_sync_plan_request().expect("sync plan request")
+    }
+
+    #[test]
+    fn sync_dialog_requires_explicit_delete_confirmation_and_refusal_keeps_data() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir(&left).expect("left");
+        std::fs::create_dir(&right).expect("right");
+        std::fs::write(left.join("new.txt"), b"new").expect("source file");
+        std::fs::write(right.join("old.txt"), b"keep").expect("target file");
+        let mut app = app_with_two_directories(&left, &right);
+
+        let request = sync_plan_for(&mut app);
+        assert_eq!(request.left, left);
+        assert_eq!(request.right, right);
+        assert_eq!(request.direction, SyncDirection::LeftToRight);
+        let plan = crate::sync_worker::build_sync_plan(&request).expect("plan");
+        assert!(plan.has_deletions());
+        assert!(
+            plan.actions.iter().any(|action| {
+                action.kind == rcommander_search::SyncChangeKind::Copy
+                    && action.target == right.join("new.txt")
+                    && action.source.as_deref() == Some(left.join("new.txt").as_path())
+            }),
+            "plan must carry exact copy paths: {plan:?}"
+        );
+        assert!(
+            plan.actions.iter().any(|action| {
+                action.kind == rcommander_search::SyncChangeKind::Delete
+                    && action.target == right.join("old.txt")
+            }),
+            "plan must carry exact delete path: {plan:?}"
+        );
+
+        app.apply_sync_plan_result(Ok(plan));
+        let dialog = app.sync_dialog().expect("sync dialog");
+        assert_eq!(dialog.phase(), crate::sync_dialog::SyncDialogPhase::Review);
+        assert_eq!(
+            dialog.deletion_targets(),
+            vec![right.join("old.txt")],
+            "exact deletion target must be shown"
+        );
+
+        // The first Enter only opens the explicit deletion confirmation.
+        app.handle_sync_input(FilterInput::Confirm);
+        assert!(
+            app.take_sync_apply_request().is_none(),
+            "deletion plan must not execute without explicit confirmation"
+        );
+        assert_eq!(
+            app.sync_dialog().expect("still open").phase(),
+            crate::sync_dialog::SyncDialogPhase::ConfirmDelete
+        );
+        assert_eq!(std::fs::read(right.join("old.txt")).expect("old"), b"keep");
+        assert!(!right.join("new.txt").exists());
+
+        // Refusing leaves both directories untouched and schedules nothing.
+        app.handle_sync_input(FilterInput::Cancel);
+        assert!(!app.sync_dialog_open());
+        assert!(app.take_sync_apply_request().is_none());
+        assert_eq!(std::fs::read(right.join("old.txt")).expect("old"), b"keep");
+        assert!(!right.join("new.txt").exists());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("no changes were made")),
+            "notice: {:?}",
+            app.notice()
+        );
+
+        // Confirming both steps schedules one plan with explicit deletion flag.
+        let request = sync_plan_for(&mut app);
+        let plan = crate::sync_worker::build_sync_plan(&request).expect("plan");
+        app.apply_sync_plan_result(Ok(plan));
+        app.handle_sync_input(FilterInput::Confirm);
+        app.handle_sync_input(FilterInput::Confirm);
+        let request = app
+            .take_sync_apply_request()
+            .expect("confirmed apply request");
+        assert!(request.confirm_deletions);
+        assert_eq!(request.backend_panel, PanelId::Left);
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let outcome = crate::sync_worker::execute_sync_plan(
+            &backend,
+            &request.plan,
+            request.confirm_deletions,
+        );
+        assert!(outcome.is_completed(), "{outcome:?}");
+        app.apply_sync_outcome(outcome);
+
+        assert!(!app.sync_dialog_open());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Synchronization complete")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert_eq!(
+            std::fs::read(right.join("new.txt")).expect("copied"),
+            b"new"
+        );
+        assert!(!right.join("old.txt").exists());
+        assert!(
+            !app.take_listing_requests().is_empty(),
+            "both panels must reload after sync"
+        );
+    }
+
+    #[test]
+    fn sync_dialog_refuses_conflicts_read_only_and_overlapping_roots() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir(&left).expect("left");
+        std::fs::create_dir(&right).expect("right");
+        std::fs::write(left.join("node"), b"file on source").expect("source file");
+        std::fs::create_dir(right.join("node")).expect("target dir");
+        std::fs::write(right.join("node/keep.txt"), b"keep").expect("keep");
+        let mut app = app_with_two_directories(&left, &right);
+
+        let request = sync_plan_for(&mut app);
+        let plan = crate::sync_worker::build_sync_plan(&request).expect("plan");
+        assert!(!plan.is_applicable());
+        app.apply_sync_plan_result(Ok(plan));
+        app.handle_sync_input(FilterInput::Confirm);
+        assert!(
+            app.take_sync_apply_request().is_none(),
+            "conflicted plan must not be scheduled"
+        );
+        let dialog = app.sync_dialog().expect("dialog stays open");
+        assert!(
+            dialog
+                .error()
+                .is_some_and(|error| error.contains("conflict") && error.contains("error")),
+            "error: {:?}",
+            dialog.error()
+        );
+        assert_eq!(
+            std::fs::read(right.join("node/keep.txt")).expect("keep"),
+            b"keep"
+        );
+        app.handle_sync_input(FilterInput::Cancel);
+
+        let mut read_only = App::with_options(ShellOptions {
+            read_only: true,
+            ..ShellOptions::default()
+        });
+        read_only.panel_mut(PanelId::Left).visit_directory(&left);
+        read_only.panel_mut(PanelId::Right).visit_directory(&right);
+        let _ = read_only.take_listing_requests();
+        read_only.handle_action(Action::SynchronizeDirectories);
+        assert!(read_only.take_sync_plan_request().is_none());
+        assert!(
+            read_only
+                .notice()
+                .is_some_and(|notice| notice.contains("Read-only mode")),
+            "notice: {:?}",
+            read_only.notice()
+        );
+
+        let mut same = App::new();
+        same.start_both(&left);
+        let _ = same.take_listing_requests();
+        same.handle_action(Action::SynchronizeDirectories);
+        assert!(same.take_sync_plan_request().is_none());
+        assert!(
+            same.notice()
+                .is_some_and(|notice| notice.contains("same directory")),
+            "notice: {:?}",
+            same.notice()
+        );
+    }
+
+    #[test]
+    fn sync_right_to_left_uses_the_right_panel_as_source_and_plan_failure_is_reported() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir(&left).expect("left");
+        std::fs::create_dir(&right).expect("right");
+        std::fs::write(right.join("from-right.txt"), b"right").expect("right file");
+        let mut app = app_with_two_directories(&left, &right);
+        app.switch_panel();
+
+        let request = sync_plan_for(&mut app);
+        assert_eq!(request.direction, SyncDirection::RightToLeft);
+        let plan = crate::sync_worker::build_sync_plan(&request).expect("plan");
+        app.apply_sync_plan_result(Ok(plan));
+        app.handle_sync_input(FilterInput::Confirm);
+        let apply = app.take_sync_apply_request().expect("apply request");
+        assert_eq!(apply.backend_panel, PanelId::Right);
+        assert!(!apply.confirm_deletions);
+
+        app.apply_sync_plan_result(Err("cannot read /missing".to_owned()));
+        assert!(!app.sync_dialog_open());
+        assert!(
+            app.notice().is_some_and(|notice| {
+                notice.contains("Cannot plan synchronization") && notice.contains("/missing")
+            }),
+            "notice: {:?}",
+            app.notice()
+        );
+        app.finish_sync_failure("worker stopped");
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("worker stopped")),
+            "notice: {:?}",
+            app.notice()
+        );
     }
 }

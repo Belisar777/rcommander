@@ -108,6 +108,9 @@ cancel_transfer = "Alt+Shift+X"
 # pozastaveného přenosu (Alt+Shift+R).
 pause_transfer = "Alt+Shift+S"
 resume_transfer = "Alt+Shift+R"
+# Jednosměrná synchronizace adresářů obou panelů (Alt+Y): nejprve zobrazí
+# plán změn a před trvalým smazáním cíle vyžádá výslovné potvrzení.
+synchronize_directories = "Alt+Y"
 
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).

@@ -26,8 +26,9 @@ pub use analysis::{
     largest_files,
 };
 pub use compare::{
-    ComparisonKind, DirectoryComparison, DirectoryDifference, FileComparison, compare_directories,
-    compare_files,
+    ComparisonKind, DirectoryComparison, DirectoryDifference, FileComparison, SyncAction,
+    SyncChangeKind, SyncConflict, SyncDirection, SyncPlan, bidirectional_sync_available,
+    compare_directories, compare_files, plan_sync_directories,
 };
 pub use duplicates::{DuplicateGroup, DuplicateReport, find_duplicates};
 pub use error::{Result, SearchError};

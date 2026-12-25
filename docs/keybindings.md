@@ -46,6 +46,21 @@ odmítne s názvem obsazené akce.
 |---|---|
 | `Ctrl+S` | dialog hledání a metadat |
 | `Alt+Q` | rychlý náhled aktuální položky v druhém panelu |
+| `Alt+Y` | jednosměrná synchronizace adresářů panelů s náhledem plánu |
+
+### Synchronizace adresářů (`Alt+Y`)
+
+`Alt+Y` (nebo stejnojmenná položka palety) nejprve na pozadí porovná oba
+lokální adresáře panelů, přičemž aktivní panel je zdroj a druhý panel cíl.
+Dialog zobrazí přesné zdrojové a cílové cesty a typ každé změny (`copy`,
+`update`, `delete`), počet konfliktů a chyb. Plán s konfliktem nebo chybou
+nelze potvrdit. Enter na kopírovacím/aktualizačním plánu spustí ověřené
+kopírování na pozadí; pokud plán obsahuje trvalé smazání cíle, první Enter
+pouze otevře samostatné potvrzení se seznamem přesných cílových cest a
+teprve druhý Enter smazání potvrdí a plán spustí. `Esc` v kterékoliv fázi
+zavře dialog bez změny dat. Obousměrná synchronizace (funkce 191) není
+dostupná a synchronizace je omezená na lokální panely bez překrývajících se
+adresářů.
 
 ## Archivy
 

@@ -4,17 +4,17 @@
 
 - **Etapa:** 7 — Fronty a synchronizace (dle `SPEC.md` kapitoly 8) —
   **IN_PROGRESS** (2026-12-24). Uživatel schválil pokračování etapou 7;
-  E7-T01, E7-T02, E7-T03 a E7-T04 jsou hotové a otestované, E7-T05 až
-  E7-T07 zbývají.
+  E7-T01 až E7-T05 jsou hotové a otestované, E7-T06 a E7-T07 zbývají.
   Etapa 6 je **DONE** včetně E6-T08. Volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence (`#[ignore]`).
-- **Poslední ověřený hotový úkol:** E7-T04 — Ověření integrity po
-  kopírování (funkce 188); předtím E7-T03 (limit souběžnosti, funkce 187),
-  E7-T02 (pauza/resume, funkce 125, 126, 185, 186), E7-T01 (fronta operací
-  a stavy, funkce 184), E6-T08 a E6-T01 až E6-T07, etapa 5 a etapa 4.
+- **Poslední ověřený hotový úkol:** E7-T05 — Synchronizace adresářů
+  (funkce 047, 189, 190); předtím E7-T04 (ověření integrity, funkce 188),
+  E7-T03 (limit souběžnosti, funkce 187), E7-T02 (pauza/resume, funkce 125,
+  126, 185, 186), E7-T01 (fronta operací a stavy, funkce 184), E6-T08
+  a E6-T01 až E6-T07, etapa 5 a etapa 4.
 - **Rozpracovaný úkol:** žádný.
-- **Další úkoly:** E7-T05 — Synchronizace adresářů (funkce 047, 189, 190),
-  poté E7-T06 (log/read-only) a E7-T07 (akceptace a dokumentace etapy 7).
+- **Další úkoly:** E7-T06 — Log operací a režim pouze pro čtení (funkce
+  197, 198), poté E7-T07 (akceptace a dokumentace etapy 7).
 - **Režim schvalování:** uživatel schválil etapu 7; po každém dokončeném
   úkolu se zastavuje a hlásí výsledek, další úkol se nezačíná automaticky.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
@@ -424,8 +424,20 @@
   zdroje. Testy pokrývají shodnou kopii, poškození stejné velikosti,
   zkrácení, chybějící položku, změnu typu, symlink, chybu čtení a zachování
   cíle při neshodě stagingu souboru i stromu. ADR-055.
-- **Zbývá:** E7-T05 až E7-T07 (synchronizace, log operací a read-only,
-  akceptace a dokumentace etapy 7).
+- **E7-T05** — Synchronizace adresářů (047, 189, 190): **DONE**
+  (2026-12-25). `crates/search/src/compare.rs` přidává jednosměrný
+  deterministický plán `SyncPlan` s typy `Copy`/`Update`/`Delete`, přesnými
+  cestami, konflikty a chybami; překrývající kořeny odmítne a obousměrná
+  synchronizace 191 zůstává nedostupná. `crates/tui/src/sync_dialog.rs`
+  zobrazí plán a u trvalého mazání vyžádá druhé výslovné potvrzení se
+  seznamem přesných cílů, `Esc` vždy zruší bez změny. `sync_worker.rs`
+  plánuje i provádí na pozadí přes `FileBackend` s ověřeným stagingem, první
+  chyba další akce zastaví. Akce `SynchronizeDirectories` (`Alt+Y`) je
+  v keymapě, paletě a ukázkové konfiguraci, platí pro dva různé lokální
+  panely a read-only ji odmítne. Testy: +17 (3 search, 4 dialog, 6 worker,
+  3 app, 1 render + keymap/palette/config), celkem 948 testů. ADR-056.
+- **Zbývá:** E7-T06 a E7-T07 (log operací a read-only, akceptace a
+  dokumentace etapy 7).
 
 ### Etapy 8–9 (TODO)
 
@@ -434,8 +446,8 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 až E7-T04
-  jsou hotové a otestované; dalším krokem je E7-T05.
+- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 až E7-T05
+  jsou hotové a otestované; dalším krokem je E7-T06.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -445,14 +457,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-25, po dokončení E7-T04.
+bez `rustup`). Datum: 2026-12-25, po dokončení E7-T05.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 931 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); nově +7 testů E7-T04 v `fs-local` (`verify_copy` shoda, poškození/zkrácení, chybějící položka a změna typu, symlink, chyba čtení, zachování cíle při neshodě stagingu souboru a adresáře); `fs-local` 87 unit testů; `tui` 422 unit testů + 6 akceptačních. |
+| `cargo test --workspace` | **Prošlo: 948 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); nově +17 testů E7-T05 (3 plánování `search`, 4 `sync_dialog`, 6 `sync_worker`, 3 `app`, 1 vykreslení `ui` + keymap/palette/config); `search` 107 testů; `tui` 436 unit testů + 6 akceptačních. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -513,8 +525,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   SFTP a SMB jen offline částmi). Postup a proměnné prostředí jsou
   v `docs/security.md`.
 - **Etapa 7:** `IN_PROGRESS` — E7-T01 (fronta operací), E7-T02
-  (pauza/resume), E7-T03 (limit souběžnosti) a E7-T04 (ověření integrity)
-  jsou hotové a otestované; E7-T05 až E7-T07 zbývají.
+  (pauza/resume), E7-T03 (limit souběžnosti), E7-T04 (ověření integrity)
+  a E7-T05 (synchronizace adresářů) jsou hotové a otestované; E7-T06 a
+  E7-T07 zbývají.
 - **Etapa 8–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
@@ -607,6 +620,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   překročení limitu, izolace chyby jednoho přenosu a úklid dočasných dat.
   ADR-055 — E7-T04: interní `verify_copy` bez externího nástroje a SHA-256,
   ověření stagingu před instalací a sdílené ověření přesunu mezi disky.
+  ADR-056 — E7-T05: jednosměrný `SyncPlan` s přesnými cestami a typy změn,
+  dvoufázové potvrzení trvalého mazání, plánování a provádění na pozadí přes
+  `FileBackend` s ověřeným stagingem, obousměrná synchronizace 191
+  nedostupná.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -616,10 +633,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- E7-T01 až E7-T04 jsou **DONE** a povinné kontroly včetně release buildu
+- E7-T01 až E7-T05 jsou **DONE** a povinné kontroly včetně release buildu
   prošly.
-- E7-T05 — Synchronizace adresářů (047, 189, 190): plán přesných cest a typu
-  změny, jednosměrná bezpečná synchronizace přes stávající ověřené kopírování,
-  mazání cíle jen po výslovném potvrzení, obousměrná synchronizace 191
-  nedostupná; testy jednostranné synchronizace, konfliktu, potvrzení/odmítnutí
-  mazání, chyby uprostřed a symlinků.
+- E7-T06 — Log operací a režim pouze pro čtení (197, 198): vést log operací
+  bez hesel, tokenů a obsahu souborů; vynutit read-only napříč backendy,
+  archivy, shellovými akcemi aplikace a UI s varováním u externího shellu;
+  testy každého typu zápisu v read-only režimu a logu bez tajných údajů.

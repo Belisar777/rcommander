@@ -86,7 +86,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 40] = [
+        let entries: [(&str, &str, &str, Action); 41] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -321,6 +321,12 @@ impl Config {
                 &bindings.resume_transfer,
                 &defaults.resume_transfer,
                 Action::ResumeTransfer,
+            ),
+            (
+                "keybindings.synchronize_directories",
+                &bindings.synchronize_directories,
+                &defaults.synchronize_directories,
+                Action::SynchronizeDirectories,
             ),
         ];
 
@@ -610,6 +616,9 @@ pub struct Keybindings {
     pub pause_transfer: String,
     /// Key chord resuming the paused background transfer (feature 186).
     pub resume_transfer: String,
+    /// Key chord opening the one-way directory synchronization plan
+    /// (features 047, 189, 190).
+    pub synchronize_directories: String,
 }
 
 impl Default for Keybindings {
@@ -657,6 +666,7 @@ impl Default for Keybindings {
             cancel_transfer: "Alt+Shift+X".to_owned(),
             pause_transfer: "Alt+Shift+S".to_owned(),
             resume_transfer: "Alt+Shift+R".to_owned(),
+            synchronize_directories: "Alt+Y".to_owned(),
         }
     }
 }

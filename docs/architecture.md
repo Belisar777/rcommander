@@ -141,6 +141,15 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   ověří před instalací, neshoda jej uklidí a zachová původní cíl. Přesun
   mezi soubory/disky používá stejné ověření před odstraněním zdroje.
   Podrobnosti: ADR-055.
+- Synchronizace adresářů (`crates/search/src/compare.rs`,
+  `crates/tui/src/{sync_dialog,sync_worker,app,lib,ui}.rs`, funkce 047, 189,
+  190): `plan_sync_directories` vytvoří deterministický jednosměrný plán
+  s přesnými cestami a typy `Copy`/`Update`/`Delete`; konflikty (neshodné
+  typy, speciální soubory), chyby čtení a překrývající se kořeny plán zneplatní.
+  Obousměrná synchronizace (funkce 191) není dostupná. TUI plánuje i provádí
+  na pozadí přes `FileBackend`, kopie/aktualizace používají staging a ověření
+  backendu, mazání vyžaduje druhé výslovné potvrzení s výpisem přesných cílů
+  a první chyba další akce zastaví. Podrobnosti: ADR-056.
 - Napojení vzdálených systémů do aplikace/TUI (`crates/app/src/main.rs`,
   `crates/tui/src/{remote,lib,app,ui}.rs`, funkce 108–110, 113, 120–124,
   128, 129): aplikace předává načtenou konfiguraci včetně

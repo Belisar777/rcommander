@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use rcommander_config::Column;
+use rcommander_search::SyncChangeKind;
 
 use crate::app::{App, QuickPreview, connection_label};
 use crate::archive_panel::ArchivePanel;
@@ -31,6 +32,7 @@ use crate::permission_dialog::{OwnerField, PermissionDialog, PermissionKind, mod
 use crate::rename_dialog::RenameDialog;
 use crate::search_dialog::{SearchDialog, SearchField};
 use crate::selection::SelectionDialog;
+use crate::sync_dialog::{SyncDialog, SyncDialogPhase};
 use crate::theme::Theme;
 use crate::virtual_panel::VirtualPanel;
 
@@ -62,6 +64,8 @@ const BATCH_RENAME_HEIGHT: u16 = 20;
 const CONTEXT_MENU_WIDTH: u16 = 38;
 const SEARCH_DIALOG_WIDTH: u16 = 76;
 const SEARCH_DIALOG_HEIGHT: u16 = 16;
+const SYNC_DIALOG_WIDTH: u16 = 100;
+const SYNC_DIALOG_HEIGHT: u16 = 22;
 const VIRTUAL_PANEL_WIDTH: u16 = 76;
 const VIRTUAL_PANEL_HEIGHT: u16 = 20;
 
@@ -84,6 +88,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         render_palette_dialog(frame, palette, theme);
     } else if let Some(dialog) = app.search_dialog() {
         render_search_dialog(frame, dialog, theme);
+    } else if let Some(dialog) = app.sync_dialog() {
+        render_sync_dialog(frame, dialog, theme);
     } else if let Some(panel) = app.virtual_panel() {
         render_virtual_panel(frame, panel, theme);
     } else if let Some(panel) = app.archive_panel() {
@@ -621,6 +627,175 @@ fn render_confirm_dialog(frame: &mut Frame<'_>, dialog: &ConfirmDialog, theme: T
         Line::from("Enter confirms; Esc changes nothing."),
     ];
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_sync_dialog(frame: &mut Frame<'_>, dialog: &SyncDialog, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), SYNC_DIALOG_WIDTH, SYNC_DIALOG_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let title = match dialog.phase() {
+        SyncDialogPhase::Review => format!(
+            " Synchronize directories — {} (review plan) ",
+            dialog.plan().direction.label()
+        ),
+        SyncDialogPhase::ConfirmDelete => format!(
+            " Confirm permanent deletion — {} ",
+            dialog.plan().direction.label()
+        ),
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(title)
+        .border_style(if dialog.is_confirming_delete() {
+            theme.danger_style()
+        } else {
+            theme.panel_border_style(true)
+        })
+        .title_style(if dialog.is_confirming_delete() {
+            theme.danger_style()
+        } else {
+            theme.panel_title_style(true)
+        });
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let plan = dialog.plan();
+    let copy_count = plan
+        .actions
+        .iter()
+        .filter(|action| action.kind == SyncChangeKind::Copy)
+        .count();
+    let update_count = plan
+        .actions
+        .iter()
+        .filter(|action| action.kind == SyncChangeKind::Update)
+        .count();
+    let delete_count = plan.delete_count();
+    let mut body: Vec<Line<'static>> = vec![
+        Line::from(format!(
+            "Direction: {} (one-way; bidirectional sync is unavailable)",
+            plan.direction.label()
+        )),
+        Line::from(format!("Source: {}", plan.source_root.display())),
+        Line::from(format!("Target: {}", plan.target_root.display())),
+        Line::from(format!(
+            "Plan: {copy_count} copy, {update_count} update, {delete_count} delete; {} conflict(s), {} error(s)",
+            plan.conflicts.len(),
+            plan.errors.len()
+        )),
+    ];
+
+    for action in &plan.actions {
+        let text = match action.kind {
+            SyncChangeKind::Copy | SyncChangeKind::Update => format!(
+                "  [{}] {} -> {} ({})",
+                action.kind.label(),
+                action.source.as_deref().map_or_else(
+                    || "<missing source>".to_owned(),
+                    |path| path.display().to_string()
+                ),
+                action.target.display(),
+                action.detail
+            ),
+            SyncChangeKind::Delete => format!(
+                "  [delete] {} ({}; permanent)",
+                action.target.display(),
+                action.detail
+            ),
+        };
+        if action.is_delete() {
+            body.push(Line::styled(text, theme.danger_style()));
+        } else {
+            body.push(Line::from(text));
+        }
+    }
+    for conflict in &plan.conflicts {
+        body.push(Line::styled(
+            format!(
+                "  CONFLICT {}: {} ({} <-> {})",
+                conflict.relative_path.display(),
+                conflict.detail,
+                conflict.left.display(),
+                conflict.right.display()
+            ),
+            theme.danger_style(),
+        ));
+    }
+    for error in &plan.errors {
+        body.push(Line::styled(
+            format!("  ERROR: {error}"),
+            theme.notice_style(),
+        ));
+    }
+    if let Some(error) = dialog.error() {
+        body.push(Line::styled(
+            format!("  Error: {error}"),
+            theme.notice_style(),
+        ));
+    }
+
+    let mut footer: Vec<Line<'static>> = Vec::new();
+    match dialog.phase() {
+        SyncDialogPhase::ConfirmDelete => {
+            footer.push(Line::from(format!(
+                "{delete_count} permanent deletion(s) target the exact path(s) listed above."
+            )));
+            footer.push(Line::styled(
+                "Enter explicitly confirms permanent deletion and applies the plan; Esc refuses and changes nothing."
+                    .to_owned(),
+                theme.danger_style(),
+            ));
+        }
+        SyncDialogPhase::Review if !plan.is_applicable() => {
+            footer.push(Line::styled(
+                "Plan cannot be applied: resolve conflicts and errors first. Esc closes without changes."
+                    .to_owned(),
+                theme.danger_style(),
+            ));
+        }
+        SyncDialogPhase::Review if plan.has_deletions() => {
+            footer.push(Line::styled(
+                "Permanent deletions are planned. Enter opens the explicit deletion confirmation; Esc cancels without changes."
+                    .to_owned(),
+                theme.danger_style(),
+            ));
+        }
+        SyncDialogPhase::Review => {
+            footer.push(Line::styled(
+                "Enter applies this plan; Esc cancels without changes.".to_owned(),
+                theme.notice_style(),
+            ));
+        }
+    }
+
+    let height = usize::from(inner.height);
+    if footer.len() > height {
+        let skip = footer.len() - height;
+        footer.drain(..skip);
+    }
+    let available_body = height.saturating_sub(footer.len());
+    if body.len() > available_body {
+        if available_body == 0 {
+            body.clear();
+        } else {
+            let shown = available_body.saturating_sub(1);
+            let omitted = body.len().saturating_sub(shown);
+            body.truncate(shown);
+            body.push(Line::styled(
+                format!("  ... {omitted} more plan line(s) not shown"),
+                theme.notice_style(),
+            ));
+        }
+    }
+    body.extend(footer);
+    frame.render_widget(Paragraph::new(body).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_delete_dialog(frame: &mut Frame<'_>, dialog: &DeleteDialog, theme: Theme) {
@@ -3246,5 +3421,73 @@ profiles = [
             rendered.contains("queue: 1 paused, 2 queued"),
             "buffer: {rendered}"
         );
+    }
+
+    #[test]
+    fn sync_plan_dialog_renders_exact_paths_change_types_and_delete_confirmation() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir(&left).expect("left");
+        std::fs::create_dir(&right).expect("right");
+        std::fs::write(left.join("new.txt"), b"new").expect("new");
+        std::fs::write(left.join("changed.txt"), b"new content").expect("changed source");
+        std::fs::write(right.join("changed.txt"), b"old content").expect("changed target");
+        std::fs::write(right.join("old.txt"), b"old").expect("old");
+
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).visit_directory(&left);
+        app.panel_mut(PanelId::Right).visit_directory(&right);
+        let _ = app.take_listing_requests();
+        app.set_viewport(Rect::new(0, 0, 160, 40));
+        app.handle_action(Action::SynchronizeDirectories);
+        let request = app.take_sync_plan_request().expect("plan request");
+        let plan = crate::sync_worker::build_sync_plan(&request).expect("plan");
+        app.apply_sync_plan_result(Ok(plan));
+
+        let rendered = text(&draw_sized(&app, Theme::new(true), 160, 40));
+        assert!(
+            rendered.contains("one-way; bidirectional sync is unavailable"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("left -> right"), "{rendered}");
+        assert!(rendered.contains("[copy]"), "{rendered}");
+        assert!(rendered.contains("[update]"), "{rendered}");
+        assert!(rendered.contains("[delete]"), "{rendered}");
+        assert!(
+            rendered.contains(&left.join("new.txt").display().to_string()),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&right.join("new.txt").display().to_string()),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&right.join("old.txt").display().to_string()),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Enter opens the explicit deletion confirmation"),
+            "{rendered}"
+        );
+
+        app.handle_sync_input(FilterInput::Confirm);
+        let rendered = text(&draw_sized(&app, Theme::new(true), 160, 40));
+        assert!(
+            rendered.contains("Confirm permanent deletion"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Enter explicitly confirms permanent deletion"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&right.join("old.txt").display().to_string()),
+            "{rendered}"
+        );
+
+        // Tiny terminals clip safely without panicking.
+        let tiny = draw_sized(&app, Theme::new(true), 20, 6);
+        assert!(!text(&tiny).is_empty());
     }
 }

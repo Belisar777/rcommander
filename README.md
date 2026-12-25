@@ -114,13 +114,17 @@ přenosů v TUI na frontu mimo render smyčku (ADR-052). E7-T02 přidal
 uživatelské pozastavení (`Alt+Shift+S`) a pokračování (`Alt+Shift+R`)
 běžícího přenosu na bezpečném checkpointu bez poškození cíle a ověření
 `Capabilities::resume` pro obnovení přerušeného přenosu; nepodporovaný
-backend vrátí `Unsupported` a data zůstanou nedotčená (ADR-053).
+backend vrátí `Unsupported` a data zůstanou nedotčená (ADR-053). E7-T03
+zavedl řízené paralelní kopírování podle `transfers.concurrency` (ADR-054),
+E7-T04 interní ověření integrity kopie bez SHA-256 (ADR-055) a E7-T05
+jednosměrnou synchronizaci adresářů `Alt+Y` s plánem přesných cest, dvoufázovým
+potvrzením trvalého mazání a prováděním na pozadí přes ověřený staging
+(ADR-056); obousměrná synchronizace 191 není dostupná.
 
-Co zatím **není** implementované: dokončení etapy 7 (paralelní kopírování
-podle `transfers.concurrency`, ověření integrity, synchronizace adresářů,
-log operací a úplné vynucení read-only pro všechny zápisy), Linux integrace
-(etapa 8), stabilizace (etapa 9), ukládání změn z konfiguračního dialogu a
-uložených filtrů do souboru. Dále nejsou dokončeny E2-T11 (kopírování do
+Co zatím **není** implementované: dokončení etapy 7 (log operací a úplné
+vynucení read-only pro všechny zápisy), Linux integrace (etapa 8),
+stabilizace (etapa 9), ukládání změn z konfiguračního dialogu a uložených
+filtrů do souboru. Dále nejsou dokončeny E2-T11 (kopírování do
 schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip` a chyba se tiše
 ignoruje) a E2-T12 (Undo běžného přejmenování/kopie: `Action::Undo`
 obsluhuje jen dávku hromadného přejmenování; `Journal::undo` je pro běžné
@@ -224,9 +228,11 @@ Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové va
 `batch_rename` (`Ctrl+Shift+R`), `undo` (`Ctrl+Z`) a archivní akce
 `extract_archive` (`Ctrl+Shift+E`), `create_archive` (`Ctrl+Shift+A`),
 `add_to_archive` (`Alt+Shift+A`), `test_archive` (`Alt+Shift+T`) a přenosové
-akce `pause_transfer` (`Alt+Shift+S`) a `resume_transfer` (`Alt+Shift+R`)
-jsou v příkladu uvedené. `general.read_only = true` zapíná režim pouze pro čtení
-(v etapě 5 blokuje zápisy archivů; úplné vynucení dokončí etapa 7).
+akce `pause_transfer` (`Alt+Shift+S`), `resume_transfer` (`Alt+Shift+R`) a
+`synchronize_directories` (`Alt+Y`) jsou v příkladu uvedené.
+`general.read_only = true` zapíná režim pouze pro čtení (blokuje zápisy
+archivů, synchronizaci adresářů a další zápisy; úplné vynucení dokončí
+E7-T06).
 
 Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
 včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty

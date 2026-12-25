@@ -89,6 +89,7 @@ fn example_config_parses_and_validates() {
             cancel_transfer: "Alt+Shift+X".to_owned(),
             pause_transfer: "Alt+Shift+S".to_owned(),
             resume_transfer: "Alt+Shift+R".to_owned(),
+            synchronize_directories: "Alt+Y".to_owned(),
         }
     );
     assert_eq!(
@@ -144,6 +145,7 @@ fn example_config_never_uses_function_keys() {
         &config.keybindings.cancel_transfer,
         &config.keybindings.pause_transfer,
         &config.keybindings.resume_transfer,
+        &config.keybindings.synchronize_directories,
     ] {
         assert!(
             !chord.starts_with('F'),

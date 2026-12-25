@@ -371,6 +371,9 @@ pub enum Action {
     PauseTransfer,
     /// Resume the paused background transfer (feature 186).
     ResumeTransfer,
+    /// Plan and confirm a one-way directory synchronization (features 047,
+    /// 189, 190). Bidirectional synchronization (feature 191) is not offered.
+    SynchronizeDirectories,
     /// Close a dialog or cancel the current operation.
     Cancel,
 }
@@ -428,6 +431,7 @@ impl fmt::Display for Action {
             Self::CancelTransfer => "cancel transfer",
             Self::PauseTransfer => "pause transfer",
             Self::ResumeTransfer => "resume transfer",
+            Self::SynchronizeDirectories => "synchronize directories",
             Self::Cancel => "cancel",
         };
         formatter.write_str(name)
@@ -774,6 +778,10 @@ impl Keymap {
                     Key::Char('r'),
                 ),
                 action: Action::ResumeTransfer,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('y')),
+                action: Action::SynchronizeDirectories,
             },
             Binding {
                 chord: KeyChord::plain(Key::Esc),
@@ -1270,7 +1278,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 48);
+        assert_eq!(keymap.bindings().len(), 49);
     }
 
     #[test]

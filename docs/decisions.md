@@ -2262,3 +2262,60 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `mismatched_staged_directory_keeps_existing_target_and_cleans_staging`).
   Povinné kontroly prošly (`cargo test --workspace`: 931 testů, 0 selhalo,
   7 ignorovaných; release build bez varování).
+
+## ADR-056 — Synchronizace adresářů (E7-T05)
+
+- **Datum:** 2026-12-25
+- **Stav:** přijato
+- **Kontext:** E7-T05 (funkce 047, 189, 190) vyžaduje porovnat a
+  synchronizovat adresáře podle schváleného plánu s přesnými cestami a typy
+  změn, před destruktivní změnou vždy zobrazit plán a vyžádat potvrzení.
+  Obousměrná synchronizace (funkce 191) je podle `SPEC.md` zakázaná a
+  zůstává nedostupná.
+- **Rozhodnutí:**
+  - `crates/search/src/compare.rs` přidává jednosměrný `SyncDirection`
+    (`LeftToRight`/`RightToLeft`), typové `SyncChangeKind::{Copy, Update,
+    Delete}`, `SyncAction` s přesnými `PathBuf` zdroje a cíle, `SyncConflict`
+    a `SyncPlan`. `plan_sync_directories` oba kořeny zvaliduje, odmítne
+    překrývající se adresáře, prochází oba stromy deterministicky podle
+    raw bajtů jmen, nikdy nenásleduje symlinky a pravidelné soubory porovnává
+    po bajtech. Speciální soubory, neshody typů a nečitelné položky skončí
+    jako konflikt nebo chyba a znepřístupní spuštění plánu;
+    `bidirectional_sync_available()` vrací `false`.
+  - `crates/tui/src/sync_dialog.rs` drží fáze `Review` a `ConfirmDelete`.
+    Plán s konfliktem/chybou nelze potvrdit. Plán s trvalým mazáním vyžaduje
+    první Enter pouze k otevření samostatného potvrzení se seznamem přesných
+    cílových cest a teprve druhý Enter vrací `Apply`; `Esc` v obou fázích
+    zavře dialog bez změny dat.
+  - `crates/tui/src/sync_worker.rs` plánuje i provádí na pozadí (kanál +
+    vlákno). Provádění jde přes `FileBackend`: `Copy` volá `copy(..., false)`,
+    `Update` `copy(..., true)` (staging a ověření integrity backendu zachovají
+    původní cíl při selhání), `Delete` volá `remove_entry` s rekurzivním
+    příznakem. Neaplikovatelný plán nebo plán s mazáním bez explicitního
+    potvrzení executor odmítne před prvním zápisem; první chyba další akce
+    zastaví a oznámí přesnou akci a cestu.
+  - TUI akce `SynchronizeDirectories` (`Alt+Y` v keymapě, paletě, validaci a
+    `config.example.toml`) vezme aktivní lokální panel jako zdroj a druhý
+    jako cíl. Synchronizace je dostupná jen pro dva lokální panely různého
+    adresáře, read-only režim ji odmítne a probíhající synchronizace nejde
+    spustit dvakrát. Po dokončení se oba panely znovu načtou. `SPEC.md`
+    zůstává nezměněn.
+- **Důsledky:** Uživatel získá bezpečnou jednosměrnou synchronizaci
+  s revizí celého plánu a dvoufázovým potvrzením mazání, bez blokování TUI;
+  obousměrná synchronizace ani tiché přepisování bez potvrzení neexistují.
+  Synchronizace je zatím omezená na lokální backendy, protože plánování
+  čte přímo lokální cesty; vzdálené panely jsou poctivě odmítnuty.
+- **Ověření:** `crates/search/src/compare.rs` testy
+  `sync_plan_lists_exact_paths_and_typed_changes`,
+  `sync_plan_reports_conflicts_and_refuses_unsafe_roots` a
+  `sync_plan_handles_symlinks_without_following_them`;
+  `crates/tui/src/sync_dialog.rs` 4 testy fází a potvrzení;
+  `crates/tui/src/sync_worker.rs` 6 testů (jednosměrná synchronizace,
+  konflikt bez změny, potvrzení/odmítnutí mazání, chyba uprostřed se
+  zachováním cíle, symlinky bez následování, doručení z worker vláken);
+  `crates/tui/src/app.rs` 3 testy (dvoufázové potvrzení/odmítnutí mazání,
+  konflikt/read-only/stejný adresář, směr zprava doleva a chybová hlášení);
+  `crates/tui/src/ui.rs` test vykreslení přesných cest, typů změn, varování
+  a potvrzovací fáze; rozšířené keymap/palette/example-config testy. Povinné
+  kontroly prošly (`cargo test --workspace`: 948 testů, 0 selhalo,
+  7 ignorovaných; release build bez varování).

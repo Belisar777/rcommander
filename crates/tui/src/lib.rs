@@ -34,7 +34,7 @@ use ratatui::layout::Rect;
 use rcommander_config::Keymap;
 use rcommander_core::{CoreError, FileBackend};
 use rcommander_fs_remote::TransferOptions;
-use rcommander_search::DirectorySizeUpdate;
+use rcommander_search::{DirectorySizeUpdate, SyncPlan};
 use thiserror::Error;
 
 pub mod app;
@@ -61,6 +61,8 @@ pub mod rename_dialog;
 pub mod search_dialog;
 pub mod search_worker;
 pub mod selection;
+pub mod sync_dialog;
+pub mod sync_worker;
 pub mod theme;
 pub mod transfer_worker;
 pub mod ui;
@@ -102,6 +104,11 @@ pub use search_dialog::{
 };
 pub use search_worker::{SearchOutcome, SearchRequest, execute_search, spawn_search};
 pub use selection::{Matcher, SelectionDialog, SelectionMode};
+pub use sync_dialog::{SyncDialog, SyncDialogAction, SyncDialogPhase};
+pub use sync_worker::{
+    SyncApplyRequest, SyncExecutionOutcome, SyncRequest, build_sync_plan, execute_sync_plan,
+    spawn_sync_apply, spawn_sync_plan,
+};
 pub use theme::{EntryKind, Theme};
 pub use transfer_worker::{
     TransferHandle, TransferOutcome, TransferQueue, TransferTask, TransferUpdate, spawn_transfer,
@@ -227,6 +234,8 @@ fn event_loop(
     let mut backends = remote::PanelBackends::new(backend);
     let mut connection: Option<PendingConnection> = None;
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
+    let mut sync_plan_results: Option<Receiver<std::result::Result<SyncPlan, String>>> = None;
+    let mut sync_apply_results: Option<Receiver<SyncExecutionOutcome>> = None;
     let mut archive_results: Option<Receiver<ArchiveOutcome>> = None;
     let transfer_queue = TransferQueue::with_concurrency(app.transfer_concurrency())?;
     let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
@@ -244,6 +253,10 @@ fn event_loop(
         poll_archive_results(&mut app, &mut archive_results);
         run_pending_search(&mut app, &mut search_results);
         poll_search_results(&mut app, &mut search_results);
+        run_pending_sync_plan(&mut app, &mut sync_plan_results);
+        poll_sync_plan_results(&mut app, &mut sync_plan_results);
+        run_pending_sync_apply(&mut app, &backends, &mut sync_apply_results);
+        poll_sync_apply_results(&mut app, &mut sync_apply_results);
         run_pending_create(&mut app, &backends);
         run_pending_rename(&mut app, &backends);
         run_pending_batch_rename(&mut app, &backends);
@@ -293,6 +306,13 @@ fn event_loop(
                 if app.palette_open() {
                     if let Some(input) = input::palette_input(key) {
                         app.handle_palette_input(input);
+                    }
+                    continue;
+                }
+
+                if app.sync_dialog_open() {
+                    if let Some(input) = input::filter_input(key) {
+                        app.handle_sync_input(input);
                     }
                     continue;
                 }
@@ -483,6 +503,104 @@ fn poll_search_results(app: &mut App, receiver: &mut Option<Receiver<SearchOutco
         Some(Err(())) => {
             *receiver = None;
             app.finish_search_failure("Search worker stopped without returning a result.");
+        }
+        None => {}
+    }
+}
+
+/// Starts a background synchronization planning worker requested by the UI.
+fn run_pending_sync_plan(
+    app: &mut App,
+    receiver: &mut Option<Receiver<std::result::Result<SyncPlan, String>>>,
+) {
+    if receiver.is_some() {
+        return;
+    }
+    let Some(request) = app.take_sync_plan_request() else {
+        return;
+    };
+
+    match crate::sync_worker::spawn_sync_plan(request) {
+        Ok(results) => {
+            *receiver = Some(results);
+            app.set_notice("Comparing directories...");
+        }
+        Err(error) => app
+            .finish_sync_plan_failure(format!("Cannot start synchronization plan worker: {error}")),
+    }
+}
+
+/// Applies a finished synchronization plan without blocking the event loop.
+fn poll_sync_plan_results(
+    app: &mut App,
+    receiver: &mut Option<Receiver<std::result::Result<SyncPlan, String>>>,
+) {
+    let result = match receiver.as_ref() {
+        Some(results) => match results.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(
+                "synchronization plan worker stopped without returning a result".to_owned(),
+            )),
+        },
+        None => None,
+    };
+
+    if let Some(result) = result {
+        *receiver = None;
+        app.apply_sync_plan_result(result);
+    }
+}
+
+/// Starts a confirmed synchronization plan on a background worker.
+fn run_pending_sync_apply<R: BackendRouter + ?Sized>(
+    app: &mut App,
+    router: &R,
+    receiver: &mut Option<Receiver<SyncExecutionOutcome>>,
+) {
+    if receiver.is_some() {
+        return;
+    }
+    let Some(request) = app.take_sync_apply_request() else {
+        return;
+    };
+    let Some(backend) = router.backend_arc(request.backend_panel) else {
+        app.finish_sync_failure("Cannot synchronize: the selected panel backend is unavailable.");
+        return;
+    };
+
+    match crate::sync_worker::spawn_sync_apply(backend, request.plan, request.confirm_deletions) {
+        Ok(results) => {
+            *receiver = Some(results);
+            app.set_notice("Synchronizing directories...");
+        }
+        Err(error) => {
+            app.finish_sync_failure(format!("Cannot start synchronization worker: {error}"))
+        }
+    }
+}
+
+/// Applies a finished synchronization execution without blocking the loop.
+fn poll_sync_apply_results(app: &mut App, receiver: &mut Option<Receiver<SyncExecutionOutcome>>) {
+    let outcome = match receiver.as_ref() {
+        Some(results) => match results.try_recv() {
+            Ok(outcome) => Some(Ok(outcome)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(
+                "Synchronization worker stopped without returning a result.".to_owned(),
+            )),
+        },
+        None => None,
+    };
+
+    match outcome {
+        Some(Ok(outcome)) => {
+            *receiver = None;
+            app.apply_sync_outcome(outcome);
+        }
+        Some(Err(message)) => {
+            *receiver = None;
+            app.finish_sync_failure(message);
         }
         None => {}
     }
