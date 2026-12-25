@@ -2468,6 +2468,8 @@ version = "0.1.0"
 dependencies = [
  "tempfile",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

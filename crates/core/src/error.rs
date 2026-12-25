@@ -77,6 +77,13 @@ pub enum CoreError {
         reason: String,
     },
 
+    /// A write operation was refused because read-only mode is enabled.
+    #[error("read-only mode: {operation} is disabled")]
+    ReadOnly {
+        /// Human-readable name of the refused write operation.
+        operation: String,
+    },
+
     /// A remote server rejected an operation.
     #[error("remote operation {operation} failed at {path}: {reason}")]
     Remote {
@@ -94,6 +101,13 @@ impl CoreError {
     pub fn dangling_symlink(target: impl Into<PathBuf>) -> Self {
         Self::DanglingSymlink {
             target: target.into(),
+        }
+    }
+
+    /// Refuses a write operation because read-only mode is enabled.
+    pub fn read_only(operation: impl Into<String>) -> Self {
+        Self::ReadOnly {
+            operation: operation.into(),
         }
     }
 
@@ -209,4 +223,13 @@ mod tests {
             "remote operation list failed at /pub: permission denied"
         );
     }
+
+    #[test]
+    fn read_only_error_names_the_refused_operation() {
+        let error = CoreError::read_only("copying files");
+
+        assert!(matches!(error, CoreError::ReadOnly { .. }));
+        assert_eq!(error.to_string(), "read-only mode: copying files is disabled");
+    }
+
 }
