@@ -122,7 +122,8 @@ editor = ["nano", "{path}"]
 entries = []
 
 [transfers]
-# Maximální počet souběžných přenosů v etapě 7 (napojení fronty připravuje E7-T03).
+# Maximální počet současně běžících operací ve frontě přenosů (funkce 187).
+# Povolený rozsah je 1..=16; hodnota 0 nebo vyšší než 16 je chyba konfigurace.
 concurrency = 2
 
 [search]

@@ -1376,7 +1376,14 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   - počet současně běžících operací nikdy nepřekročí platný limit;
   - chyba jedné operace nepoškodí ostatní ani zdroj;
   - testy pokryjí limit, souběh, chybu jedné položky a úklid dočasných dat.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-25). `App::transfer_concurrency` bere
+  validovaný `transfers.concurrency` (minimálně 1) a event loop vytváří
+  `TransferQueue::with_concurrency` právě s tímto limitem; manažerské vlákno
+  `OperationQueue` drží počet současně běžících přenosů pod limitem a chyba
+  jednoho úkolu je izolovaná. Testy pokrývají dodržení limitu 2 (třetí přenos
+  čeká na volný slot), souběh, izolaci chyby jednoho přenosu bez poškození
+  ostatních cílů ani zdrojů a úklid `.rcommander-transfer-*` dočasných dat;
+  ukázková konfigurace dokumentuje rozsah 1–16.
 
 ### E7-T04 — Ověření integrity po kopírování
 

@@ -4,17 +4,18 @@
 
 - **Etapa:** 7 — Fronty a synchronizace (dle `SPEC.md` kapitoly 8) —
   **IN_PROGRESS** (2026-12-24). Uživatel schválil pokračování etapou 7;
-  E7-T01 a E7-T02 jsou hotové a otestované, E7-T03 až E7-T06 zbývají.
+  E7-T01, E7-T02 a E7-T03 jsou hotové a otestované, E7-T04 až E7-T06
+  zbývají.
   Etapa 6 je **DONE** včetně E6-T08. Volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence (`#[ignore]`).
-- **Poslední ověřený hotový úkol:** E7-T02 — Pozastavení a pokračování
-  přenosu (funkce 125, 126, 185, 186); předtím E7-T01 (fronta operací a
-  stavy, funkce 184), E6-T08 a E6-T01 až E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný úkol:** žádný. Etapa 7 pokračuje, ale E7-T03 nebyl bez
-  výslovného pokynu zahájen.
-- **Další úkoly:** E7-T03 — Paralelní kopírování s omezenou souběžností
-  (funkce 187), poté E7-T04 (integrita), E7-T05 (synchronizace) a E7-T06
-  (log/read-only).
+- **Poslední ověřený hotový úkol:** E7-T03 — Paralelní kopírování s omezenou
+  souběžností (funkce 187); předtím E7-T02 (pauza/resume, funkce 125, 126,
+  185, 186), E7-T01 (fronta operací a stavy, funkce 184), E6-T08 a E6-T01
+  až E6-T07, etapa 5 a etapa 4.
+- **Rozpracovaný úkol:** žádný.
+- **Další úkoly:** E7-T04 — Ověření integrity po kopírování (funkce 188),
+  poté E7-T05 (synchronizace), E7-T06 (log/read-only) a E7-T07 (akceptace
+  a dokumentace etapy 7).
 - **Režim schvalování:** uživatel schválil etapu 7; po každém dokončeném
   úkolu se zastavuje a hlásí výsledek, další úkol se nezačíná automaticky.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
@@ -405,8 +406,17 @@
   integrační test akcí `PauseTransfer`/`ResumeTransfer` včetně responzivity
   UI, 1 nový app test stavů a oznámení a rozšířené keymap/palette testy.
   ADR-053.
-- **Zbývá:** E7-T03 až E7-T06 (limit `transfers.concurrency`, ověření
-  integrity, synchronizace, log operací a read-only).
+- **E7-T03** — Paralelní kopírování s omezenou souběžností (187):
+  **DONE** (2026-12-25). `App::transfer_concurrency` vrací validovaný
+  `transfers.concurrency` (minimálně 1) a event loop vytváří
+  `TransferQueue::with_concurrency` s tímto limitem; manažerské vlákno
+  `OperationQueue` nikdy nespustí více přenosů než limit. Testy pokrývají
+  souběh dvou přenosů se třetím čekajícím ve frontě, izolaci chyby jednoho
+  přenosu bez poškození ostatních cílů ani zdrojů, zachování původního cíle
+  a úklid `.rcommander-transfer-*` dočasných dat; `config.example.toml`
+  dokumentuje povolený rozsah 1–16. ADR-054.
+- **Zbývá:** E7-T04 až E7-T07 (ověření integrity, synchronizace, log operací
+  a read-only, akceptace a dokumentace etapy 7).
 
 ### Etapy 8–9 (TODO)
 
@@ -415,8 +425,8 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 a E7-T02
-  jsou hotové a otestované; dalším krokem je E7-T03 po pokynu uživatele.
+- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 až E7-T03
+  jsou hotové a otestované; dalším krokem je E7-T04.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -426,14 +436,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-24, po dokončení E7-T02.
+bez `rustup`). Datum: 2026-12-25, po dokončení E7-T03.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 921 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); nově +5 testů E7-T02: 1 fs-remote (`ensure_resume_supported`), 2 transfer_worker (pauza/resume, chyba uprostřed), 1 TUI event-loop (akce pauzy/resume) a 1 app (stavy a oznámení); `tui` 419 unit testů + 6 akceptačních; `fs-remote` 107 unit testů + integrační testy: 1 prošlý (`keyring_integration`) a 7 ignorovaných. |
+| `cargo test --workspace` | **Prošlo: 924 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); nově +3 testy E7-T03: 2 transfer_worker (limit souběhu se třetím čekajícím přenosem a izolovaná chyba jednoho z paralelních přenosů včetně úklidu) a 1 app test (`transfer_concurrency` z validované konfigurace); `tui` 422 unit testů + 6 akceptačních; `fs-remote` 107 unit testů + integrační testy: 1 prošlý (`keyring_integration`) a 7 ignorovaných. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -493,7 +503,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   neběžely (FTP/FTPS část scénáře 6 je pokrytá offline loopback serverem;
   SFTP a SMB jen offline částmi). Postup a proměnné prostředí jsou
   v `docs/security.md`.
-- **Etapy 7–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
+- **Etapa 7:** `IN_PROGRESS` — E7-T01 (fronta operací), E7-T02
+  (pauza/resume) a E7-T03 (limit souběžnosti) jsou hotové a otestované;
+  E7-T04 až E7-T07 zbývají.
+- **Etapa 8–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
   `ftp`, `lftp`, `secret-tool`, `gnome-keyring-daemon`, `dbus-run-session`
@@ -580,6 +593,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   `ensure_resume_supported` jako podmínka bezpečného obnovení přerušeného
   přenosu podle `Capabilities::resume` obou backendů (`Unsupported` bez změny
   dat u vestavěných backendů s `resume = false`).
+  ADR-054 — E7-T03: napojení validovaného `transfers.concurrency` na
+  `TransferQueue::with_concurrency` v event loopu, omezený souběh bez
+  překročení limitu, izolace chyby jednoho přenosu a úklid dočasných dat.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -589,9 +605,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- E7-T01 i E7-T02 jsou **DONE** a povinné kontroly včetně release buildu
-  prošly. **Zastavit se a vyčkat pokynu k E7-T03.**
-- E7-T03 — Paralelní kopírování s omezenou souběžností (187): napojit
-  `[transfers] concurrency` na `TransferQueue::with_concurrency` s omezeným
-  počtem slotů, izolovat chybu jedné operace a bezpečně zapisovat každý cíl;
-  testy limitu, souběhu, chyby jedné položky a úklidu dočasných dat.
+- E7-T01 až E7-T03 jsou **DONE** a povinné kontroly včetně release buildu
+  prošly.
+- E7-T04 — Ověření integrity po kopírování (188): interní ověření struktury,
+  typů, velikostí a obsahu před náhradou cíle/odstraněním zdroje, bez
+  samostatného SHA-256 nástroje; testy shody, poškození, zkrácení, chybějící
+  položky, symlinku a chyby čtení.

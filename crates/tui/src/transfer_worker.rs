@@ -128,8 +128,8 @@ fn execute_transfer(
 /// Background queue for transfers (features 125, 129, 184).
 ///
 /// Jobs keep submission order and report typed state changes, progress and
-/// final outcomes through a non-blocking channel. A single worker slot is the
-/// default until configurable bounded concurrency is wired in E7-T03.
+/// final outcomes through a non-blocking channel. Bounded concurrency is
+/// configured through `transfers.concurrency` (feature 187).
 pub struct TransferQueue {
     queue: OperationQueue<TransferProgress, TransferReport>,
 }
@@ -828,6 +828,237 @@ mod tests {
             backend.reads(),
             vec![first, second],
             "failure must abort before verification rereads"
+        );
+    }
+
+    fn wait_until(label: &str, mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "timed out waiting for {label}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn collect_outcomes(
+        queue: &TransferQueue,
+        outcomes: &mut std::collections::HashMap<OperationId, TransferOutcome>,
+        expected: usize,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while outcomes.len() < expected {
+            match queue.recv_timeout(Duration::from_millis(50)) {
+                Ok(rcommander_core::queue::QueueEvent::Finished { id, outcome }) => {
+                    outcomes.insert(id, outcome.into());
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => panic!("transfer queue disconnected"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {expected} transfer outcomes"
+            );
+        }
+    }
+
+    #[test]
+    fn configured_concurrency_runs_at_most_two_transfers_at_once() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let destination_dir = temp.path().join("out");
+        fs::create_dir(&destination_dir).expect("out");
+        let mut sources = Vec::new();
+        let mut controls = Vec::new();
+        let mut ids = Vec::new();
+        let queue = TransferQueue::with_concurrency(2).expect("transfer queue");
+
+        for index in 0..3 {
+            let source = temp.path().join(format!("source-{index}.txt"));
+            fs::write(&source, format!("payload-{index}")).expect("source");
+            let control = Arc::new(ControlledReadBackend::new());
+            let id = queue
+                .submit(TransferTask {
+                    label: format!("parallel {index}"),
+                    source_backend: Arc::clone(&control) as Arc<dyn FileBackend>,
+                    source: source.clone(),
+                    destination_backend: Arc::new(LocalBackend::new()),
+                    destination_parent: destination_dir.clone(),
+                    name: OsString::from(format!("target-{index}.txt")),
+                    options: TransferOptions::copy(),
+                })
+                .expect("submit");
+            sources.push(source);
+            controls.push(control);
+            ids.push(id);
+        }
+
+        wait_until("two concurrent reads", || {
+            controls
+                .iter()
+                .filter(|control| !control.reads().is_empty())
+                .count()
+                == 2
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert!(
+            controls[2].reads().is_empty(),
+            "the third transfer must wait for a free slot"
+        );
+
+        controls[0].release();
+        wait_until("the third transfer to start", || {
+            !controls[2].reads().is_empty()
+        });
+        controls[1].release();
+        controls[2].release();
+
+        let mut outcomes = std::collections::HashMap::new();
+        collect_outcomes(&queue, &mut outcomes, 3);
+        for (index, id) in ids.into_iter().enumerate() {
+            assert!(
+                matches!(outcomes.get(&id), Some(TransferOutcome::Completed(report)) if report.files == 1 && report.bytes == format!("payload-{index}").len() as u64),
+                "transfer {index} outcome: {:?}",
+                outcomes.get(&id)
+            );
+            assert_eq!(
+                fs::read(destination_dir.join(format!("target-{index}.txt"))).expect("target"),
+                format!("payload-{index}").as_bytes()
+            );
+            assert_eq!(
+                fs::read(&sources[index]).expect("source"),
+                format!("payload-{index}").as_bytes()
+            );
+        }
+        let leftovers: Vec<String> = fs::read_dir(&destination_dir)
+            .expect("out")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".rcommander-transfer-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary data left behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_parallel_transfer_does_not_damage_others_or_sources() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let destination_dir = temp.path().join("out");
+        fs::create_dir(&destination_dir).expect("out");
+        let slow_source = temp.path().join("slow.txt");
+        let bad_source = temp.path().join("bad.txt");
+        let good_source = temp.path().join("good.txt");
+        fs::write(&slow_source, b"slow-data").expect("slow source");
+        fs::write(&bad_source, b"bad-data").expect("bad source");
+        fs::write(&good_source, b"good-data").expect("good source");
+        fs::write(destination_dir.join("slow.txt"), b"old-slow").expect("old slow target");
+        fs::write(destination_dir.join("bad.txt"), b"old-bad").expect("old bad target");
+
+        let slow_backend = Arc::new(ControlledReadBackend::new());
+        let bad_backend = Arc::new(ControlledReadBackend::failing(&bad_source));
+        let good_backend = Arc::new(ControlledReadBackend::with_behavior(
+            ReadBehavior::FailPath(temp.path().join("never")),
+        ));
+        let queue = TransferQueue::with_concurrency(2).expect("transfer queue");
+
+        let slow_id = queue
+            .submit(TransferTask {
+                label: "slow".to_owned(),
+                source_backend: Arc::clone(&slow_backend) as Arc<dyn FileBackend>,
+                source: slow_source.clone(),
+                destination_backend: Arc::new(LocalBackend::new()),
+                destination_parent: destination_dir.clone(),
+                name: OsString::from("slow.txt"),
+                options: TransferOptions::move_entry().with_replace(true),
+            })
+            .expect("submit slow");
+        wait_until("slow transfer read", || !slow_backend.reads().is_empty());
+        let bad_id = queue
+            .submit(TransferTask {
+                label: "bad".to_owned(),
+                source_backend: Arc::clone(&bad_backend) as Arc<dyn FileBackend>,
+                source: bad_source.clone(),
+                destination_backend: Arc::new(LocalBackend::new()),
+                destination_parent: destination_dir.clone(),
+                name: OsString::from("bad.txt"),
+                options: TransferOptions::move_entry().with_replace(true),
+            })
+            .expect("submit bad");
+        let good_id = queue
+            .submit(TransferTask {
+                label: "good".to_owned(),
+                source_backend: Arc::clone(&good_backend) as Arc<dyn FileBackend>,
+                source: good_source.clone(),
+                destination_backend: Arc::new(LocalBackend::new()),
+                destination_parent: destination_dir.clone(),
+                name: OsString::from("good.txt"),
+                options: TransferOptions::copy(),
+            })
+            .expect("submit good");
+
+        let mut outcomes = std::collections::HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !outcomes.contains_key(&bad_id) || !outcomes.contains_key(&good_id) {
+            match queue.recv_timeout(Duration::from_millis(50)) {
+                Ok(rcommander_core::queue::QueueEvent::Finished { id, outcome }) => {
+                    outcomes.insert(id, outcome.into());
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => panic!("transfer queue disconnected"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for isolated outcomes"
+            );
+        }
+        assert!(
+            matches!(outcomes.get(&bad_id), Some(TransferOutcome::Failed(message)) if message.contains("simulated read failure")),
+            "bad outcome: {:?}",
+            outcomes.get(&bad_id)
+        );
+        assert_eq!(
+            fs::read(destination_dir.join("bad.txt")).expect("old bad target kept"),
+            b"old-bad"
+        );
+        assert_eq!(fs::read(&bad_source).expect("bad source kept"), b"bad-data");
+        assert!(
+            matches!(outcomes.get(&good_id), Some(TransferOutcome::Completed(report)) if report.files == 1 && report.bytes == 9),
+            "good outcome: {:?}",
+            outcomes.get(&good_id)
+        );
+        assert_eq!(
+            fs::read(destination_dir.join("good.txt")).expect("good target"),
+            b"good-data"
+        );
+        assert_eq!(
+            fs::read(&good_source).expect("good source kept"),
+            b"good-data"
+        );
+        assert_eq!(
+            fs::read(destination_dir.join("slow.txt")).expect("old slow target kept"),
+            b"old-slow"
+        );
+
+        slow_backend.release();
+        collect_outcomes(&queue, &mut outcomes, 3);
+        assert!(
+            matches!(outcomes.get(&slow_id), Some(TransferOutcome::Completed(report)) if report.source_removed),
+            "slow outcome: {:?}",
+            outcomes.get(&slow_id)
+        );
+        assert_eq!(
+            fs::read(destination_dir.join("slow.txt")).expect("slow target"),
+            b"slow-data"
+        );
+        assert!(!slow_source.exists(), "slow source removed only after move");
+        let leftovers: Vec<String> = fs::read_dir(&destination_dir)
+            .expect("out")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".rcommander-transfer-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary data left behind: {leftovers:?}"
         );
     }
 }

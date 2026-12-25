@@ -2190,3 +2190,38 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   keymap/palette/example-config testy ověřují nové akce a zkratky. Povinné
   kontroly prošly (`cargo test --workspace`: 921 testů, 0 selhalo,
   7 ignorovaných; release build bez varování).
+
+## ADR-054 — Omezené paralelní kopírování (E7-T03)
+
+- **Datum:** 2026-12-25
+- **Stav:** přijato
+- **Kontext:** E7-T03 (funkce 187) vyžaduje, aby souběžné přenosy řídil
+  validovaný limit `transfers.concurrency`, žádná operace ho nepřekročila a
+  chyba jedné kopie nepoškodila ostatní ani zdroj.
+- **Rozhodnutí:**
+  - `App::transfer_concurrency` vrací `Transfers::concurrency` (s dolní
+    pojistkou 1) z validované konfigurace a produkční event loop vytváří
+    `TransferQueue::with_concurrency(app.transfer_concurrency())` místo
+    výchozí jednoslotové fronty. Konfigurace 1–16 je validována již při
+    načtení (`MAX_CONCURRENCY`), hodnota mimo rozsah je chyba konfigurace.
+  - Limit hlídá manažerské vlákno `OperationQueue`: při plném obsazení
+    zůstává další přenos ve stavu `Queued`, dokud se neuvolní pracovní slot.
+    Každý přenos má vlastní staging v cílové složce a nezávislý výsledek;
+    chyba, zrušení nebo pauza jednoho úkolu neovlivní ostatní.
+  - `config.example.toml` dokumentuje rozsah `1..=16` a význam hodnoty.
+    `spawn_transfer` zůstává kompatibilním single-transfer obalem nad
+    frontou.
+- **Důsledky:** Paralelní kopírování je v TUI skutečně řízené konfigurací,
+  zůstává bezpečné díky existujícímu stagingu a ověřování v přenosové vrstvě
+  a chybový stav jednoho přenosu je izolovaný. Ověření integrity po kopii
+  pro samostatné volání včetně testů pokryje E7-T04. `SPEC.md` zůstává
+  nezměněn.
+- **Ověření:** `crates/tui/src/transfer_worker.rs` testy
+  `configured_concurrency_runs_at_most_two_transfers_at_once` (třetí přenos
+  čeká na uvolnění slotu, výsledky všech tří jsou správné, dočasná data
+  nezbývají) a `a_failed_parallel_transfer_does_not_damage_others_or_sources`
+  (chyba jednoho přenosu zachová jeho původní cíl i zdroj, ostatní přenosy
+  pokračují a uklidí staging); `crates/tui/src/app.rs` test
+  `transfer_concurrency_comes_from_validated_configuration`. Povinné
+  kontroly prošly (`cargo test --workspace`: 924 testů, 0 selhalo,
+  7 ignorovaných; release build bez varování).

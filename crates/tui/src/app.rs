@@ -1530,6 +1530,13 @@ impl App {
         &self.config
     }
 
+    /// Configured upper bound for simultaneously running transfers (feature
+    /// 187).
+    #[must_use]
+    pub fn transfer_concurrency(&self) -> usize {
+        self.config.transfers.concurrency.max(1)
+    }
+
     /// Reads a panel.
     #[must_use]
     pub fn panel(&self, id: PanelId) -> &Panel {
@@ -5508,6 +5515,32 @@ mod tests {
                 .is_some_and(|text| text.contains("config.toml unchanged")),
             "notice: {:?}",
             app.notice()
+        );
+    }
+
+    #[test]
+    fn transfer_concurrency_comes_from_validated_configuration() {
+        let mut config = Config::default();
+        config.transfers.concurrency = 4;
+        let config = Config::from_toml_str(&config.to_toml_string().expect("serializes"))
+            .expect("configuration is valid");
+        let app = App::with_options(ShellOptions {
+            config: config.clone(),
+            keymap: config.keymap().expect("valid keymap"),
+            ..ShellOptions::default()
+        });
+        assert_eq!(app.transfer_concurrency(), 4);
+
+        let mut legacy = Config::default();
+        legacy.transfers.concurrency = 0;
+        let app = App::with_options(ShellOptions {
+            config: legacy,
+            ..ShellOptions::default()
+        });
+        assert_eq!(
+            app.transfer_concurrency(),
+            1,
+            "queue always needs at least one usable slot"
         );
     }
 

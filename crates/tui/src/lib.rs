@@ -228,7 +228,7 @@ fn event_loop(
     let mut connection: Option<PendingConnection> = None;
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
     let mut archive_results: Option<Receiver<ArchiveOutcome>> = None;
-    let transfer_queue = TransferQueue::new()?;
+    let transfer_queue = TransferQueue::with_concurrency(app.transfer_concurrency())?;
     let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
     let mut requested_directory_sizes: BTreeSet<PathBuf> = BTreeSet::new();
 

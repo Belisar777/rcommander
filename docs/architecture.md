@@ -118,9 +118,9 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   panika jednoho úkolu neovlivní ostatní. TUI obaluje frontu do
   `TransferQueue` (`crates/tui/src/transfer_worker.rs`), `App` drží frontu
   požadavků a stavy položek a event loop je odesílá i odebírá neblokujícím
-  `try_recv`; stavový řádek zobrazuje paused/queued počty. Výchozí počet
-  slotů je zatím 1, napojení `transfers.concurrency` patří E7-T03.
-  Podrobnosti: ADR-052.
+  `try_recv`; stavový řádek zobrazuje paused/queued počty. Počet slotů
+  odpovídá validovanému `transfers.concurrency` (1–16); limit souběhu hlídá
+  manažerské vlákno fronty. Podrobnosti: ADR-052 a ADR-054.
 - Pozastavení a pokračování přenosu (`crates/fs-remote/src/transfer.rs`,
   `crates/tui/src/{app,lib,transfer_worker}.rs`, funkce 125, 126, 185, 186):
   akce `PauseTransfer` (`Alt+Shift+S`) a `ResumeTransfer` (`Alt+Shift+R`)
