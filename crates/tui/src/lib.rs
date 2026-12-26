@@ -32,7 +32,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use rcommander_config::Keymap;
-use rcommander_core::{CoreError, FileBackend};
+use rcommander_core::{CoreError, FileBackend, OperationKind, OperationLogEntry, OperationStatus};
 use rcommander_fs_remote::TransferOptions;
 use rcommander_search::{DirectorySizeUpdate, SyncPlan};
 use thiserror::Error;
@@ -71,8 +71,8 @@ pub mod virtual_panel;
 pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, ConnectionRequest, CopyRequest, CreateRequest,
     DeleteRequest, FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind,
-    OpenRequest, PanelConnection, PermissionChange, PermissionRequest, RenameRequest, ShellOptions,
-    TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
+    OpenRequest, PanelConnection, PermissionChange, PermissionRequest, READ_ONLY_WARNING,
+    RenameRequest, ShellOptions, TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
@@ -232,6 +232,7 @@ fn event_loop(
 ) -> Result<(), TuiError> {
     let mut app = App::with_options(options);
     let mut backends = remote::PanelBackends::new(backend);
+    backends.set_read_only(app.is_read_only());
     let mut connection: Option<PendingConnection> = None;
     let mut search_results: Option<Receiver<SearchOutcome>> = None;
     let mut sync_plan_results: Option<Receiver<std::result::Result<SyncPlan, String>>> = None;
@@ -438,6 +439,46 @@ fn run_pending_archive(app: &mut App, receiver: &mut Option<Receiver<ArchiveOutc
     let Some(request) = app.take_archive_request() else {
         return;
     };
+    if app.is_read_only() && request.is_write() {
+        let (operation, paths) = match &request {
+            ArchiveRequest::Extract {
+                archive,
+                target_dir,
+                ..
+            } => (
+                OperationKind::ArchiveExtract,
+                vec![archive.clone(), target_dir.clone()],
+            ),
+            ArchiveRequest::Create {
+                source_dir,
+                archive_path,
+                ..
+            } => (
+                OperationKind::ArchiveCreate,
+                vec![source_dir.clone(), archive_path.clone()],
+            ),
+            ArchiveRequest::Add {
+                archive_path,
+                sources,
+                ..
+            } => {
+                let mut paths = Vec::with_capacity(sources.len() + 1);
+                paths.push(archive_path.clone());
+                paths.extend(sources.iter().cloned());
+                (OperationKind::ArchiveAdd, paths)
+            }
+            ArchiveRequest::Test { .. } => (OperationKind::ArchiveTest, Vec::new()),
+        };
+        OperationLogEntry::new(
+            operation,
+            OperationStatus::Refused,
+            paths,
+            Some("read-only mode: archive writes are disabled"),
+        )
+        .emit();
+        app.set_notice("Read-only mode: archive writes are disabled.");
+        return;
+    }
 
     match spawn_archive_request(request) {
         Ok(results) => *receiver = Some(results),
@@ -519,6 +560,10 @@ fn run_pending_sync_plan(
     let Some(request) = app.take_sync_plan_request() else {
         return;
     };
+    if app.is_read_only() {
+        app.refuse_sync_plan_read_only(vec![request.left.clone(), request.right.clone()]);
+        return;
+    }
 
     match crate::sync_worker::spawn_sync_plan(request) {
         Ok(results) => {
@@ -564,6 +609,20 @@ fn run_pending_sync_apply<R: BackendRouter + ?Sized>(
     let Some(request) = app.take_sync_apply_request() else {
         return;
     };
+    if app.is_read_only() {
+        let mut paths = vec![
+            request.plan.source_root.clone(),
+            request.plan.target_root.clone(),
+        ];
+        for action in &request.plan.actions {
+            if let Some(source) = &action.source {
+                paths.push(source.clone());
+            }
+            paths.push(action.target.clone());
+        }
+        app.refuse_sync_apply_read_only(paths);
+        return;
+    }
     let Some(backend) = router.backend_arc(request.backend_panel) else {
         app.finish_sync_failure("Cannot synchronize: the selected panel backend is unavailable.");
         return;
@@ -704,6 +763,17 @@ fn run_pending_copy_to_other<R: BackendRouter + ?Sized>(app: &mut App, router: &
     let Some(request) = app.take_copy_to_other_request() else {
         return;
     };
+    if app.is_read_only() {
+        OperationLogEntry::new(
+            OperationKind::Copy,
+            OperationStatus::Refused,
+            vec![request.source.clone(), request.target()],
+            Some("read-only mode: copying is disabled"),
+        )
+        .emit();
+        app.set_notice("Read-only mode: copying is disabled.");
+        return;
+    }
     let (Some(source_backend), Some(destination_backend)) = (
         router.backend_arc(request.source_panel),
         router.backend_arc(request.destination_panel),
@@ -733,6 +803,17 @@ fn run_pending_copy_to_other<R: BackendRouter + ?Sized>(app: &mut App, router: &
 /// Submits all requested transfers to the background queue without blocking.
 fn run_pending_transfers(app: &mut App, queue: &TransferQueue) {
     while let Some(task) = app.take_transfer_task() {
+        if app.is_read_only() {
+            OperationLogEntry::new(
+                OperationKind::Transfer,
+                OperationStatus::Refused,
+                vec![task.source.clone(), task.destination_parent.join(&task.name)],
+                Some("read-only mode: file transfers are disabled"),
+            )
+            .emit();
+            app.set_notice("Read-only mode: file transfers are disabled.");
+            continue;
+        }
         if let Err(error) = queue.submit(task) {
             app.finish_transfer_failure(format!("Cannot start transfer worker: {error}"));
         }
@@ -808,6 +889,20 @@ fn run_pending_transfer(app: &mut App, handle: &mut Option<TransferHandle>) {
     let Some(task) = app.take_transfer_task() else {
         return;
     };
+    if app.is_read_only() {
+        OperationLogEntry::new(
+            OperationKind::Transfer,
+            OperationStatus::Refused,
+            vec![
+                task.source.clone(),
+                task.destination_parent.join(&task.name),
+            ],
+            Some("read-only mode: file transfers are disabled"),
+        )
+        .emit();
+        app.set_notice("Read-only mode: file transfers are disabled.");
+        return;
+    }
     app.begin_transfer(task.label.clone());
     match crate::transfer_worker::spawn_transfer(task) {
         Ok(spawned) => *handle = Some(spawned),
@@ -933,6 +1028,14 @@ fn run_pending_create<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_create_request() else {
         return;
     };
+    if app.is_read_only() {
+        let operation = match request.kind {
+            CreateKind::Directory => "directory creation",
+            CreateKind::File => "file creation",
+        };
+        app.finish_create(&request, Err(CoreError::read_only(operation)));
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let result = match request.kind {
@@ -947,6 +1050,10 @@ fn run_pending_rename<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_rename_request() else {
         return;
     };
+    if app.is_read_only() {
+        app.finish_rename(&request, Err(CoreError::read_only("renaming")));
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let result = backend.rename(&request.source, &request.new_name, request.replace);
@@ -958,6 +1065,17 @@ fn run_pending_batch_rename<R: BackendRouter + ?Sized>(app: &mut App, router: &R
     let Some(request) = app.take_batch_rename_request() else {
         return;
     };
+    if app.is_read_only() {
+        OperationLogEntry::new(
+            OperationKind::BatchRename,
+            OperationStatus::Refused,
+            vec![request.directory.clone()],
+            Some("read-only mode: batch renaming is disabled"),
+        )
+        .emit();
+        app.set_notice("Read-only mode: batch renaming is disabled.");
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let outcome = rcommander_rename::execute_plan(
@@ -977,6 +1095,10 @@ fn run_pending_undo<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_undo_request() else {
         return;
     };
+    if app.is_read_only() {
+        app.finish_undo(&request, Err("read-only mode: undo is disabled".to_owned()));
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let entries = match backend.list(&request.directory) {
@@ -1026,6 +1148,10 @@ fn run_pending_copy<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_copy_request() else {
         return;
     };
+    if app.is_read_only() {
+        app.finish_copy(&request, Err(CoreError::read_only("copying")));
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let result = match request.source.parent() {
@@ -1046,6 +1172,10 @@ fn run_pending_move<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_move_request() else {
         return;
     };
+    if app.is_read_only() {
+        app.finish_move(&request, Err(CoreError::read_only("moving")));
+        return;
+    }
 
     if !router.same_backend(request.source_panel, request.destination_panel) {
         let (Some(source_backend), Some(destination_backend)) = (
@@ -1094,6 +1224,10 @@ fn run_pending_delete<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_delete_request() else {
         return;
     };
+    if app.is_read_only() {
+        app.finish_delete(&request, Err(CoreError::read_only("deleting")));
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let result = rcommander_core::operation::remove_in_order(&request.targets, |target| {
@@ -1111,6 +1245,14 @@ fn run_pending_link<R: BackendRouter + ?Sized>(app: &mut App, router: &R) {
     let Some(request) = app.take_link_request() else {
         return;
     };
+    if app.is_read_only() {
+        let operation = match request.kind {
+            LinkKind::Symbolic => "symbolic link creation",
+            LinkKind::Hard => "hard link creation",
+        };
+        app.finish_link(&request, Err(CoreError::read_only(operation)));
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let capabilities = backend.capabilities();
@@ -1142,6 +1284,14 @@ fn run_pending_permission<R: BackendRouter + ?Sized>(app: &mut App, router: &R) 
     let Some(request) = app.take_permission_request() else {
         return;
     };
+    if app.is_read_only() {
+        let operation = match request.change {
+            PermissionChange::Mode(_) => "changing permissions",
+            PermissionChange::Owner { .. } => "changing ownership",
+        };
+        app.finish_permission(&request, Err(CoreError::read_only(operation)));
+        return;
+    }
 
     let backend = router.backend_for(request.panel);
     let capabilities = backend.capabilities();
@@ -1158,6 +1308,64 @@ fn run_pending_permission<R: BackendRouter + ?Sized>(app: &mut App, router: &R) 
     app.finish_permission(&request, result);
 }
 
+/// Refuses a forged or stale editor/run request in read-only mode.
+///
+/// Loading a file through the system association (`OpenKind::System`) remains
+/// allowed because it is a read-only handoff through GIO; the read-only
+/// warning in the status line states that external programs cannot be
+/// restricted by the application.
+fn refuse_read_only_open(app: &mut App, request: &OpenRequest) -> bool {
+    if !app.is_read_only() || matches!(request.kind, OpenKind::System) {
+        return false;
+    }
+    let (kind, operation) = match request.kind {
+        OpenKind::Editor => (OperationKind::Edit, "external editor"),
+        OpenKind::Run => (OperationKind::Run, "running executables"),
+        OpenKind::System => (OperationKind::OpenSystem, "open"),
+    };
+    OperationLogEntry::new(
+        kind,
+        OperationStatus::Refused,
+        vec![request.path.clone()],
+        Some("read-only mode"),
+    )
+    .emit();
+    app.set_notice(format!("Read-only mode: {operation} is disabled."));
+    true
+}
+
+/// Maps an open request outcome to its typed operation log fields.
+fn open_outcome_record<'a>(
+    request: &OpenRequest,
+    outcome: &'a Result<(), String>,
+) -> (OperationKind, OperationStatus, Option<&'a str>) {
+    let kind = match request.kind {
+        OpenKind::System => OperationKind::OpenSystem,
+        OpenKind::Editor => OperationKind::Edit,
+        OpenKind::Run => OperationKind::Run,
+    };
+    match outcome {
+        Ok(()) => (kind, OperationStatus::Succeeded, None),
+        Err(error) => (kind, OperationStatus::Failed, Some(error.as_str())),
+    }
+}
+
+/// Logs a completed open request and updates the status notice.
+fn finish_open_request(app: &mut App, request: &OpenRequest, outcome: Result<(), String>) {
+    let (kind, status, detail) = open_outcome_record(request, &outcome);
+    OperationLogEntry::new(kind, status, vec![request.path.clone()], detail).emit();
+    match outcome {
+        Ok(()) => app.clear_notice(),
+        Err(error) => app.set_notice(error),
+    }
+}
+
+/// Hands a path to the system MIME association without suspending the TUI.
+fn run_system_open(app: &mut App, request: &OpenRequest, launcher: &mut dyn FileLauncher) {
+    let outcome = launcher.open_system(&request.path);
+    finish_open_request(app, request, outcome);
+}
+
 /// Executes an external open, edit or run request from the application.
 ///
 /// `gio open` runs without touching the terminal mode; interactive editors
@@ -1171,26 +1379,27 @@ fn run_pending_open(
     let Some(request) = app.take_open_request() else {
         return Ok(());
     };
+    if refuse_read_only_open(app, &request) {
+        return Ok(());
+    }
 
-    let outcome = match request.kind {
-        app::OpenKind::System => launcher.open_system(&request.path),
-        app::OpenKind::Editor => {
-            ratatui::restore();
-            let result = launcher.open_editor(&request.path);
-            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
-            result
+    match request.kind {
+        OpenKind::System => {
+            run_system_open(app, &request, launcher);
+            return Ok(());
         }
-        app::OpenKind::Run => {
+        OpenKind::Editor => {
             ratatui::restore();
-            let result = launcher.run_executable(&request.path);
+            let outcome = launcher.open_editor(&request.path);
             *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
-            result
+            finish_open_request(app, &request, outcome);
         }
-    };
-
-    match outcome {
-        Ok(()) => app.clear_notice(),
-        Err(error) => app.set_notice(error),
+        OpenKind::Run => {
+            ratatui::restore();
+            let outcome = launcher.run_executable(&request.path);
+            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+            finish_open_request(app, &request, outcome);
+        }
     }
 
     Ok(())
@@ -3463,5 +3672,781 @@ profiles = [
         assert_eq!(backends.profile(PanelId::Left), Some("lab-a"));
         assert_eq!(backends.profile(PanelId::Right), Some("lab-b"));
         assert!(!backends.same_backend(PanelId::Left, PanelId::Right));
+    }
+
+    #[derive(Clone)]
+    struct CapturedOperationLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl CapturedOperationLog {
+        fn new() -> Self {
+            Self(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())))
+        }
+
+        fn contents(&self) -> String {
+            String::from_utf8(self.0.lock().expect("log lock").clone()).expect("log is UTF-8")
+        }
+    }
+
+    impl std::io::Write for CapturedOperationLog {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .expect("log lock")
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedOperationLog {
+        type Writer = CapturedOperationLog;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingLauncher {
+        calls: Vec<(&'static str, PathBuf)>,
+    }
+
+    impl FileLauncher for RecordingLauncher {
+        fn open_system(&mut self, path: &std::path::Path) -> Result<(), String> {
+            self.calls.push(("open_system", path.to_path_buf()));
+            Ok(())
+        }
+
+        fn open_editor(&mut self, path: &std::path::Path) -> Result<(), String> {
+            self.calls.push(("open_editor", path.to_path_buf()));
+            Ok(())
+        }
+
+        fn run_executable(&mut self, path: &std::path::Path) -> Result<(), String> {
+            self.calls.push(("run_executable", path.to_path_buf()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn read_only_refuses_forged_editor_and_run_requests_but_allows_system_open() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let note = temp.path().join("note.txt");
+        let executable = temp.path().join("tool.sh");
+        std::fs::write(&note, b"note body").expect("note");
+        std::fs::write(&executable, b"#!/bin/sh\n").expect("executable");
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod executable");
+
+        let mut app = app_listing(temp.path());
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut launcher = RecordingLauncher::default();
+
+        tracing::subscriber::with_default(subscriber, || {
+            select_entry(&mut app, "note.txt");
+            app.handle_action(Action::Edit);
+            let request = app.take_open_request().expect("forged editor request");
+            assert_eq!(request.kind, OpenKind::Editor);
+            app.set_read_only(true);
+            assert!(refuse_read_only_open(&mut app, &request));
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: external editor is disabled.")
+            );
+            assert!(launcher.calls.is_empty());
+
+            app.set_read_only(false);
+            select_entry(&mut app, "tool.sh");
+            app.handle_action(Action::Run);
+            assert!(app.run_confirm_open());
+            app.handle_confirm_input(FilterInput::Confirm);
+            let request = app.take_open_request().expect("forged run request");
+            assert_eq!(request.kind, OpenKind::Run);
+            app.set_read_only(true);
+            assert!(refuse_read_only_open(&mut app, &request));
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: running executables is disabled.")
+            );
+            assert!(launcher.calls.is_empty());
+
+            // System MIME handoff remains allowed in read-only mode.
+            select_entry(&mut app, "note.txt");
+            app.handle_action(Action::Open);
+            let request = app.take_open_request().expect("system open request");
+            assert_eq!(request.kind, OpenKind::System);
+            assert!(!refuse_read_only_open(&mut app, &request));
+            run_system_open(&mut app, &request, &mut launcher);
+            assert_eq!(launcher.calls, vec![("open_system", note.clone())]);
+            assert!(app.notice().is_none());
+
+            finish_open_request(&mut app, &request, Err("launcher unavailable".to_owned()));
+            assert_eq!(app.notice(), Some("launcher unavailable"));
+        });
+
+        let logged = log.contents();
+        assert!(
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"edit\"")
+                    && line.contains("status=\"refused\"")),
+            "missing refused edit log: {logged}"
+        );
+        assert!(
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"run\"")
+                    && line.contains("status=\"refused\"")),
+            "missing refused run log: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| line
+                .contains("operation=\"open_system\"")
+                && line.contains("status=\"succeeded\"")),
+            "missing successful system open log: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| line
+                .contains("operation=\"open_system\"")
+                && line.contains("status=\"failed\"")),
+            "missing failed system open log: {logged}"
+        );
+        assert!(!logged.contains("note body"), "log leaked file content: {logged}");
+    }
+
+    #[test]
+    fn forged_file_write_requests_are_refused_in_read_only_mode_and_logged() {
+        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir_all(&left).expect("left");
+        std::fs::create_dir_all(&right).expect("right");
+        let original = left.join("orig.txt");
+        std::fs::write(&original, b"ORIGINAL_CONTENT").expect("original");
+        std::fs::set_permissions(&original, std::fs::Permissions::from_mode(0o640))
+            .expect("original mode");
+        let metadata_before = std::fs::metadata(&original).expect("metadata");
+        let uid_before = metadata_before.uid();
+        let gid_before = metadata_before.gid();
+        let backend = rcommander_fs_local::LocalBackend::new();
+
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            // Create file.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            app.handle_action(Action::CreateFile);
+            for character in "created.txt".chars() {
+                app.handle_create_input(FilterInput::Char(character));
+            }
+            app.handle_create_input(FilterInput::Confirm);
+            app.set_read_only(true);
+            run_pending_create(&mut app, &backend);
+            assert!(!left.join("created.txt").exists());
+            let error = app
+                .create_dialog()
+                .and_then(CreateDialog::error)
+                .expect("create file refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("file creation"),
+                "error: {error}"
+            );
+
+            // Create directory.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            app.handle_action(Action::CreateDirectory);
+            for character in "created-dir".chars() {
+                app.handle_create_input(FilterInput::Char(character));
+            }
+            app.handle_create_input(FilterInput::Confirm);
+            app.set_read_only(true);
+            run_pending_create(&mut app, &backend);
+            assert!(!left.join("created-dir").exists());
+            let error = app
+                .create_dialog()
+                .and_then(CreateDialog::error)
+                .expect("create directory refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("directory creation"),
+                "error: {error}"
+            );
+
+            // Rename.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            select_entry(&mut app, "orig.txt");
+            app.handle_action(Action::Rename);
+            for character in "renamed.txt".chars() {
+                app.handle_rename_input(FilterInput::Char(character));
+            }
+            app.handle_rename_input(FilterInput::Confirm);
+            app.set_read_only(true);
+            run_pending_rename(&mut app, &backend);
+            assert!(original.exists());
+            assert!(!left.join("renamed.txt").exists());
+            let error = app
+                .rename_dialog()
+                .and_then(RenameDialog::error)
+                .expect("rename refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("renaming"),
+                "error: {error}"
+            );
+
+            // Copy.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            select_entry(&mut app, "orig.txt");
+            app.handle_action(Action::Copy);
+            for character in "copied.txt".chars() {
+                app.handle_copy_input(FilterInput::Char(character));
+            }
+            app.handle_copy_input(FilterInput::Confirm);
+            app.set_read_only(true);
+            run_pending_copy(&mut app, &backend);
+            assert!(original.exists());
+            assert!(!left.join("copied.txt").exists());
+            let error = app
+                .copy_dialog()
+                .and_then(CopyDialog::error)
+                .expect("copy refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("copying"),
+                "error: {error}"
+            );
+
+            // Move.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            select_entry(&mut app, "orig.txt");
+            app.handle_action(Action::Move);
+            app.set_read_only(true);
+            run_pending_move(&mut app, &backend);
+            assert!(original.exists());
+            assert!(!right.join("orig.txt").exists());
+            assert!(
+                app.notice().is_some_and(|notice| {
+                    notice.contains("read-only mode") && notice.contains("moving")
+                }),
+                "notice: {:?}",
+                app.notice()
+            );
+
+            // Delete.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            select_entry(&mut app, "orig.txt");
+            app.handle_action(Action::Delete);
+            app.handle_delete_input(FilterInput::Confirm);
+            app.set_read_only(true);
+            run_pending_delete(&mut app, &backend);
+            assert!(original.exists());
+            assert!(
+                app.notice().is_some_and(|notice| {
+                    notice.contains("Deletion stopped")
+                        && notice.contains("read-only mode: deleting is disabled")
+                }),
+                "notice: {:?}",
+                app.notice()
+            );
+
+            // Symbolic link.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            app.handle_action(Action::Symlink);
+            type_link_text(&mut app, "orig.txt");
+            app.handle_link_input(LinkInput::NextField);
+            type_link_text(&mut app, "symbolic.txt");
+            app.handle_link_input(LinkInput::Confirm);
+            app.set_read_only(true);
+            run_pending_link(&mut app, &backend);
+            assert!(std::fs::symlink_metadata(left.join("symbolic.txt")).is_err());
+            let error = app
+                .link_dialog()
+                .and_then(LinkDialog::error)
+                .expect("symbolic link refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("symbolic link creation"),
+                "error: {error}"
+            );
+
+            // Hard link.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            select_entry(&mut app, "orig.txt");
+            app.handle_action(Action::Hardlink);
+            type_link_text(&mut app, "hard.txt");
+            app.handle_link_input(LinkInput::Confirm);
+            app.set_read_only(true);
+            run_pending_link(&mut app, &backend);
+            assert!(!left.join("hard.txt").exists());
+            let error = app
+                .link_dialog()
+                .and_then(LinkDialog::error)
+                .expect("hard link refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("hard link creation"),
+                "error: {error}"
+            );
+
+            // Chmod.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            select_entry(&mut app, "orig.txt");
+            app.handle_action(Action::Chmod);
+            for character in "0600".chars() {
+                app.handle_permission_input(PermissionInput::Char(character));
+            }
+            app.handle_permission_input(PermissionInput::Confirm);
+            app.set_read_only(true);
+            run_pending_permission(&mut app, &backend);
+            assert_eq!(
+                std::fs::metadata(&original)
+                    .expect("metadata")
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                0o640
+            );
+            let error = app
+                .permission_dialog()
+                .and_then(PermissionDialog::error)
+                .expect("chmod refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("changing permissions"),
+                "error: {error}"
+            );
+
+            // Chown.
+            let mut app = app_with_two_panels(&left, &right, &backend);
+            select_entry(&mut app, "orig.txt");
+            app.handle_action(Action::Chown);
+            for character in "0".chars() {
+                app.handle_permission_input(PermissionInput::Char(character));
+            }
+            app.handle_permission_input(PermissionInput::NextField);
+            for character in "1234".chars() {
+                app.handle_permission_input(PermissionInput::Char(character));
+            }
+            app.handle_permission_input(PermissionInput::Confirm);
+            app.set_read_only(true);
+            run_pending_permission(&mut app, &backend);
+            let metadata_after = std::fs::metadata(&original).expect("metadata");
+            assert_eq!(metadata_after.uid(), uid_before);
+            assert_eq!(metadata_after.gid(), gid_before);
+            let error = app
+                .permission_dialog()
+                .and_then(PermissionDialog::error)
+                .expect("chown refusal");
+            assert!(
+                error.contains("read-only mode") && error.contains("changing ownership"),
+                "error: {error}"
+            );
+        });
+
+        let logged = log.contents();
+        for operation in [
+            "create_file",
+            "create_directory",
+            "rename",
+            "copy",
+            "move",
+            "delete",
+            "symlink",
+            "hardlink",
+            "chmod",
+            "chown",
+        ] {
+            assert!(
+                logged.lines().any(|line| line.contains(&format!(
+                    "operation=\"{operation}\""
+                )) && line.contains("status=\"refused\"")),
+                "missing refused {operation} log: {logged}"
+            );
+        }
+        assert_eq!(
+            logged.matches("status=\"refused\"").count(),
+            10,
+            "every refused file write must be logged exactly once: {logged}"
+        );
+        assert!(
+            !logged.contains("ORIGINAL_CONTENT"),
+            "log leaked file content: {logged}"
+        );
+        assert_eq!(
+            std::fs::read(&original).expect("original kept"),
+            b"ORIGINAL_CONTENT"
+        );
+    }
+
+    #[test]
+    fn forged_batch_rename_and_undo_are_refused_in_read_only_mode() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("a.txt");
+        std::fs::write(&source, b"batch body").expect("source");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_listing(temp.path());
+        select_entry(&mut app, "a.txt");
+        app.handle_action(Action::BatchRename);
+        batch_add_rule(&mut app, 0, Some("x_"));
+        app.handle_batch_rename_input(BatchRenameInput::Confirm);
+
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            app.set_read_only(true);
+            run_pending_batch_rename(&mut app, &backend);
+        });
+        assert_eq!(
+            app.notice(),
+            Some("Read-only mode: batch renaming is disabled.")
+        );
+        assert!(source.exists());
+        assert!(!temp.path().join("x_a.txt").exists());
+        let logged = log.contents();
+        assert!(
+            logged.lines().any(|line| line
+                .contains("operation=\"batch_rename\"")
+                && line.contains("status=\"refused\"")),
+            "missing refused batch_rename log: {logged}"
+        );
+        assert_eq!(logged.matches("status=\"refused\"").count(), 1);
+
+        // Undo refuses a forged request without touching the renamed batch.
+        let undo_temp = tempfile::tempdir().expect("undo temp dir");
+        let undo_source = undo_temp.path().join("a.txt");
+        std::fs::write(&undo_source, b"undo body").expect("undo source");
+        let mut undo_app = app_listing(undo_temp.path());
+        select_entry(&mut undo_app, "a.txt");
+        undo_app.handle_action(Action::BatchRename);
+        batch_add_rule(&mut undo_app, 0, Some("x_"));
+        undo_app.handle_batch_rename_input(BatchRenameInput::Confirm);
+        run_pending_batch_rename(&mut undo_app, &backend);
+        assert!(undo_temp.path().join("x_a.txt").exists());
+        undo_app.handle_action(Action::Undo);
+
+        let undo_log = CapturedOperationLog::new();
+        let undo_subscriber = tracing_subscriber::fmt()
+            .with_writer(undo_log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::with_default(undo_subscriber, || {
+            undo_app.set_read_only(true);
+            run_pending_undo(&mut undo_app, &backend);
+        });
+        assert!(
+            undo_app.notice().is_some_and(|notice| {
+                notice.contains("Undo refused")
+                    && notice.contains("read-only mode: undo is disabled")
+            }),
+            "notice: {:?}",
+            undo_app.notice()
+        );
+        assert!(!undo_source.exists());
+        assert_eq!(
+            std::fs::read(undo_temp.path().join("x_a.txt")).expect("renamed kept"),
+            b"undo body"
+        );
+        let undo_logged = undo_log.contents();
+        assert!(
+            undo_logged.lines().any(|line| line
+                .contains("operation=\"batch_undo\"")
+                && line.contains("status=\"refused\"")),
+            "missing refused batch_undo log: {undo_logged}"
+        );
+        assert_eq!(undo_logged.matches("status=\"refused\"").count(), 1);
+    }
+
+    #[test]
+    fn forged_archive_writes_are_refused_in_read_only_mode_and_test_remains_allowed() {
+        use rcommander_archive::{CreationOptions, create_zip_archive};
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir_all(&source).expect("source");
+        std::fs::create_dir_all(&left).expect("left");
+        std::fs::create_dir_all(&right).expect("right");
+        std::fs::write(source.join("inside.txt"), b"ARCHIVE_SECRET_BODY").expect("inside");
+        let archive = left.join("sample.zip");
+        create_zip_archive(&source, &archive, &CreationOptions::default()).expect("archive");
+        let extra = left.join("extra.txt");
+        std::fs::write(&extra, b"EXTRA_SECRET_BODY").expect("extra");
+        let original_archive = std::fs::read(&archive).expect("archive bytes");
+        let backend = rcommander_fs_local::LocalBackend::new();
+
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut app = app_with_two_panels(&left, &right, &backend);
+        let mut archive_results = None;
+
+        tracing::subscriber::with_default(subscriber, || {
+            // Extraction.
+            select_entry(&mut app, "sample.zip");
+            app.handle_action(Action::ExtractArchive);
+            app.set_read_only(true);
+            run_pending_archive(&mut app, &mut archive_results);
+            assert!(archive_results.is_none());
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: archive writes are disabled.")
+            );
+            assert!(!right.join("inside.txt").exists());
+
+            // Creation.
+            app.set_read_only(false);
+            app.handle_action(Action::CreateArchive);
+            app.set_read_only(true);
+            run_pending_archive(&mut app, &mut archive_results);
+            assert!(archive_results.is_none());
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: archive writes are disabled.")
+            );
+            assert!(!right.join("left.zip").exists());
+
+            // Adding to an existing archive.
+            app.set_read_only(false);
+            select_entry(&mut app, "extra.txt");
+            app.panel_mut(PanelId::Left).toggle_mark(true);
+            select_entry(&mut app, "sample.zip");
+            app.handle_action(Action::AddToArchive);
+            app.set_read_only(true);
+            run_pending_archive(&mut app, &mut archive_results);
+            assert!(archive_results.is_none());
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: archive writes are disabled.")
+            );
+            assert_eq!(
+                std::fs::read(&archive).expect("archive unchanged"),
+                original_archive
+            );
+
+            // Integrity test remains allowed in read-only mode.
+            select_entry(&mut app, "sample.zip");
+            app.handle_action(Action::TestArchive);
+            run_pending_archive(&mut app, &mut archive_results);
+            assert!(archive_results.is_some());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while archive_results.is_some() {
+                poll_archive_results(&mut app, &mut archive_results);
+                if archive_results.is_some() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "archive integrity test did not finish"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            assert!(
+                app.notice()
+                    .is_some_and(|notice| notice.contains("Archive OK")),
+                "notice: {:?}",
+                app.notice()
+            );
+        });
+
+        let logged = log.contents();
+        for operation in ["archive_extract", "archive_create", "archive_add"] {
+            assert!(
+                logged.lines().any(|line| line.contains(&format!(
+                    "operation=\"{operation}\""
+                )) && line.contains("status=\"refused\"")),
+                "missing refused {operation} log: {logged}"
+            );
+        }
+        assert_eq!(
+            logged.matches("status=\"refused\"").count(),
+            3,
+            "all refused archive writes must be logged: {logged}"
+        );
+        // Successful integrity-test logging runs on the archive worker
+        // thread and is covered synchronously in archive_worker tests.
+        for secret in ["ARCHIVE_SECRET_BODY", "EXTRA_SECRET_BODY"] {
+            assert!(!logged.contains(secret), "log leaked {secret}: {logged}");
+        }
+    }
+
+    #[test]
+    fn forged_sync_plan_and_apply_requests_are_refused_in_read_only_mode() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir_all(&left).expect("left");
+        std::fs::create_dir_all(&right).expect("right");
+        std::fs::write(left.join("from-left.txt"), b"sync payload").expect("source file");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_with_two_panels(&left, &right, &backend);
+        app.handle_action(Action::SynchronizeDirectories);
+
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut plan_results: Option<Receiver<std::result::Result<SyncPlan, String>>> = None;
+        let mut apply_results: Option<Receiver<SyncExecutionOutcome>> = None;
+
+        tracing::subscriber::with_default(subscriber, || {
+            app.set_read_only(true);
+            run_pending_sync_plan(&mut app, &mut plan_results);
+            assert!(plan_results.is_none());
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: directory synchronization is disabled.")
+            );
+            assert!(!right.join("from-left.txt").exists());
+            assert_eq!(
+                std::fs::read(left.join("from-left.txt")).expect("source kept"),
+                b"sync payload"
+            );
+
+            // Prepare an applicable plan and confirmed apply while writable,
+            // then toggle read-only before the event loop consumes it.
+            app.set_read_only(false);
+            app.handle_action(Action::SynchronizeDirectories);
+            let request = app.take_sync_plan_request().expect("sync plan request");
+            let plan = crate::sync_worker::build_sync_plan(&request).expect("sync plan");
+            app.apply_sync_plan_result(Ok(plan));
+            app.handle_sync_input(FilterInput::Confirm);
+            app.set_read_only(true);
+            run_pending_sync_apply(&mut app, &backend, &mut apply_results);
+            assert!(apply_results.is_none());
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: directory synchronization is disabled.")
+            );
+            assert!(!right.join("from-left.txt").exists());
+            assert_eq!(
+                std::fs::read(left.join("from-left.txt")).expect("source kept"),
+                b"sync payload"
+            );
+        });
+
+        let logged = log.contents();
+        assert!(
+            logged.lines().any(|line| line
+                .contains("operation=\"sync_plan\"")
+                && line.contains("status=\"refused\"")),
+            "missing refused sync_plan log: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| line
+                .contains("operation=\"sync_apply\"")
+                && line.contains("status=\"refused\"")),
+            "missing refused sync_apply log: {logged}"
+        );
+        assert!(logged.contains(&left.join("from-left.txt").display().to_string()));
+    }
+
+    #[test]
+    fn forged_transfer_requests_are_refused_in_read_only_mode_without_starting_workers() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        std::fs::create_dir_all(&left).expect("left");
+        std::fs::create_dir_all(&right).expect("right");
+        std::fs::write(left.join("payload.txt"), b"TRANSFER_SECRET_BODY").expect("payload");
+        let backend = rcommander_fs_local::LocalBackend::new();
+        let mut app = app_with_two_panels(&left, &right, &backend);
+        let router = PanelBackends::new(Arc::new(rcommander_fs_local::LocalBackend::new()));
+        select_entry(&mut app, "payload.txt");
+        app.handle_action(Action::CopyToOtherPanel);
+
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            app.set_read_only(true);
+            run_pending_copy_to_other(&mut app, &router);
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: copying is disabled.")
+            );
+            assert_eq!(app.pending_transfer_count(), 0);
+            assert!(!right.join("payload.txt").exists());
+
+            // A task queued while writable must not be submitted after the
+            // toggle to read-only.
+            app.set_read_only(false);
+            app.handle_action(Action::CopyToOtherPanel);
+            run_pending_copy_to_other(&mut app, &router);
+            assert_eq!(app.pending_transfer_count(), 1);
+            app.set_read_only(true);
+            let queue = TransferQueue::new().expect("transfer queue");
+            run_pending_transfers(&mut app, &queue);
+            assert_eq!(app.pending_transfer_count(), 0);
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: file transfers are disabled.")
+            );
+            assert!(app.transfer().is_none());
+            assert!(!right.join("payload.txt").exists());
+            assert!(matches!(queue.try_recv(), Err(TryRecvError::Empty)));
+
+            // The single-worker test helper applies the same guard.
+            app.set_read_only(false);
+            app.handle_action(Action::CopyToOtherPanel);
+            run_pending_copy_to_other(&mut app, &router);
+            assert_eq!(app.pending_transfer_count(), 1);
+            app.set_read_only(true);
+            let mut handle: Option<TransferHandle> = None;
+            run_pending_transfer(&mut app, &mut handle);
+            assert!(handle.is_none());
+            assert_eq!(app.pending_transfer_count(), 0);
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: file transfers are disabled.")
+            );
+            assert!(!right.join("payload.txt").exists());
+        });
+
+        let logged = log.contents();
+        assert_eq!(
+            logged.matches("status=\"refused\"").count(),
+            3,
+            "copy-to-other, queued and single transfer refusals must be logged: {logged}"
+        );
+        assert_eq!(
+            logged.matches("operation=\"copy\"").count(),
+            1,
+            "missing refused copy_to_other log: {logged}"
+        );
+        assert_eq!(
+            logged.matches("operation=\"transfer\"").count(),
+            2,
+            "queued and single transfer refusals must be logged: {logged}"
+        );
+        assert!(
+            !logged.contains("TRANSFER_SECRET_BODY"),
+            "log leaked file content: {logged}"
+        );
     }
 }

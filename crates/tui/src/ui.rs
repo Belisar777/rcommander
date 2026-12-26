@@ -15,7 +15,7 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragra
 use rcommander_config::Column;
 use rcommander_search::SyncChangeKind;
 
-use crate::app::{App, QuickPreview, connection_label};
+use crate::app::{App, QuickPreview, READ_ONLY_WARNING, connection_label};
 use crate::archive_panel::ArchivePanel;
 use crate::batch_rename_dialog::{BatchRenameDialog, RuleKind};
 use crate::columns::{self, ColumnSlot};
@@ -1635,6 +1635,13 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
         Span::styled(format!(" {} ", id.title()), theme.panel_title_style(true)),
         Span::raw(position),
     ];
+
+    if app.is_read_only() {
+        spans.push(Span::styled(
+            format!(" · {READ_ONLY_WARNING}"),
+            theme.notice_style(),
+        ));
+    }
 
     if panel.marked_count() > 0 {
         spans.push(Span::raw(format!(" · {} marked", panel.marked_count())));
@@ -3489,5 +3496,43 @@ profiles = [
         // Tiny terminals clip safely without panicking.
         let tiny = draw_sized(&app, Theme::new(true), 20, 6);
         assert!(!text(&tiny).is_empty());
+    }
+    #[test]
+    fn status_line_shows_read_only_warning_and_refusal_notice() {
+        let mut app = App::with_options(ShellOptions {
+            read_only: true,
+            ..ShellOptions::default()
+        });
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![PanelEntry::new("one", EntryKind::Regular)]);
+        app.set_viewport(Rect::new(0, 0, 160, 24));
+
+        let buffer = draw_sized(&app, Theme::new(true), 160, 24);
+        let status = row_text(&buffer, STATUS_ROW);
+        assert!(
+            status.contains(READ_ONLY_WARNING),
+            "read-only warning missing: {status}"
+        );
+        assert!(
+            status.contains("READ-ONLY"),
+            "read-only marker missing: {status}"
+        );
+        assert!(
+            status.contains("external shells"),
+            "external-shell limit missing: {status}"
+        );
+
+        app.handle_action(Action::CreateFile);
+        let buffer = draw_sized(&app, Theme::new(true), 160, 24);
+        let status = row_text(&buffer, STATUS_ROW);
+        assert!(
+            status.contains("Read-only mode: file creation is disabled."),
+            "refusal notice missing: {status}"
+        );
+        assert!(
+            status.contains(READ_ONLY_WARNING),
+            "warning must stay visible beside a notice: {status}"
+        );
+        assert!(!app.create_dialog_open());
     }
 }

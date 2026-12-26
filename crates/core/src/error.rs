@@ -229,7 +229,9 @@ mod tests {
         let error = CoreError::read_only("copying files");
 
         assert!(matches!(error, CoreError::ReadOnly { .. }));
-        assert_eq!(error.to_string(), "read-only mode: copying files is disabled");
+        assert_eq!(
+            error.to_string(),
+            "read-only mode: copying files is disabled"
+        );
     }
-
 }

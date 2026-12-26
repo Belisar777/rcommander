@@ -22,7 +22,7 @@ use rcommander_config::{
 };
 use rcommander_core::journal::BatchRenameChange;
 use rcommander_core::queue::{OperationId, OperationState, QueueEvent};
-use rcommander_core::{CoreError, Result};
+use rcommander_core::{CoreError, OperationKind, OperationLogEntry, OperationStatus, Result};
 use rcommander_fs_remote::{TransferProgress, TransferReport};
 use rcommander_rename::{
     Candidate, ExecutionFailure, ExecutionOutcome, ItemState, RecoveryIssue, RenamePlan,
@@ -59,6 +59,13 @@ use crate::sync_worker::{SyncApplyRequest, SyncExecutionOutcome, SyncRequest};
 use crate::theme::EntryKind;
 use crate::transfer_worker::{TransferOutcome, TransferTask, TransferUpdate};
 use crate::virtual_panel::VirtualPanel;
+
+/// Warning shown while read-only mode is active (feature 198).
+///
+/// The application can refuse its own writes and the writes requested from its
+/// shell actions, but commands started outside the application cannot be
+/// restricted by it.
+pub const READ_ONLY_WARNING: &str = "READ-ONLY · external shells unrestricted";
 
 /// Visible state of the latest background transfer (features 128, 129).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -821,6 +828,12 @@ impl App {
             Ok(()) => {
                 let panel = request.panel;
                 let label = connection_label(&request.profile);
+                log_operation(
+                    OperationKind::Connect,
+                    OperationStatus::Succeeded,
+                    Vec::new(),
+                    Some(&format!("profile '{}'", request.profile.name)),
+                );
                 self.panel_connections[panel.index()] = Some(PanelConnection {
                     profile_name: request.profile.name.clone(),
                     label: label.clone(),
@@ -834,6 +847,12 @@ impl App {
                 ));
             }
             Err(message) => {
+                log_operation(
+                    OperationKind::Connect,
+                    OperationStatus::Failed,
+                    Vec::new(),
+                    Some(&format!("profile '{}': {message}", request.profile.name)),
+                );
                 self.set_notice(format!(
                     "Cannot connect to profile '{}': {message}",
                     request.profile.name
@@ -1237,6 +1256,17 @@ impl App {
             }
             TransferUpdate::Finished(outcome) => {
                 let completed = matches!(outcome, TransferOutcome::Completed(_));
+                let (status, detail) = match &outcome {
+                    TransferOutcome::Completed(report) => (
+                        OperationStatus::Succeeded,
+                        format!("{} file(s), {} byte(s)", report.files, report.bytes),
+                    ),
+                    TransferOutcome::Cancelled => {
+                        (OperationStatus::Cancelled, "cancelled".to_owned())
+                    }
+                    TransferOutcome::Failed(error) => (OperationStatus::Failed, error.clone()),
+                };
+                log_operation(OperationKind::Transfer, status, Vec::new(), Some(&detail));
                 let label = self
                     .transfer
                     .as_ref()
@@ -1275,6 +1305,12 @@ impl App {
     /// Reports a transfer worker that could not start or ended without a result.
     pub fn finish_transfer_failure(&mut self, message: impl Into<String>) {
         let message = message.into();
+        log_operation(
+            OperationKind::Transfer,
+            OperationStatus::Failed,
+            Vec::new(),
+            Some(&message),
+        );
         let display = self.transfer.get_or_insert_with(|| TransferDisplay {
             label: "transfer".to_owned(),
             progress: TransferProgress::default(),
@@ -2003,6 +2039,9 @@ impl App {
 
     /// Requests the configured external editor for the selected file (feature 132).
     fn edit_current(&mut self) {
+        if !self.allow_write("external editor") {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let entry = self.panels[self.active_panel.index()]
             .current_entry(show_hidden)
@@ -2030,6 +2069,9 @@ impl App {
 
     /// Opens the explicit confirmation for running an executable.
     fn start_run(&mut self) {
+        if !self.allow_write("running executables") {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let entry = self.panels[self.active_panel.index()]
             .current_entry(show_hidden)
@@ -2149,6 +2191,13 @@ impl App {
     }
 
     fn open_create_dialog(&mut self, kind: CreateKind) {
+        let operation = match kind {
+            CreateKind::Directory => "directory creation",
+            CreateKind::File => "file creation",
+        };
+        if !self.allow_write(operation) {
+            return;
+        }
         self.create_dialog = Some(CreateDialog::new(kind));
         self.pending_create = None;
         self.notice = None;
@@ -2191,6 +2240,16 @@ impl App {
         if self.pending_create.is_some() {
             return;
         }
+        let operation = self
+            .create_dialog
+            .as_ref()
+            .map_or("file creation", |dialog| match dialog.kind() {
+                CreateKind::Directory => "directory creation",
+                CreateKind::File => "file creation",
+            });
+        if !self.allow_write(operation) {
+            return;
+        }
 
         let Some(dialog) = self.create_dialog.as_ref() else {
             return;
@@ -2231,6 +2290,17 @@ impl App {
     pub fn finish_create(&mut self, request: &CreateRequest, result: Result<PathBuf>) {
         self.pending_create = None;
         let target = request.target();
+        let operation = match request.kind {
+            CreateKind::Directory => OperationKind::CreateDirectory,
+            CreateKind::File => OperationKind::CreateFile,
+        };
+        let error_detail = result.as_ref().err().map(ToString::to_string);
+        log_operation(
+            operation,
+            result_status(&result),
+            vec![target.clone()],
+            error_detail.as_deref(),
+        );
 
         match result {
             Ok(path) => {
@@ -2255,6 +2325,9 @@ impl App {
     }
 
     fn open_rename_dialog(&mut self) {
+        if !self.allow_write("renaming") {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let entry = self.panels[self.active_panel.index()]
             .current_entry(show_hidden)
@@ -2277,6 +2350,9 @@ impl App {
     }
 
     fn open_batch_rename_dialog(&mut self) {
+        if !self.allow_write("batch renaming") {
+            return;
+        }
         let panel = self.active_panel;
         let show_hidden = self.show_hidden;
         let Some(directory) = self.panels[panel.index()]
@@ -2354,6 +2430,9 @@ impl App {
     }
 
     fn submit_batch_rename(&mut self) {
+        if !self.allow_write("batch renaming") {
+            return;
+        }
         let Some(dialog) = self.batch_rename_dialog.as_mut() else {
             return;
         };
@@ -2379,6 +2458,16 @@ impl App {
         self.pending_batch_rename = None;
         self.batch_rename_dialog = None;
         self.panels[request.panel.index()].request_reload();
+        let status = match &outcome {
+            ExecutionOutcome::Completed { .. } => OperationStatus::Succeeded,
+            ExecutionOutcome::Failed { .. } => OperationStatus::Failed,
+        };
+        log_operation(
+            OperationKind::BatchRename,
+            status,
+            vec![request.directory.clone()],
+            None,
+        );
 
         match outcome {
             ExecutionOutcome::Completed { changes } => {
@@ -2413,6 +2502,9 @@ impl App {
     }
 
     fn start_undo(&mut self) {
+        if !self.allow_write("undo") {
+            return;
+        }
         let Some(record) = self.journal.batch_rename() else {
             self.set_notice("Undo is not available.");
             return;
@@ -2432,8 +2524,19 @@ impl App {
     /// entry) keeps the journal so the user can retry after removing the
     /// blocker. An execution failure reports the exact state and clears the
     /// journal because the directory is now partially changed.
-    pub fn finish_undo(&mut self, _request: &BatchUndoRequest, result: UndoOutcome) {
+    pub fn finish_undo(&mut self, request: &BatchUndoRequest, result: UndoOutcome) {
         self.pending_undo = None;
+        let (status, detail) = match &result {
+            Ok(ExecutionOutcome::Completed { .. }) => (OperationStatus::Succeeded, None),
+            Ok(ExecutionOutcome::Failed { .. }) => (OperationStatus::Failed, None),
+            Err(message) => (OperationStatus::Refused, Some(message.clone())),
+        };
+        log_operation(
+            OperationKind::BatchUndo,
+            status,
+            vec![request.directory.clone()],
+            detail.as_deref(),
+        );
         match result {
             Ok(ExecutionOutcome::Completed { changes }) => {
                 self.journal.clear();
@@ -2461,6 +2564,9 @@ impl App {
     }
 
     fn open_copy_dialog(&mut self, action: Action) {
+        if action == Action::Copy && !self.allow_write("copying") {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let entry = self.panels[self.active_panel.index()]
             .current_entry(show_hidden)
@@ -2512,6 +2618,9 @@ impl App {
     }
 
     fn start_move(&mut self) {
+        if !self.allow_write("moving") {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let source_panel = self.active_panel;
         let entry = self.panels[source_panel.index()]
@@ -2560,6 +2669,9 @@ impl App {
     }
 
     fn start_copy_to_other(&mut self) {
+        if !self.allow_write("copying") {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let source_panel = self.active_panel;
         let entry = self.panels[source_panel.index()]
@@ -2607,6 +2719,9 @@ impl App {
     }
 
     fn start_delete(&mut self) {
+        if !self.allow_write("deleting") {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let targets: Vec<DeleteTarget> = {
             let panel = &self.panels[self.active_panel.index()];
@@ -2650,6 +2765,13 @@ impl App {
     }
 
     fn open_link_dialog(&mut self, kind: LinkKind) {
+        let operation = match kind {
+            LinkKind::Symbolic => "symbolic link creation",
+            LinkKind::Hard => "hard link creation",
+        };
+        if !self.allow_write(operation) {
+            return;
+        }
         let panel = self.active_panel;
         if self.panels[panel.index()].current_directory().is_none() {
             self.set_notice("The active panel has no directory to create a link in.");
@@ -2731,6 +2853,13 @@ impl App {
         if self.pending_link.is_some() {
             return;
         }
+        let operation = match self.link_dialog.as_ref().map(LinkDialog::kind) {
+            Some(LinkKind::Hard) => "hard link creation",
+            Some(LinkKind::Symbolic) | None => "symbolic link creation",
+        };
+        if !self.allow_write(operation) {
+            return;
+        }
         let Some(dialog) = self.link_dialog.as_mut() else {
             return;
         };
@@ -2781,6 +2910,16 @@ impl App {
     pub fn finish_link(&mut self, request: &LinkRequest, result: Result<PathBuf>) {
         self.pending_link = None;
         let link_path = request.link_path();
+        let error_detail = result.as_ref().err().map(ToString::to_string);
+        log_operation(
+            match request.kind {
+                LinkKind::Symbolic => OperationKind::Symlink,
+                LinkKind::Hard => OperationKind::Hardlink,
+            },
+            result_status(&result),
+            vec![link_path.clone(), request.target.clone()],
+            error_detail.as_deref(),
+        );
 
         match result {
             Ok(path) => {
@@ -2836,6 +2975,13 @@ impl App {
     }
 
     fn open_permission_dialog(&mut self, kind: PermissionKind) {
+        let operation = match kind {
+            PermissionKind::Mode => "changing permissions",
+            PermissionKind::Owner => "changing ownership",
+        };
+        if !self.allow_write(operation) {
+            return;
+        }
         let show_hidden = self.show_hidden;
         let entry = self.panels[self.active_panel.index()]
             .current_entry(show_hidden)
@@ -2903,6 +3049,13 @@ impl App {
         if self.pending_permission.is_some() {
             return;
         }
+        let operation = match self.permission_dialog.as_ref().map(PermissionDialog::kind) {
+            Some(PermissionKind::Owner) => "changing ownership",
+            Some(PermissionKind::Mode) | None => "changing permissions",
+        };
+        if !self.allow_write(operation) {
+            return;
+        }
         let Some(dialog) = self.permission_dialog.as_mut() else {
             return;
         };
@@ -2940,6 +3093,16 @@ impl App {
     pub fn finish_permission(&mut self, request: &PermissionRequest, result: Result<()>) {
         self.pending_permission = None;
         let target = request.target.clone();
+        let error_detail = result.as_ref().err().map(ToString::to_string);
+        log_operation(
+            match request.change {
+                PermissionChange::Mode(_) => OperationKind::Chmod,
+                PermissionChange::Owner { .. } => OperationKind::Chown,
+            },
+            result_status(&result),
+            vec![target.clone()],
+            error_detail.as_deref(),
+        );
 
         match result {
             Ok(()) => {
@@ -3100,6 +3263,17 @@ impl App {
 
         match input {
             FilterInput::Confirm => {
+                if self.read_only {
+                    let had_pending = self.rename_confirm.take().is_some()
+                        | self.copy_confirm.take().is_some()
+                        | self.move_confirm.take().is_some()
+                        | self.link_confirm.take().is_some()
+                        | self.run_confirm.take().is_some();
+                    if had_pending {
+                        self.set_notice("Read-only mode: the confirmed write is disabled.");
+                    }
+                    return true;
+                }
                 if let Some(confirm) = self.rename_confirm.take() {
                     self.pending_rename = Some(confirm.request);
                 } else if let Some(confirm) = self.copy_confirm.take() {
@@ -3139,6 +3313,9 @@ impl App {
         if self.pending_delete.is_some() {
             return;
         }
+        if !self.allow_write("deleting") {
+            return;
+        }
         let Some(dialog) = self.delete_dialog.as_ref() else {
             return;
         };
@@ -3155,6 +3332,9 @@ impl App {
 
     fn submit_rename(&mut self) {
         if self.pending_rename.is_some() {
+            return;
+        }
+        if !self.allow_write("renaming") {
             return;
         }
         let Some(dialog) = self.rename_dialog.as_mut() else {
@@ -3183,6 +3363,9 @@ impl App {
 
     fn submit_copy(&mut self) {
         if self.pending_copy.is_some() {
+            return;
+        }
+        if !self.allow_write("copying") {
             return;
         }
         let Some(dialog) = self.copy_dialog.as_mut() else {
@@ -3217,6 +3400,13 @@ impl App {
     pub fn finish_rename(&mut self, request: &RenameRequest, result: Result<PathBuf>) {
         self.pending_rename = None;
         let target = request.target();
+        let error_detail = result.as_ref().err().map(ToString::to_string);
+        log_operation(
+            OperationKind::Rename,
+            result_status(&result),
+            vec![request.source.clone(), target.clone()],
+            error_detail.as_deref(),
+        );
 
         match result {
             Ok(path) => {
@@ -3263,6 +3453,13 @@ impl App {
     pub fn finish_copy(&mut self, request: &CopyRequest, result: Result<PathBuf>) {
         self.pending_copy = None;
         let target = request.target();
+        let error_detail = result.as_ref().err().map(ToString::to_string);
+        log_operation(
+            OperationKind::Copy,
+            result_status(&result),
+            vec![request.source.clone(), target.clone()],
+            error_detail.as_deref(),
+        );
 
         match result {
             Ok(path) => {
@@ -3310,6 +3507,13 @@ impl App {
     pub fn finish_move(&mut self, request: &MoveRequest, result: Result<PathBuf>) {
         self.pending_move = None;
         let target = request.target();
+        let error_detail = result.as_ref().err().map(ToString::to_string);
+        log_operation(
+            OperationKind::Move,
+            result_status(&result),
+            vec![request.source.clone(), target.clone()],
+            error_detail.as_deref(),
+        );
 
         match result {
             Ok(path) => {
@@ -3357,6 +3561,17 @@ impl App {
         self.pending_delete = None;
         self.delete_dialog = None;
         self.panels[request.panel.index()].request_reload();
+        let error_detail = result.as_ref().err().map(ToString::to_string);
+        log_operation(
+            OperationKind::Delete,
+            result_status(&result),
+            request
+                .targets
+                .iter()
+                .map(|target| target.path.clone())
+                .collect(),
+            error_detail.as_deref(),
+        );
 
         match result {
             Ok(count) => {
@@ -3786,10 +4001,25 @@ impl App {
         self.sync_in_progress = false;
         match result {
             Ok(plan) => {
+                log_operation(
+                    OperationKind::SyncPlan,
+                    OperationStatus::Succeeded,
+                    plan.actions
+                        .iter()
+                        .map(|action| action.target.clone())
+                        .collect(),
+                    Some(&format!("{} planned action(s)", plan.actions.len())),
+                );
                 self.sync_dialog = Some(SyncDialog::new(plan));
                 self.notice = None;
             }
             Err(message) => {
+                log_operation(
+                    OperationKind::SyncPlan,
+                    OperationStatus::Failed,
+                    Vec::new(),
+                    Some(&message),
+                );
                 self.sync_dialog = None;
                 self.notice = Some(format!("Cannot plan synchronization: {message}"));
             }
@@ -3798,9 +4028,29 @@ impl App {
 
     /// Reports a planning worker that could not start or returned no result.
     pub fn finish_sync_plan_failure(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        log_operation(
+            OperationKind::SyncPlan,
+            OperationStatus::Failed,
+            Vec::new(),
+            Some(&message),
+        );
         self.sync_in_progress = false;
         self.sync_dialog = None;
-        self.notice = Some(message.into());
+        self.notice = Some(message);
+    }
+
+    /// Refuses a forged synchronization planning request in read-only mode.
+    pub fn refuse_sync_plan_read_only(&mut self, paths: Vec<PathBuf>) {
+        log_operation(
+            OperationKind::SyncPlan,
+            OperationStatus::Refused,
+            paths,
+            Some("read-only mode: directory synchronization is disabled"),
+        );
+        self.sync_in_progress = false;
+        self.sync_dialog = None;
+        self.notice = Some("Read-only mode: directory synchronization is disabled.".to_owned());
     }
 
     /// Closes the synchronization dialog without touching either directory.
@@ -3883,11 +4133,25 @@ impl App {
         }
         match outcome {
             SyncExecutionOutcome::Completed { applied, deleted } => {
+                log_operation(
+                    OperationKind::SyncApply,
+                    OperationStatus::Succeeded,
+                    Vec::new(),
+                    Some(&format!(
+                        "{applied} action(s) applied, {deleted} permanent deletion(s)"
+                    )),
+                );
                 self.notice = Some(format!(
                     "Synchronization complete: {applied} action(s) applied, {deleted} permanent deletion(s)."
                 ));
             }
             SyncExecutionOutcome::Refused { message } => {
+                log_operation(
+                    OperationKind::SyncApply,
+                    OperationStatus::Refused,
+                    Vec::new(),
+                    Some(&message),
+                );
                 self.notice = Some(format!("Synchronization refused: {message}"));
             }
             SyncExecutionOutcome::Failed {
@@ -3895,6 +4159,12 @@ impl App {
                 action,
                 message,
             } => {
+                log_operation(
+                    OperationKind::SyncApply,
+                    OperationStatus::Failed,
+                    vec![action.target.clone()],
+                    Some(&message),
+                );
                 self.notice = Some(format!(
                     "Synchronization stopped after {applied} action(s) at {} {}: {message}. Later actions were not attempted.",
                     action.kind.label(),
@@ -3906,9 +4176,29 @@ impl App {
 
     /// Reports a synchronization worker that could not start or returned no result.
     pub fn finish_sync_failure(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        log_operation(
+            OperationKind::SyncApply,
+            OperationStatus::Failed,
+            Vec::new(),
+            Some(&message),
+        );
         self.sync_in_progress = false;
         self.sync_dialog = None;
-        self.notice = Some(message.into());
+        self.notice = Some(message);
+    }
+
+    /// Refuses a forged synchronization execution request in read-only mode.
+    pub fn refuse_sync_apply_read_only(&mut self, paths: Vec<PathBuf>) {
+        log_operation(
+            OperationKind::SyncApply,
+            OperationStatus::Refused,
+            paths,
+            Some("read-only mode: directory synchronization is disabled"),
+        );
+        self.sync_in_progress = false;
+        self.sync_dialog = None;
+        self.notice = Some("Read-only mode: directory synchronization is disabled.".to_owned());
     }
 
     /// Applies one search-dialog keystroke.
@@ -4362,12 +4652,17 @@ impl App {
     }
 
     /// Refuses a write operation in read-only mode with a clear notice.
-    fn allow_archive_write(&mut self, operation: &str) -> bool {
+    fn allow_write(&mut self, operation: &str) -> bool {
         if self.read_only {
             self.set_notice(format!("Read-only mode: {operation} is disabled."));
             return false;
         }
         true
+    }
+
+    /// Refuses an archive write operation in read-only mode.
+    fn allow_archive_write(&mut self, operation: &str) -> bool {
+        self.allow_write(operation)
     }
 
     fn start_extract_archive(&mut self) {
@@ -4841,6 +5136,23 @@ fn move_error_message(target: &Path, error: &CoreError) -> String {
         }
         CoreError::Refused { reason } => format!("Move refused: {reason}."),
         _ => format!("Cannot move to {}: {error}", target.display()),
+    }
+}
+
+fn log_operation(
+    operation: OperationKind,
+    status: OperationStatus,
+    paths: Vec<PathBuf>,
+    detail: Option<&str>,
+) {
+    OperationLogEntry::new(operation, status, paths, detail).emit();
+}
+
+fn result_status<T>(result: &Result<T>) -> OperationStatus {
+    match result {
+        Ok(_) => OperationStatus::Succeeded,
+        Err(CoreError::ReadOnly { .. }) => OperationStatus::Refused,
+        Err(_) => OperationStatus::Failed,
     }
 }
 
@@ -8674,5 +8986,148 @@ mod tests {
             "notice: {:?}",
             app.notice()
         );
+    }
+    #[test]
+    fn read_only_mode_refuses_every_write_action_without_requests() {
+        let mut app = app_in_directory("/dir");
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "file.txt",
+            EntryKind::Regular,
+            "/dir/file.txt",
+        )]);
+        app.panel_mut(PanelId::Right)
+            .set_entries(vec![listing_entry(
+                "other.txt",
+                EntryKind::Regular,
+                "/dir/other.txt",
+            )]);
+        app.set_viewport(viewport());
+        app.set_read_only(true);
+
+        let actions = [
+            (Action::CreateFile, "file creation"),
+            (Action::CreateDirectory, "directory creation"),
+            (Action::Rename, "renaming"),
+            (Action::BatchRename, "batch renaming"),
+            (Action::Undo, "undo"),
+            (Action::Copy, "copying"),
+            (Action::Move, "moving"),
+            (Action::Delete, "deleting"),
+            (Action::Symlink, "symbolic link creation"),
+            (Action::Hardlink, "hard link creation"),
+            (Action::Chmod, "changing permissions"),
+            (Action::Chown, "changing ownership"),
+            (Action::Edit, "external editor"),
+            (Action::Run, "running executables"),
+            (Action::ExtractArchive, "archive extraction"),
+            (Action::CreateArchive, "archive creation"),
+            (Action::AddToArchive, "adding to archives"),
+            (Action::CopyToOtherPanel, "copying"),
+            (Action::SynchronizeDirectories, "directory synchronization"),
+        ];
+
+        for (action, operation) in actions {
+            app.notice = None;
+            app.handle_action(action);
+            let notice = app.notice().unwrap_or_default();
+            assert!(
+                notice.contains("Read-only mode:")
+                    && notice.contains(operation)
+                    && notice.contains("disabled"),
+                "action {action:?} notice: {notice:?}"
+            );
+            assert!(!app.create_dialog_open(), "{action:?} opened create");
+            assert!(!app.rename_dialog_open(), "{action:?} opened rename");
+            assert!(
+                !app.batch_rename_dialog_open(),
+                "{action:?} opened batch rename"
+            );
+            assert!(!app.copy_dialog_open(), "{action:?} opened copy");
+            assert!(!app.link_dialog_open(), "{action:?} opened link");
+            assert!(
+                !app.permission_dialog_open(),
+                "{action:?} opened permission"
+            );
+            assert!(!app.delete_dialog_open(), "{action:?} opened delete");
+            assert!(app.take_create_request().is_none());
+            assert!(app.take_rename_request().is_none());
+            assert!(app.take_batch_rename_request().is_none());
+            assert!(app.take_undo_request().is_none());
+            assert!(app.take_copy_request().is_none());
+            assert!(app.take_move_request().is_none());
+            assert!(app.take_copy_to_other_request().is_none());
+            assert!(app.take_delete_request().is_none());
+            assert!(app.take_link_request().is_none());
+            assert!(app.take_permission_request().is_none());
+            assert!(app.take_archive_request().is_none());
+            assert!(app.take_sync_plan_request().is_none());
+            assert!(app.take_open_request().is_none());
+            assert_eq!(app.pending_transfer_count(), 0);
+            assert!(app.take_listing_requests().is_empty());
+        }
+    }
+
+    #[derive(Clone)]
+    struct CapturedLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CapturedLog {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log lock").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
+        type Writer = CapturedLog;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn operation_log_emits_copy_failure_without_passwords_or_file_contents() {
+        let mut app = app_in_directory("/dir");
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "file.txt",
+            EntryKind::Regular,
+            "/dir/file.txt",
+        )]);
+        app.handle_action(Action::Copy);
+        type_into_copy(&mut app, "copy.txt");
+        app.handle_copy_input(FilterInput::Confirm);
+        let request = app.take_copy_request().expect("copy request");
+
+        let buffer = CapturedLog(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buffer.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            app.finish_copy(
+                &request,
+                Err(CoreError::io(
+                    "/dir/copy.txt",
+                    std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "password=hunter2 content=TOP_SECRET_BODY token=tok_123",
+                    ),
+                )),
+            );
+        });
+        let logged =
+            String::from_utf8(buffer.0.lock().expect("log lock").clone()).expect("log is UTF-8");
+        assert!(logged.contains("operation=\"copy\""), "log: {logged}");
+        assert!(logged.contains("status=\"failed\""), "log: {logged}");
+        assert!(logged.contains("/dir/copy.txt"), "log: {logged}");
+        assert!(logged.contains("<redacted>"), "log: {logged}");
+        for secret in ["hunter2", "TOP_SECRET_BODY", "tok_123"] {
+            assert!(!logged.contains(secret), "log leaked {secret}: {logged}");
+        }
     }
 }

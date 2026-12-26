@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rcommander_config::ConnectionProfile;
+use rcommander_core::ReadOnlyBackend;
 use rcommander_core::backend::FileBackend;
 use rcommander_fs_remote::{SystemKeyring, connect_profile};
 
@@ -74,11 +75,17 @@ impl<T: FileBackend> BackendRouter for T {
 }
 
 /// Local and connected remote backends assigned to the two panels.
+///
+/// In read-only mode the router exposes [`ReadOnlyBackend`] wrappers for both
+/// panels and for cross-backend transfers, so a missed UI guard still cannot
+/// write through the backend layer.
 pub struct PanelBackends {
     local: Arc<dyn FileBackend>,
+    base_panels: [Arc<dyn FileBackend>; 2],
     panels: [Arc<dyn FileBackend>; 2],
     profiles: [Option<String>; 2],
     connected: BTreeMap<String, Arc<dyn FileBackend>>,
+    read_only: bool,
 }
 
 impl std::fmt::Debug for PanelBackends {
@@ -87,6 +94,7 @@ impl std::fmt::Debug for PanelBackends {
             .debug_struct("PanelBackends")
             .field("profiles", &self.profiles)
             .field("connected", &self.connected.keys().collect::<Vec<_>>())
+            .field("read_only", &self.read_only)
             .finish_non_exhaustive()
     }
 }
@@ -96,10 +104,38 @@ impl PanelBackends {
     #[must_use]
     pub fn new(local: Arc<dyn FileBackend>) -> Self {
         Self {
+            base_panels: [Arc::clone(&local), Arc::clone(&local)],
             panels: [Arc::clone(&local), Arc::clone(&local)],
             local,
             profiles: [None, None],
             connected: BTreeMap::new(),
+            read_only: false,
+        }
+    }
+
+    /// Enables or disables read-only backend wrappers for both panels.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        if self.read_only == read_only {
+            return;
+        }
+        self.read_only = read_only;
+        self.panels = [
+            self.wrap_backend(Arc::clone(&self.base_panels[0])),
+            self.wrap_backend(Arc::clone(&self.base_panels[1])),
+        ];
+    }
+
+    /// True when panels receive [`ReadOnlyBackend`] wrappers.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    fn wrap_backend(&self, backend: Arc<dyn FileBackend>) -> Arc<dyn FileBackend> {
+        if self.read_only {
+            Arc::new(ReadOnlyBackend::new(backend))
+        } else {
+            backend
         }
     }
 
@@ -119,7 +155,8 @@ impl PanelBackends {
     pub fn connect(&mut self, panel: PanelId, profile: &str, backend: Arc<dyn FileBackend>) {
         self.connected
             .insert(profile.to_owned(), Arc::clone(&backend));
-        self.panels[panel.index()] = backend;
+        self.base_panels[panel.index()] = Arc::clone(&backend);
+        self.panels[panel.index()] = self.wrap_backend(backend);
         self.profiles[panel.index()] = Some(profile.to_owned());
     }
 
@@ -142,7 +179,10 @@ impl BackendRouter for PanelBackends {
     }
 
     fn same_backend(&self, left: PanelId, right: PanelId) -> bool {
-        Arc::ptr_eq(&self.panels[left.index()], &self.panels[right.index()])
+        Arc::ptr_eq(
+            &self.base_panels[left.index()],
+            &self.base_panels[right.index()],
+        )
     }
 
     fn backend_arc(&self, panel: PanelId) -> Option<Arc<dyn FileBackend>> {
@@ -577,5 +617,60 @@ mod tests {
         Err(rcommander_core::CoreError::Unsupported {
             operation: operation.to_owned(),
         })
+    }
+    #[test]
+    fn read_only_wrappers_refuse_writes_for_local_and_connected_backends() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let local: Arc<dyn FileBackend> = Arc::new(rcommander_fs_local::LocalBackend::new());
+        let mut backends = PanelBackends::new(local);
+        let remote: Arc<dyn FileBackend> = Arc::new(rcommander_fs_local::LocalBackend::new());
+        backends.connect(PanelId::Right, "nas", Arc::clone(&remote));
+        assert!(!backends.is_read_only());
+
+        backends.set_read_only(true);
+        assert!(backends.is_read_only());
+        assert!(!backends.same_backend(PanelId::Left, PanelId::Right));
+        for panel in PanelId::ALL {
+            assert!(matches!(
+                backends
+                    .backend_for(panel)
+                    .list(temp.path()),
+                Ok(entries) if entries.is_empty()
+            ));
+            let error = backends
+                .backend_for(panel)
+                .create_dir(temp.path(), std::ffi::OsStr::new("blocked"))
+                .expect_err("read-only wrapper must refuse create_dir");
+            assert!(
+                matches!(error, rcommander_core::CoreError::ReadOnly { .. }),
+                "unexpected error: {error:?}"
+            );
+            let error = backends
+                .backend_arc(panel)
+                .remove_entry(&temp.path().join("missing"), false)
+                .expect_err("read-only wrapper must refuse remove_entry");
+            assert!(
+                matches!(error, rcommander_core::CoreError::ReadOnly { .. }),
+                "unexpected error: {error:?}"
+            );
+        }
+        assert!(!temp.path().join("blocked").exists());
+
+        // A connection established while read-only is wrapped as well.
+        let late: Arc<dyn FileBackend> = Arc::new(rcommander_fs_local::LocalBackend::new());
+        backends.connect(PanelId::Left, "late", late);
+        let error = backends
+            .backend_for(PanelId::Left)
+            .create_file(temp.path(), std::ffi::OsStr::new("late.txt"))
+            .expect_err("late connection must inherit read-only");
+        assert!(matches!(error, rcommander_core::CoreError::ReadOnly { .. }));
+        assert!(!temp.path().join("late.txt").exists());
+
+        backends.set_read_only(false);
+        backends
+            .backend_for(PanelId::Left)
+            .create_dir(temp.path(), std::ffi::OsStr::new("allowed"))
+            .expect("writes resume when read-only is disabled");
+        assert!(temp.path().join("allowed").is_dir());
     }
 }

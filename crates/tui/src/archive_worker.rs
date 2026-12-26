@@ -16,6 +16,7 @@ use rcommander_archive::{
     AddOptions, CreateFormat, CreationOptions, ExtractionOptions, IntegrityOptions, add_to_archive,
     create_archive, extract_archive, extract_selected_entries, test_archive_integrity,
 };
+use rcommander_core::{OperationKind, OperationLogEntry, OperationStatus};
 
 /// Plain-data archive operation waiting for the worker thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +85,7 @@ pub struct ArchiveOutcome {
 /// TUI always calls it through [`spawn_archive_request`].
 #[must_use]
 pub fn execute_archive_request(request: &ArchiveRequest) -> ArchiveOutcome {
-    match request {
+    let outcome = match request {
         ArchiveRequest::Extract {
             archive,
             target_dir,
@@ -221,6 +222,71 @@ pub fn execute_archive_request(request: &ArchiveRequest) -> ArchiveOutcome {
                 },
             }
         }
+    };
+    log_archive_request(request, &outcome);
+    outcome
+}
+
+/// Records a completed archive request in the safe operation log.
+///
+/// Only operation kind, exact paths and the already safe result message are
+/// logged; archive contents and passwords are never part of the entry.
+fn log_archive_request(request: &ArchiveRequest, outcome: &ArchiveOutcome) {
+    let (operation, paths) = match request {
+        ArchiveRequest::Extract {
+            archive,
+            target_dir,
+            ..
+        } => (
+            OperationKind::ArchiveExtract,
+            vec![archive.clone(), target_dir.clone()],
+        ),
+        ArchiveRequest::Create {
+            source_dir,
+            archive_path,
+            ..
+        } => (
+            OperationKind::ArchiveCreate,
+            vec![source_dir.clone(), archive_path.clone()],
+        ),
+        ArchiveRequest::Add {
+            archive_path,
+            sources,
+            ..
+        } => {
+            let mut paths = Vec::with_capacity(sources.len() + 1);
+            paths.push(archive_path.clone());
+            paths.extend(sources.iter().cloned());
+            (OperationKind::ArchiveAdd, paths)
+        }
+        ArchiveRequest::Test { archive_path } => {
+            (OperationKind::ArchiveTest, vec![archive_path.clone()])
+        }
+    };
+    let (status, detail) = match &outcome.result {
+        Ok(message) => (OperationStatus::Succeeded, message.as_str()),
+        Err(message) if request.read_only_write() => (OperationStatus::Refused, message.as_str()),
+        Err(message) => (OperationStatus::Failed, message.as_str()),
+    };
+    OperationLogEntry::new(operation, status, paths, Some(detail)).emit();
+}
+
+impl ArchiveRequest {
+    /// True for a write request carrying the read-only mode flag.
+    const fn read_only_write(&self) -> bool {
+        matches!(
+            self,
+            Self::Extract {
+                read_only: true,
+                ..
+            } | Self::Create {
+                read_only: true,
+                ..
+            } | Self::Add {
+                read_only: true,
+                ..
+            }
+        )
     }
 }
 
@@ -296,6 +362,153 @@ mod tests {
             "{message}"
         );
         assert!(!archive.exists());
+    }
+
+    #[derive(Clone)]
+    struct CapturedLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CapturedLog {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .expect("log lock")
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
+        type Writer = CapturedLog;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn read_only_extract_create_and_add_are_refused_without_writing_and_log_safely() {
+        let temp = TempDir::new().expect("tempdir");
+        let source = temp.path().join("source");
+        fs::create_dir_all(&source).expect("source dir");
+        fs::write(source.join("secret.txt"), b"TOP_SECRET_BODY").expect("source file");
+        let archive = temp.path().join("existing.zip");
+        create_zip_archive(&source, &archive, &CreationOptions::default()).expect("archive");
+        let original_archive = fs::read(&archive).expect("original archive bytes");
+
+        let target = temp.path().join("out");
+        let new_archive = temp.path().join("new.zip");
+        let extra = temp.path().join("extra-secret.txt");
+        fs::write(&extra, b"EXTRA_SECRET_BODY").expect("extra");
+
+        let buffer = CapturedLog(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buffer.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let extract = execute_archive_request(&ArchiveRequest::Extract {
+                archive: archive.clone(),
+                target_dir: target.clone(),
+                selected: Vec::new(),
+                read_only: true,
+            });
+            let message = extract.result.expect_err("read-only extraction");
+            assert!(message.contains("read-only"), "{message}");
+            assert!(
+                message.contains(&archive.display().to_string()) && message.contains(&target.display().to_string()),
+                "{message}"
+            );
+
+            let create = execute_archive_request(&ArchiveRequest::Create {
+                format: CreateFormat::Zip,
+                source_dir: source.clone(),
+                archive_path: new_archive.clone(),
+                read_only: true,
+            });
+            let message = create.result.expect_err("read-only creation");
+            assert!(message.contains("read-only"), "{message}");
+            assert!(
+                message.contains(&new_archive.display().to_string()),
+                "{message}"
+            );
+
+            let add = execute_archive_request(&ArchiveRequest::Add {
+                archive_path: archive.clone(),
+                sources: vec![extra.clone()],
+                read_only: true,
+            });
+            let message = add.result.expect_err("read-only add");
+            assert!(message.contains("read-only"), "{message}");
+            assert!(
+                message.contains(&archive.display().to_string()),
+                "{message}"
+            );
+
+            let tested = execute_archive_request(&ArchiveRequest::Test {
+                archive_path: archive.clone(),
+            });
+            assert!(tested.result.is_ok(), "{:?}", tested.result);
+
+            let broken = temp.path().join("broken.zip");
+            fs::write(&broken, b"not an archive").expect("broken archive");
+            let failed = execute_archive_request(&ArchiveRequest::Test {
+                archive_path: broken.clone(),
+            });
+            let message = failed.result.expect_err("broken archive fails");
+            assert!(message.contains(&broken.display().to_string()), "{message}");
+        });
+
+        assert!(!target.exists());
+        assert!(!new_archive.exists());
+        assert_eq!(
+            fs::read(&archive).expect("unchanged archive"),
+            original_archive
+        );
+
+        let logged =
+            String::from_utf8(buffer.0.lock().expect("log lock").clone()).expect("utf8 log");
+        for operation in ["archive_extract", "archive_create", "archive_add"] {
+            assert!(
+                logged.contains(&format!("operation=\"{operation}\"")),
+                "missing {operation} in log: {logged}"
+            );
+        }
+        assert_eq!(
+            logged.matches("status=\"refused\"").count(),
+            3,
+            "read-only archive writes must log as refused: {logged}"
+        );
+        assert_eq!(
+            logged.matches("status=\"succeeded\"").count(),
+            1,
+            "successful integrity test must log as succeeded: {logged}"
+        );
+        assert_eq!(
+            logged.matches("status=\"failed\"").count(),
+            1,
+            "failed integrity test must log as failed: {logged}"
+        );
+        assert_eq!(
+            logged.matches("operation=\"archive_test\"").count(),
+            2,
+            "both integrity tests must be logged: {logged}"
+        );
+        assert!(
+            logged.contains(&archive.display().to_string()),
+            "archive path missing from log: {logged}"
+        );
+        assert!(
+            logged.contains(&new_archive.display().to_string()),
+            "create path missing from log: {logged}"
+        );
+        for secret in ["TOP_SECRET_BODY", "EXTRA_SECRET_BODY"] {
+            assert!(!logged.contains(secret), "log leaked {secret}: {logged}");
+        }
     }
 
     #[test]

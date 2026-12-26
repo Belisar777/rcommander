@@ -110,12 +110,7 @@ impl FileBackend for ReadOnlyBackend {
         refuse("creating symbolic links")
     }
 
-    fn create_hardlink(
-        &self,
-        _source: &Path,
-        _parent: &Path,
-        _name: &OsStr,
-    ) -> Result<PathBuf> {
+    fn create_hardlink(&self, _source: &Path, _parent: &Path, _name: &OsStr) -> Result<PathBuf> {
         refuse("creating hard links")
     }
 
@@ -142,10 +137,7 @@ mod tests {
 
     impl RecordingBackend {
         fn record(&self, call: &str) -> Result<()> {
-            self.calls
-                .lock()
-                .expect("calls lock")
-                .push(call.to_owned());
+            self.calls.lock().expect("calls lock").push(call.to_owned());
             Ok(())
         }
 

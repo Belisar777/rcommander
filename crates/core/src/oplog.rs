@@ -231,17 +231,16 @@ impl OperationLog {
 
 /// Removes credentials and secret values from free-form operation detail.
 ///
-/// The function preserves every non-sensitive byte, including non-UTF-8
-/// surrogates are impossible in `&str`; it only rewrites ASCII markers and
-/// therefore never breaks a multi-byte character.
+/// The function preserves every non-sensitive byte; it only rewrites ASCII
+/// markers and therefore never splits a multi-byte character.
 #[must_use]
 pub fn sanitize_operation_detail(detail: &str) -> String {
     if detail.contains("-----BEGIN") && detail.contains("PRIVATE KEY-----") {
         return REDACTED.to_owned();
     }
     let text = redact_url_userinfo(detail);
-    let text = redact_auth_schemes(&text);
     let text = redact_key_values(&text);
+    let text = redact_auth_schemes(&text);
     redact_pass_lines(&text)
 }
 
@@ -445,6 +444,44 @@ fn redact_key_values(input: &str) -> String {
                             value_end += next.len_utf8();
                         }
                     }
+                    if quote.is_none() {
+                        let token = &input[value_start..value_end];
+                        if token.eq_ignore_ascii_case("bearer")
+                            || token.eq_ignore_ascii_case("basic")
+                        {
+                            let mut next_start = value_end;
+                            while next_start < input.len() {
+                                let next = input[next_start..]
+                                    .chars()
+                                    .next()
+                                    .expect("valid character boundary");
+                                if next.is_whitespace() {
+                                    next_start += next.len_utf8();
+                                } else {
+                                    break;
+                                }
+                            }
+                            let mut next_end = next_start;
+                            while next_end < input.len() {
+                                let next = input[next_end..]
+                                    .chars()
+                                    .next()
+                                    .expect("valid character boundary");
+                                if next.is_whitespace()
+                                    || matches!(
+                                        next,
+                                        ';' | ',' | '&' | ')' | ']' | '}' | '"' | '\''
+                                    )
+                                {
+                                    break;
+                                }
+                                next_end += next.len_utf8();
+                            }
+                            if next_end > next_start {
+                                value_end = next_end;
+                            }
+                        }
+                    }
                     output.push_str(REDACTED);
                     cursor = value_end;
                     continue;
@@ -463,14 +500,26 @@ fn redact_pass_lines(input: &str) -> String {
     input
         .split_inclusive('\n')
         .map(|line| {
-            let trimmed = line.trim_start();
-            if trimmed.len() >= 5
-                && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"pass ")
-                || trimmed.len() >= 5
-                    && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"pass\t")
-            {
-                let prefix_len = line.len() - trimmed.len() + 5;
-                format!("{} {}", &line[..prefix_len], REDACTED)
+            let (body, ending) = if let Some(body) = line.strip_suffix("\r\n") {
+                (body, "\r\n")
+            } else if let Some(body) = line.strip_suffix('\n') {
+                (body, "\n")
+            } else {
+                (line, "")
+            };
+            let trimmed_start = body.len() - body.trim_start().len();
+            let trimmed = &body[trimmed_start..];
+            let is_pass = trimmed.len() >= 5
+                && trimmed.as_bytes()[..4].eq_ignore_ascii_case(b"pass")
+                && trimmed.as_bytes()[4].is_ascii_whitespace();
+            if is_pass {
+                format!(
+                    "{}{} {}{}",
+                    &body[..trimmed_start],
+                    &trimmed[..4],
+                    REDACTED,
+                    ending
+                )
             } else {
                 line.to_owned()
             }
@@ -531,7 +580,14 @@ mod tests {
         for (input, expected) in cases {
             let sanitized = sanitize_operation_detail(input);
             assert_eq!(sanitized, expected, "input: {input}");
-            for secret in ["hunter2", "s3cret", "abc def", "my-key-123", "abc.def.ghi", "dXNlcjpwYXNz"] {
+            for secret in [
+                "hunter2",
+                "s3cret",
+                "abc def",
+                "my-key-123",
+                "abc.def.ghi",
+                "dXNlcjpwYXNz",
+            ] {
                 assert!(!sanitized.contains(secret), "secret leaked: {sanitized}");
             }
         }
