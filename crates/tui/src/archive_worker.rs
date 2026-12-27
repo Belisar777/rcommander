@@ -369,10 +369,7 @@ mod tests {
 
     impl std::io::Write for CapturedLog {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .expect("log lock")
-                .extend_from_slice(bytes);
+            self.0.lock().expect("log lock").extend_from_slice(bytes);
             Ok(bytes.len())
         }
 
@@ -391,6 +388,7 @@ mod tests {
 
     #[test]
     fn read_only_extract_create_and_add_are_refused_without_writing_and_log_safely() {
+        let _log_guard = crate::lock_log_capture();
         let temp = TempDir::new().expect("tempdir");
         let source = temp.path().join("source");
         fs::create_dir_all(&source).expect("source dir");
@@ -420,7 +418,8 @@ mod tests {
             let message = extract.result.expect_err("read-only extraction");
             assert!(message.contains("read-only"), "{message}");
             assert!(
-                message.contains(&archive.display().to_string()) && message.contains(&target.display().to_string()),
+                message.contains(&archive.display().to_string())
+                    && message.contains(&target.display().to_string()),
                 "{message}"
             );
 

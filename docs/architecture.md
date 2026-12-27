@@ -150,6 +150,18 @@ pro vzdálené backends přinesla etapa 6 (`read_file`/`write_file`, typované c
   na pozadí přes `FileBackend`, kopie/aktualizace používají staging a ověření
   backendu, mazání vyžaduje druhé výslovné potvrzení s výpisem přesných cílů
   a první chyba další akce zastaví. Podrobnosti: ADR-056.
+- Log operací a read-only režim (`crates/core/src/{oplog,readonly}.rs`,
+  `crates/tui/src/{remote,app,lib,ui,archive_worker}.rs`, funkce 197, 198):
+  typované `OperationLogEntry`/`OperationLog` bez polí pro obsah souborů či
+  přihlašovací údaje sanitizují citlivé klíče, URL userinfo, autorizační
+  hlavičky, FTP `PASS` a soukromé klíče na `<redacted>`; záznamy se emitují
+  přes `tracing::info!`. `ReadOnlyBackend` deleguje čtení a schopnosti a
+  odmítá každý zápis `CoreError::ReadOnly`; `PanelBackends` jím obalí oba
+  panely i připojené profily a `App` s event loopem odmítají zápisové akce
+  i podstrčené požadavky včetně archivů, synchronizace a přenosů. Čtení,
+  archivní test integrity a GIO otevření zůstávají povolené; stavový řádek
+  varuje `READ-ONLY · external shells unrestricted`, protože externí shell
+  mimo aplikaci nelze omezit. Podrobnosti: ADR-057.
 - Napojení vzdálených systémů do aplikace/TUI (`crates/app/src/main.rs`,
   `crates/tui/src/{remote,lib,app,ui}.rs`, funkce 108–110, 113, 120–124,
   128, 129): aplikace předává načtenou konfiguraci včetně
@@ -257,8 +269,11 @@ Queued -> Running -> Completed
   jiná zaznamenaná operace předchozí dávku nahradí. **Stav:** `Action::Undo`
   v TUI dnes obsluhuje jen tuto dávku hromadného přejmenování; Undo běžného
   přejmenování/kopie (funkce 050) není dokončené (viz `TASKS.md` E2-T12).
-- Read-only režim (198) blokuje zápisy ve všech vrstvách včetně archivů a akcí
-  spouštěných aplikací; omezení externího shellu pouze oznámí.
+- Read-only režim (198) blokuje zápisy ve všech vrstvách: `ReadOnlyBackend`
+  odmítá každý zápis včetně archivů, `App` a event loop odmítají zápisové
+  akce i podstrčené požadavky (soubory, archivy, synchronizace, přenosy,
+  editor/spuštění). GIO otevření zůstává dostupné a stavový řádek varuje, že
+  externí shell mimo aplikaci nelze omezit. Podrobnosti: ADR-057.
 
 ## Klávesy a UI
 
@@ -481,6 +496,10 @@ ADR-016…ADR-021.
 - Archivy: blokovat `../`, absolutní cesty, nebezpečné odkazy a expanzní bomby;
   limity rozbalení jsou konfigurovatelné.
 - Síť: ověřovat TLS certifikáty a SSH host keys; žádná hesla v TOML ani logu.
+- Log operací je typovaný, bez obsahu souborů a přihlašovacích údajů; citlivé
+  hodnoty se před uložením/emisí redigují.
+- Read-only režim je vynucený backendovým obalem i UI/event loopem; externí
+  shell mimo aplikaci omezit nelze a UI na to varuje.
 - Externí programy se spouštějí jako program + argumenty bez implicitního shellu.
 - Podrobnosti o GIO, externím editoru a potvrzeném spuštění jsou v
   `docs/security.md`.
@@ -594,7 +613,7 @@ předstírat hotové funkce.
   Režim pouze pro čtení (`[general] read_only = true`, v TUI `ShellOptions`)
   blokuje extrakci, tvorbu a přidání srozumitelnou chybou; čtení a test
   integrity zůstávají dostupné. Úplné vynucení read-only pro všechny zápisy
-  dokončí etapa 7 (funkce 198).
+  je hotové v E7-T06 (funkce 198, ADR-057).
 - Fixtures a bezpečnostní scénáře jsou v `tests/fixtures/archives/`
   (README popisuje obsah, determinismus a regeneraci); testy pokrývají
   `../../escape`, absolutní cesty a escapující symlinky pro všechny formáty.

@@ -18,8 +18,10 @@
 show_hidden = true
 # Vyžadovat potvrzení před trvalým smazáním (mazání nemá koš ani Undo).
 confirm_delete = true
-# Režim pouze pro čtení: v etapě 5 blokuje zápisy do archivů; úplné vynucení
-# pro všechny zápisové operace dokončí etapa 7 (funkce 198).
+# Režim pouze pro čtení (funkce 198): blokuje všechny zápisové operace
+# aplikace včetně archivů, synchronizace, přenosů, editoru a spuštění.
+# Externí shell ani programy spuštěné mimo aplikaci omezit nelze; stavový
+# řádek na to upozorní.
 read_only = false
 
 [panels]

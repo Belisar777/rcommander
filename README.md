@@ -119,10 +119,13 @@ zavedl řízené paralelní kopírování podle `transfers.concurrency` (ADR-054
 E7-T04 interní ověření integrity kopie bez SHA-256 (ADR-055) a E7-T05
 jednosměrnou synchronizaci adresářů `Alt+Y` s plánem přesných cest, dvoufázovým
 potvrzením trvalého mazání a prováděním na pozadí přes ověřený staging
-(ADR-056); obousměrná synchronizace 191 není dostupná.
+(ADR-056); obousměrná synchronizace 191 není dostupná. E7-T06 přidal
+typovaný log operací se sanitizací tajných údajů a obsahu souborů a vynucený
+read-only režim napříč backendy, archivy, akcemi aplikace i UI včetně
+varování, že externí shell mimo aplikaci nelze omezit (ADR-057).
 
-Co zatím **není** implementované: dokončení etapy 7 (log operací a úplné
-vynucení read-only pro všechny zápisy), Linux integrace (etapa 8),
+Co zatím **není** implementované: dokončení etapy 7 (akceptační scénáře a
+dokumentace E7-T07), Linux integrace (etapa 8),
 stabilizace (etapa 9), ukládání změn z konfiguračního dialogu a uložených
 filtrů do souboru. Dále nejsou dokončeny E2-T11 (kopírování do
 schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip` a chyba se tiše
@@ -143,7 +146,8 @@ Co v projektu existuje:
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
   030, 032–036, 041–044, 046, 049, 051–057, 059–065, 070–075, 080–089,
   140–142, 145, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
-  105–107, 108–110, 113, 120–124, 128–129, 184; schránka 037, 038, 040 je
+  105–107, 108–110, 113, 120–124, 125–126, 128–129, 184–190, 197–198;
+  schránka 037, 038, 040 je
   jen částečná — 039 je zakázaná) s testy vykreslení přes `TestBackend`
   a korektním obnovením terminálu; součástí je dialog vzdálených profilů,
   asynchronní připojení backendu, přenosy na pozadí s průběhem/zrušením
@@ -167,9 +171,10 @@ Co v projektu existuje:
   `streaming = true` označuje proudové metody uvnitř backendů,
   `FileBackend::read_file`/`write_file` a server-to-server přenos jsou
   celosouborové); fronta přenosů s pořadím a stavy je hotová v E7-T01,
-  uživatelská pauza/resume (125, 126, 185, 186) v E7-T02; skutečný
-  backendový resume zůstává `false`, paralelní limit (187) a ověření
-  integrity (188) patří do navazujících úkolů etapy 7;
+  uživatelská pauza/resume (125, 126, 185, 186) v E7-T02, limit souběžnosti
+  (187) v E7-T03, ověření integrity (188) v E7-T04 a jednosměrná
+  synchronizace adresářů (047, 189, 190) v E7-T05; skutečný backendový
+  resume zůstává `false` (vrátí `Unsupported` bez změny dat);
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
@@ -230,9 +235,10 @@ Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové va
 `add_to_archive` (`Alt+Shift+A`), `test_archive` (`Alt+Shift+T`) a přenosové
 akce `pause_transfer` (`Alt+Shift+S`), `resume_transfer` (`Alt+Shift+R`) a
 `synchronize_directories` (`Alt+Y`) jsou v příkladu uvedené.
-`general.read_only = true` zapíná režim pouze pro čtení (blokuje zápisy
-archivů, synchronizaci adresářů a další zápisy; úplné vynucení dokončí
-E7-T06).
+`general.read_only = true` zapíná režim pouze pro čtení (blokuje všechny
+zápisy aplikace včetně archivů, synchronizace, přenosů, editoru a spuštění;
+systémové otevření přes GIO a čtení zůstávají dostupné a stavový řádek
+varuje, že externí shell mimo aplikaci nelze omezit).
 
 Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
 včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty

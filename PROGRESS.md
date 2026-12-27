@@ -3,26 +3,29 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 7 — Fronty a synchronizace (dle `SPEC.md` kapitoly 8) —
-  **IN_PROGRESS** (2026-12-24). Uživatel schválil pokračování etapou 7;
-  E7-T01 až E7-T05 jsou hotové a otestované, E7-T06 a E7-T07 zbývají.
-  Etapa 6 je **DONE** včetně E6-T08. Volitelné live SFTP/SMB/keyring testy
-  v tomto prostředí neběžely kvůli chybějícím serverům/klíčence (`#[ignore]`).
-- **Poslední ověřený hotový úkol:** E7-T05 — Synchronizace adresářů
-  (funkce 047, 189, 190); předtím E7-T04 (ověření integrity, funkce 188),
-  E7-T03 (limit souběžnosti, funkce 187), E7-T02 (pauza/resume, funkce 125,
-  126, 185, 186), E7-T01 (fronta operací a stavy, funkce 184), E6-T08
-  a E6-T01 až E6-T07, etapa 5 a etapa 4.
+  **IN_PROGRESS** (2026-12-27). Uživatel schválil pokračování etapou 7
+  a dokončení rozpracované etapy; E7-T01 až E7-T06 jsou hotové a otestované,
+  E7-T07 zbývá. Etapa 6 je **DONE** včetně E6-T08. Volitelné live
+  SFTP/SMB/keyring testy v tomto prostředí neběžely kvůli chybějícím
+  serverům/klíčence (`#[ignore]`).
+- **Poslední ověřený hotový úkol:** E7-T06 — Log operací a režim pouze pro
+  čtení (funkce 197, 198); předtím E7-T05 (synchronizace adresářů, funkce
+  047, 189, 190), E7-T04 (ověření integrity, funkce 188), E7-T03 (limit
+  souběžnosti, funkce 187), E7-T02 (pauza/resume, funkce 125, 126, 185,
+  186), E7-T01 (fronta operací a stavy, funkce 184), E6-T08 a E6-T01 až
+  E6-T07, etapa 5 a etapa 4.
 - **Rozpracovaný úkol:** žádný.
-- **Další úkoly:** E7-T06 — Log operací a režim pouze pro čtení (funkce
-  197, 198), poté E7-T07 (akceptace a dokumentace etapy 7).
-- **Režim schvalování:** uživatel schválil etapu 7; po každém dokončeném
-  úkolu se zastavuje a hlásí výsledek, další úkol se nezačíná automaticky.
+- **Další úkoly:** E7-T07 — Akceptační scénáře, dokumentace a regrese etapy
+  7 (funkce 047, 125–126, 184–190, 197–198).
+- **Režim schvalování:** uživatel schválil etapu 7 a dokončení rozpracované
+  etapy; po dokončení E7-T07 se etapa 7 uzavře a etapa 8 se nezačíná bez
+  dalšího pokynu.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
-  se skutečným stavem kódu; 2026-12-24 byly aktualizovány po dokončení
-  E7-T02 (`TASKS.md` E7-T02 `DONE`, etapa 7 `IN_PROGRESS`; `README.md`,
-  `docs/architecture.md`, `docs/security.md`, `docs/keybindings.md`,
-  `config.example.toml` a ADR-052/ADR-053). `SPEC.md` zůstává jediný zdroj
-  pravdy a rozsah je celý produkt bez zužování.
+  se skutečným stavem kódu; 2026-12-27 byly aktualizovány po dokončení
+  E7-T06 (`TASKS.md` E7-T06 `DONE`, `README.md`, `docs/architecture.md`,
+  `docs/security.md`, `docs/decisions.md` ADR-057 a `config.example.toml`).
+  `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt bez
+  zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -436,8 +439,25 @@
   v keymapě, paletě a ukázkové konfiguraci, platí pro dva různé lokální
   panely a read-only ji odmítne. Testy: +17 (3 search, 4 dialog, 6 worker,
   3 app, 1 render + keymap/palette/config), celkem 948 testů. ADR-056.
-- **Zbývá:** E7-T06 a E7-T07 (log operací a read-only, akceptace a
-  dokumentace etapy 7).
+- **E7-T06** — Log operací a režim pouze pro čtení (197, 198): **DONE**
+  (2026-12-27). `crates/core/src/oplog.rs` zavádí typované
+  `OperationKind`/`OperationStatus`/`OperationLogEntry`, omezený
+  `OperationLog` a sanitizér detailů (citlivé klíče, URL userinfo,
+  `Authorization`/`Basic`/`Bearer`, FTP `PASS`, soukromé klíče); záznamy
+  nemají pole pro obsah souborů ani přihlašovací údaje a emitují se přes
+  `tracing::info!`. `crates/core/src/readonly.rs` přináší `ReadOnlyBackend`
+  delegující čtení/schopnosti a odmítající každý zápis `CoreError::ReadOnly`.
+  `PanelBackends` obalí oba panely i připojené profily; `App` a event loop
+  odmítají zápisové akce, dialogy i podstrčené `run_pending_*` požadavky
+  včetně archivů, synchronizace a přenosů, logují `Refused` s přesnými
+  cestami a stavový řádek zobrazuje `READ-ONLY · external shells unrestricted`.
+  Čtení, archivní test integrity a GIO otevření zůstávají povolené; editor
+  a spuštění se odmítnou. Testy: sanitizér/omezený log/emitované záznamy a
+  `ReadOnlyBackend`, read-only obal backendu, průřez zápisových akcí,
+  zachycení logu bez tajných údajů/obsahu, podstrčené požadavky všech typů,
+  archivní worker, varování stavového řádku a acceptance scénář; celkem
+  966 testů (7 ignorovaných). ADR-057.
+- **Zbývá:** E7-T07 (akceptační scénáře, dokumentace a regrese etapy 7).
 
 ### Etapy 8–9 (TODO)
 
@@ -446,8 +466,9 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 až E7-T05
-  jsou hotové a otestované; dalším krokem je E7-T06.
+- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 až E7-T06
+  jsou hotové a otestované; dalším krokem je E7-T07 (akceptační scénáře,
+  dokumentace a regrese etapy 7).
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -457,14 +478,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-25, po dokončení E7-T05.
+bez `rustup`). Datum: 2026-12-27, po dokončení E7-T06.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 948 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP (klíč a agent) + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); nově +17 testů E7-T05 (3 plánování `search`, 4 `sync_dialog`, 6 `sync_worker`, 3 `app`, 1 vykreslení `ui` + keymap/palette/config); `search` 107 testů; `tui` 436 unit testů + 6 akceptačních. |
+| `cargo test --workspace` | **Prošlo: 966 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `tui` 447 unit testů + 6 akceptačních, `core` 83 + 4 + 8; nově +18 testů E7-T06 (core oplog/readonly, TUI read-only obal, průřez akcí, log, podstrčené požadavky, archivní worker, stavový řádek a acceptance). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -525,9 +546,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   SFTP a SMB jen offline částmi). Postup a proměnné prostředí jsou
   v `docs/security.md`.
 - **Etapa 7:** `IN_PROGRESS` — E7-T01 (fronta operací), E7-T02
-  (pauza/resume), E7-T03 (limit souběžnosti), E7-T04 (ověření integrity)
-  a E7-T05 (synchronizace adresářů) jsou hotové a otestované; E7-T06 a
-  E7-T07 zbývají.
+  (pauza/resume), E7-T03 (limit souběžnosti), E7-T04 (ověření integrity),
+  E7-T05 (synchronizace adresářů) a E7-T06 (log operací a read-only režim)
+  jsou hotové a otestované; E7-T07 zbývá.
 - **Etapa 8–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
@@ -624,6 +645,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   dvoufázové potvrzení trvalého mazání, plánování a provádění na pozadí přes
   `FileBackend` s ověřeným stagingem, obousměrná synchronizace 191
   nedostupná.
+  ADR-057 — E7-T06: typovaný `OperationLogEntry`/omezený `OperationLog` bez
+  polí pro obsah souborů a přihlašovací údaje, sanitizér citlivých klíčů/URL/
+  autorizačních hlaviček/FTP `PASS`/soukromých klíčů, `ReadOnlyBackend` a
+  read-only obal panelů/profilů, guardy akcí i podstrčených požadavků včetně
+  archivů, synchronizace a přenosů, povolené čtení/GIO/test integrity a
+  varování stavového řádku pro externí shell.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -633,9 +660,8 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- E7-T01 až E7-T05 jsou **DONE** a povinné kontroly včetně release buildu
+- E7-T01 až E7-T06 jsou **DONE** a povinné kontroly včetně release buildu
   prošly.
-- E7-T06 — Log operací a režim pouze pro čtení (197, 198): vést log operací
-  bez hesel, tokenů a obsahu souborů; vynutit read-only napříč backendy,
-  archivy, shellovými akcemi aplikace a UI s varováním u externího shellu;
-  testy každého typu zápisu v read-only režimu a logu bez tajných údajů.
+- E7-T07 — Akceptační scénáře, dokumentace a regrese etapy 7 (047, 125–126,
+  184–190, 197–198): ověřit scénář 9, přerušení přenosu bez poškození cíle a
+  responzivitu při frontě, popsat limity a projít povinné kontroly.

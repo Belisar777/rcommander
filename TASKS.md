@@ -1455,7 +1455,26 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   - log operací neobsahuje hesla, tokeny ani obsah souborů;
   - testy pokryjí každý typ zápisu v read-only režimu, log bez tajných údajů
     a chybové stavy.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-27). `rcommander_core::oplog` přináší typované
+  `OperationKind`/`OperationStatus`/`OperationLogEntry`, omezený `OperationLog`
+  a sanitizér `sanitize_operation_detail`; záznamy neobsahují pole pro obsah
+  souborů ani přihlašovací údaje, citlivé klíče, URL userinfo, autorizační
+  hlavičky, FTP `PASS` a soukromé klíče se redigují na `<redacted>` a emitují
+  se přes `tracing::info!`. `rcommander_core::readonly::ReadOnlyBackend`
+  deleguje čtení/schopnosti a každý zápis odmítne `CoreError::ReadOnly`;
+  `PanelBackends` jím obalí panely i připojené profily, `App` a event loop
+  odmítají zápisové akce, dialogy i podstrčené `run_pending_*` požadavky
+  (soubory, přejmenování, dávkové přejmenování/Undo, kopie, přesun, mazání,
+  odkazy, chmod/chown, archivní zápisy, synchronizace, přenosy). Čtení,
+  archivní test integrity a GIO otevření zůstávají povolené; editor a
+  spuštění se odmítnou. Stavový řádek zobrazuje varování
+  `READ-ONLY · external shells unrestricted`. Testy: core sanitizér/omezený
+  log/emitované záznamy a `ReadOnlyBackend`, TUI read-only obal backendu,
+  průřez všech zápisových akcí, zachycení logu bez hesel/obsahu, podstrčené
+  požadavky včetně logu `Refused`, archivní worker, varování stavového řádku
+  a acceptance scénář. Povinné kontroly prošly (`cargo test --workspace`:
+  966 testů, 0 selhalo, 7 ignorovaných; release build bez varování).
+  ADR-057.
 
 ### E7-T07 — Akceptační scénáře, dokumentace a regrese etapy 7
 

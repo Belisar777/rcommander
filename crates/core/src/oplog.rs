@@ -211,7 +211,6 @@ impl OperationLog {
     }
 
     /// Entries retained in insertion order.
-    #[must_use]
     pub fn entries(&self) -> impl Iterator<Item = &OperationLogEntry> {
         self.entries.iter()
     }

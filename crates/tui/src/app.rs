@@ -9091,6 +9091,7 @@ mod tests {
 
     #[test]
     fn operation_log_emits_copy_failure_without_passwords_or_file_contents() {
+        let _log_guard = crate::lock_log_capture();
         let mut app = app_in_directory("/dir");
         app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
             "file.txt",
@@ -9113,10 +9114,7 @@ mod tests {
                 &request,
                 Err(CoreError::io(
                     "/dir/copy.txt",
-                    std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        "password=hunter2 content=TOP_SECRET_BODY token=tok_123",
-                    ),
+                    std::io::Error::other("password=hunter2 content=TOP_SECRET_BODY token=tok_123"),
                 )),
             );
         });

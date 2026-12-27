@@ -807,7 +807,10 @@ fn run_pending_transfers(app: &mut App, queue: &TransferQueue) {
             OperationLogEntry::new(
                 OperationKind::Transfer,
                 OperationStatus::Refused,
-                vec![task.source.clone(), task.destination_parent.join(&task.name)],
+                vec![
+                    task.source.clone(),
+                    task.destination_parent.join(&task.name),
+                ],
                 Some("read-only mode: file transfers are disabled"),
             )
             .emit();
@@ -1461,6 +1464,40 @@ fn install_panic_hook(mouse_enabled: bool) {
         }
         previous(info);
     }));
+}
+
+#[cfg(test)]
+static LOG_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Serializes tests that install a scoped `tracing` subscriber and ensures the
+/// operation-log callsite is registered before a subscriber becomes active.
+///
+/// `tracing` keeps a process-wide callsite interest cache and starts with its
+/// global max level set to `OFF`. While one thread's scoped subscriber is the
+/// only live dispatcher, `tracing`'s `JustOne` fast path asks the *current*
+/// thread for its default dispatcher whenever another parallel test registers
+/// a new callsite. That other thread has no scoped subscriber, so the callsite
+/// can be cached as "never" and drop our event. Temporarily registering a
+/// no-op dispatcher enables the `info!` call so the first emit registers the
+/// callsite, still under the lock and before the capture subscriber is
+/// installed. The real `Dispatch::new` then rebuilds the already-registered
+/// callsite's interest for the capture subscriber.
+#[cfg(test)]
+pub(crate) fn lock_log_capture() -> std::sync::MutexGuard<'static, ()> {
+    let guard = LOG_CAPTURE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    {
+        let _registration = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
+        OperationLogEntry::new(
+            OperationKind::Copy,
+            OperationStatus::Succeeded,
+            Vec::new(),
+            None,
+        )
+        .emit();
+    }
+    guard
 }
 
 #[cfg(test)]
@@ -3689,10 +3726,7 @@ profiles = [
 
     impl std::io::Write for CapturedOperationLog {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .expect("log lock")
-                .extend_from_slice(bytes);
+            self.0.lock().expect("log lock").extend_from_slice(bytes);
             Ok(bytes.len())
         }
 
@@ -3733,6 +3767,7 @@ profiles = [
 
     #[test]
     fn read_only_refuses_forged_editor_and_run_requests_but_allows_system_open() {
+        let _log_guard = lock_log_capture();
         use std::os::unix::fs::PermissionsExt;
 
         let temp = tempfile::tempdir().expect("temp dir");
@@ -3810,22 +3845,28 @@ profiles = [
             "missing refused run log: {logged}"
         );
         assert!(
-            logged.lines().any(|line| line
-                .contains("operation=\"open_system\"")
-                && line.contains("status=\"succeeded\"")),
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"open_system\"")
+                    && line.contains("status=\"succeeded\"")),
             "missing successful system open log: {logged}"
         );
         assert!(
-            logged.lines().any(|line| line
-                .contains("operation=\"open_system\"")
-                && line.contains("status=\"failed\"")),
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"open_system\"")
+                    && line.contains("status=\"failed\"")),
             "missing failed system open log: {logged}"
         );
-        assert!(!logged.contains("note body"), "log leaked file content: {logged}");
+        assert!(
+            !logged.contains("note body"),
+            "log leaked file content: {logged}"
+        );
     }
 
     #[test]
     fn forged_file_write_requests_are_refused_in_read_only_mode_and_logged() {
+        let _log_guard = lock_log_capture();
         use std::os::unix::fs::MetadataExt;
         use std::os::unix::fs::PermissionsExt;
 
@@ -4069,9 +4110,10 @@ profiles = [
             "chown",
         ] {
             assert!(
-                logged.lines().any(|line| line.contains(&format!(
-                    "operation=\"{operation}\""
-                )) && line.contains("status=\"refused\"")),
+                logged
+                    .lines()
+                    .any(|line| line.contains(&format!("operation=\"{operation}\""))
+                        && line.contains("status=\"refused\"")),
                 "missing refused {operation} log: {logged}"
             );
         }
@@ -4092,6 +4134,7 @@ profiles = [
 
     #[test]
     fn forged_batch_rename_and_undo_are_refused_in_read_only_mode() {
+        let _log_guard = lock_log_capture();
         let temp = tempfile::tempdir().expect("temp dir");
         let source = temp.path().join("a.txt");
         std::fs::write(&source, b"batch body").expect("source");
@@ -4120,9 +4163,10 @@ profiles = [
         assert!(!temp.path().join("x_a.txt").exists());
         let logged = log.contents();
         assert!(
-            logged.lines().any(|line| line
-                .contains("operation=\"batch_rename\"")
-                && line.contains("status=\"refused\"")),
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"batch_rename\"")
+                    && line.contains("status=\"refused\"")),
             "missing refused batch_rename log: {logged}"
         );
         assert_eq!(logged.matches("status=\"refused\"").count(), 1);
@@ -4165,9 +4209,10 @@ profiles = [
         );
         let undo_logged = undo_log.contents();
         assert!(
-            undo_logged.lines().any(|line| line
-                .contains("operation=\"batch_undo\"")
-                && line.contains("status=\"refused\"")),
+            undo_logged
+                .lines()
+                .any(|line| line.contains("operation=\"batch_undo\"")
+                    && line.contains("status=\"refused\"")),
             "missing refused batch_undo log: {undo_logged}"
         );
         assert_eq!(undo_logged.matches("status=\"refused\"").count(), 1);
@@ -4175,6 +4220,7 @@ profiles = [
 
     #[test]
     fn forged_archive_writes_are_refused_in_read_only_mode_and_test_remains_allowed() {
+        let _log_guard = lock_log_capture();
         use rcommander_archive::{CreationOptions, create_zip_archive};
 
         let temp = tempfile::tempdir().expect("temp dir");
@@ -4271,9 +4317,10 @@ profiles = [
         let logged = log.contents();
         for operation in ["archive_extract", "archive_create", "archive_add"] {
             assert!(
-                logged.lines().any(|line| line.contains(&format!(
-                    "operation=\"{operation}\""
-                )) && line.contains("status=\"refused\"")),
+                logged
+                    .lines()
+                    .any(|line| line.contains(&format!("operation=\"{operation}\""))
+                        && line.contains("status=\"refused\"")),
                 "missing refused {operation} log: {logged}"
             );
         }
@@ -4291,6 +4338,7 @@ profiles = [
 
     #[test]
     fn forged_sync_plan_and_apply_requests_are_refused_in_read_only_mode() {
+        let _log_guard = lock_log_capture();
         let temp = tempfile::tempdir().expect("temp dir");
         let left = temp.path().join("left");
         let right = temp.path().join("right");
@@ -4348,15 +4396,17 @@ profiles = [
 
         let logged = log.contents();
         assert!(
-            logged.lines().any(|line| line
-                .contains("operation=\"sync_plan\"")
-                && line.contains("status=\"refused\"")),
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"sync_plan\"")
+                    && line.contains("status=\"refused\"")),
             "missing refused sync_plan log: {logged}"
         );
         assert!(
-            logged.lines().any(|line| line
-                .contains("operation=\"sync_apply\"")
-                && line.contains("status=\"refused\"")),
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"sync_apply\"")
+                    && line.contains("status=\"refused\"")),
             "missing refused sync_apply log: {logged}"
         );
         assert!(logged.contains(&left.join("from-left.txt").display().to_string()));
@@ -4364,6 +4414,7 @@ profiles = [
 
     #[test]
     fn forged_transfer_requests_are_refused_in_read_only_mode_without_starting_workers() {
+        let _log_guard = lock_log_capture();
         let temp = tempfile::tempdir().expect("temp dir");
         let left = temp.path().join("left");
         let right = temp.path().join("right");
@@ -4386,10 +4437,7 @@ profiles = [
         tracing::subscriber::with_default(subscriber, || {
             app.set_read_only(true);
             run_pending_copy_to_other(&mut app, &router);
-            assert_eq!(
-                app.notice(),
-                Some("Read-only mode: copying is disabled.")
-            );
+            assert_eq!(app.notice(), Some("Read-only mode: copying is disabled."));
             assert_eq!(app.pending_transfer_count(), 0);
             assert!(!right.join("payload.txt").exists());
 

@@ -97,7 +97,9 @@ Archivy jsou zpracovávány v `crates/archive` (funkce 090–093, 095–096,
   (`general.read_only = true`) tyto zápisové akce odmítne ještě před
   spuštěním workeru srozumitelným oznámením; čtení archivu a test integrity
   zůstávají povolené. Chyby workeru i panelu nesou přesnou cestu. Úplné
-  vynucení read-only pro všechny zápisy aplikace patří do etapy 7 (198).
+  vynucení read-only pro všechny zápisy aplikace je hotové v E7-T06
+  (ADR-057) a varování stavového řádku upozorňuje, že externí shell mimo
+  aplikaci nelze omezit.
 
 ## Vzdálené systémy — FTP a FTPS
 
@@ -357,8 +359,38 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   s důvodem a data se nesimulují ani neztratí. Ověření integrity (E7-T04),
   jednosměrná synchronizace adresářů s plánem a dvoufázovým potvrzením
   mazání (E7-T05; obousměrná 191 není dostupná a plán s konfliktem se
-  odmítne) jsou hotové; log operací bez tajných údajů a úplné vynucení
-  read-only zbývají v E7-T06.
+  odmítne), log operací bez tajných údajů a úplné vynucení read-only (E7-T06,
+  ADR-057) jsou hotové.
+
+## Log operací, read-only režim a externí shell
+
+- **Log operací (197):** `rcommander_core::oplog` vede typované záznamy
+  `OperationLogEntry` (druh operace, stav, přesné cesty a detail) a
+  `OperationLog` s omezenou kapacitou; emitované záznamy jdou přes
+  `tracing::info!`. Záznam nemá pole pro obsah souborů ani přihlašovací
+  údaje. Detail prochází sanitizací: citlivé klíče (`pass`, `pwd`, `secret`,
+  `token`, `apikey`, `api_key`, `credential`, `authorization`, `cookie`,
+  `private_key`, `session`, `content`, `payload`, `body`, `data`), userinfo v
+  URL, `Authorization`/`Basic`/`Bearer`, řádky FTP `PASS` a bloky soukromých
+  klíčů se nahradí `<redacted>`. Log proto neobsahuje hesla, tokeny ani obsah
+  souborů; testy to ověřují na sanitizéru, emitovaném záznamu, kopírovacích a
+  archivních operacích, synchronizaci a přenosech.
+- **Vynucení read-only (198):** Konfigurace `general.read_only = true`
+  (nebo `ShellOptions::read_only`) nastaví režim při startu. Backendová
+  vrstva obalí oba panely i nově připojené profily `ReadOnlyBackend`, který
+  deleguje čtení a schopnosti a každý zápis odmítne typovanou chybou
+  `CoreError::ReadOnly`; UI navíc odmítá zápisové akce a dialogy a event loop
+  znovu kontroluje i podstrčené/staré požadavky. Read-only blokuje vytvoření
+  souboru/adresáře, přejmenování, dávkové přejmenování a Undo, kopii, přesun,
+  kopii do druhého panelu, trvalé mazání, symbolické/pevné odkazy,
+  chmod/chown, archivní extrakci/tvorbu/přidání, plánování i provádění
+  synchronizace a přenosy; čtení, archivní test integrity a systémové
+  otevření přes GIO (`Enter`) zůstávají dostupné. Externí editor a spuštění
+  programu se odmítnou.
+- **Varování pro externí shell:** Aplikace nemůže omezit shell ani programy
+  spuštěné mimo ni. Stavový řádek proto v read-only režimu zobrazuje
+  `READ-ONLY · external shells unrestricted`; toto omezení je vědomé a není
+  vydáváno za sandbox operačního systému.
 
 ## Testy
 
@@ -388,3 +420,16 @@ přesun mezi backendy včetně selhání, přenos mezi dvěma profily a vykresle
 dialogu/označení panelu. `crates/app` ověřuje načtení `[connections]` bez
 citlivých údajů; testy nepoužívají reálné servery, klíčenku ani uživatelské
 adresáře.
+
+Read-only režim a log operací testují `crates/core/src/{readonly,oplog}.rs`
+bez terminálu a sítě: delegování čtení, odmítnutí každého zápisu, sanitizaci
+hesel/tokenů/URL userinfo/autorizačních hlaviček/FTP `PASS`/soukromých klíčů,
+omezený log a emitované typované záznamy bez tajných údajů a obsahu.
+`crates/tui` pokrývá read-only obal lokálního i připojeného backendu,
+průřez všech zápisových akcí bez vytvoření požadavku, zachycení logu bez
+hesel/obsahu, podstrčené požadavky v event loopu (editor/spuštění odmítnuty,
+GIO otevření povolené, vytvoření/přejmenování/dávkové přejmenování/Undo/
+kopie/přesun/mazání/odkazy/chmod/chown, archivy, synchronizace a přenosy),
+read-only archivní worker a varování stavového řádku; `tests/acceptance.rs`
+ověřuje read-only archivní scénář. Testy používají `tempfile` a izolované
+fake backendy, nikoli reálná uživatelská data.

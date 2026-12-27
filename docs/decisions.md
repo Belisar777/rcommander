@@ -2319,3 +2319,66 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   a potvrzovací fáze; rozšířené keymap/palette/example-config testy. Povinné
   kontroly prošly (`cargo test --workspace`: 948 testů, 0 selhalo,
   7 ignorovaných; release build bez varování).
+
+## ADR-057 — Log operací bez tajných údajů a vynucený read-only režim (E7-T06)
+
+- **Datum:** 2026-12-27
+- **Stav:** přijato
+- **Kontext:** E7-T06 (funkce 197, 198) vyžaduje strukturovaný log operací,
+  který nikdy neobsahuje hesla, tokeny ani obsah souborů, a režim pouze pro
+  čtení vynucený napříč lokálními i vzdálenými backendy, archivy, zápisovými
+  akcemi aplikace i UI. Externí shell nebo programy spuštěné mimo aplikaci
+  nelze z pozice procesu omezit, takže UI musí tento limit výslovně přiznat.
+- **Rozhodnutí:**
+  - `rcommander_core::oplog` zavádí typované `OperationKind`,
+    `OperationStatus` (`Succeeded`/`Failed`/`Refused`), `OperationLogEntry`
+    a `OperationLog` s omezenou kapacitou (256 záznamů). Záznam nese jen
+    druh operace, stav, přesné cesty a detail; nemá pole pro obsah souborů
+    ani přihlašovací údaje. `sanitize_operation_detail` před uložením/emisí
+    rediguje hodnoty citlivých klíčů (`password`, `pass`, `token`, `secret`,
+    `api_key`, ...), userinfo v URL, hlavičky `Authorization`/`Basic`/`Bearer`,
+    řádky FTP `PASS` a bloky soukromých klíčů na `<redacted>`; emitované
+    záznamy jdou přes `tracing::info!` se stejnými typovanými poli.
+  - `rcommander_core::readonly::ReadOnlyBackend` obaluje libovolný
+    `FileBackend`, deleguje čtení a schopnosti a každý zápis odmítne typovanou
+    chybou `CoreError::ReadOnly { operation }` ještě před voláním vnitřního
+    backendu. TUI `PanelBackends` obalí oba panely i nově připojené profily
+    při `set_read_only(true)` (původní `base_panels` zůstávají pro
+    `same_backend`); stav se nastavuje při startu z konfigurace a lze jej
+    přepnout pro testy.
+  - `App` odmítá zápisové akce a dialogy srozumitelným oznámením ještě před
+    vytvořením požadavku a event loop znovu kontroluje i podstrčené/staré
+    požadavky v `run_pending_*` (vytvoření souboru/adresáře, přejmenování,
+    dávkové přejmenování a Undo, kopie, přesun, kopie do druhého panelu,
+    mazání, symbolické/pevné odkazy, chmod/chown, archivní extrakce/tvorba/
+    přidání, plánování i provádění synchronizace, fronta přenosů i jednotlivý
+    přesun). Každé odmítnutí se zaloguje jako `Refused` s přesnými cestami.
+  - Archivní čtení a test integrity zůstávají v read-only režimu povolené;
+    zápisy do archivů se odmítnou před spuštěním workeru. `OpenKind::System`
+    (`gio open`) zůstává povolený, protože jen předává cestu systémové
+    asociaci; `OpenKind::Editor` a `OpenKind::Run` se odmítnou. Stavový řádek
+    zobrazuje varování `READ-ONLY · external shells unrestricted`, aby bylo
+    zřejmé, že aplikace nemůže omezit shell ani programy spuštěné mimo ni.
+  - `SPEC.md` se nemění; obousměrná synchronizace 191 zůstává nedostupná a
+    žádný nový crate ani závislost nebyla přidána (testovací
+    `tracing-subscriber` už byl v dev-závislostech TUI).
+- **Důsledky:** Read-only je vynucený ve dvou nezávislých vrstvách (backend
+  decorator a UI/event loop), takže opomenutý UI guard nepropíše data, a log
+  lze auditovat bez rizika úniku tajných údajů nebo obsahu souborů. Log je
+  záměrně jen typovaný výstup přes `tracing`; perzistentní auditní soubor
+  není součástí zadání. Omezení externích shellů mimo proces aplikace nelze
+  technicky vynutit a UI to poctivě oznamuje.
+- **Ověření:** `crates/core/src/oplog.rs` pokrývá sanitizaci hesel/tokenů,
+  URL userinfo, autorizačních hlaviček, FTP `PASS` a soukromých klíčů,
+  omezený kruhový log a emitované typované záznamy bez tajných údajů či
+  obsahu; `crates/core/src/readonly.rs` ověřuje delegované čtení a odmítnutí
+  každého zápisu. `crates/tui/src/remote.rs` ověřuje read-only obal pro
+  lokální i připojený backend; `crates/tui/src/app.rs` obsahuje průřez
+  všech zápisových akcí a zachycení logu bez hesel/obsahu; `lib.rs` testuje
+  podstrčené požadavky (editor/spuštění odmítnuty, systémové otevření
+  povolené, všechny typy zápisů, archivy, synchronizace a přenosy včetně
+  logu `Refused`); `archive_worker.rs` ověřuje read-only archivní zápisy,
+  povolený test integrity a log bez obsahu; `ui.rs` ověřuje varování a
+  oznámení na stavovém řádku; `tests/acceptance.rs` ověřuje read-only
+  archivní zápisy. Povinné kontroly prošly (`cargo test --workspace`:
+  966 testů, 0 selhalo, 7 ignorovaných; release build bez varování).
