@@ -1310,7 +1310,7 @@ pro volitelné `#[ignore]` testy, nikoli nehotový úkol.
   dialogu a označení panelu) a 1 app integrační test načtení profilů bez
   citlivých údajů. ADR-051.
 
-## Etapa 7 — Fronty a synchronizace (IN_PROGRESS)
+## Etapa 7 — Fronty a synchronizace (DONE)
 
 Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 §3.9, §3.10 a §8). Funkce 191 (obousměrná synchronizace) je
@@ -1489,7 +1489,17 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
     read-only režim;
   - dokumentace popíše stavy fronty, sync plán a read-only hranice;
   - povinné kontroly projdou.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-27). `crates/tui/tests/acceptance.rs` přidává
+  `scenario_9_sync_reviews_plan_and_requires_explicit_delete_confirmation`
+  (plán → dialog → první `Enter` jen otevře potvrzení trvalého mazání →
+  `Cancel` beze změny → druhé potvrzení → worker) a
+  `interrupted_transfer_preserves_target_and_keeps_ui_responsive_with_queued_transfer`
+  (blokovaný přenos, čekající položka ve frontě, responzivní paleta,
+  zrušení se zachováním původního cíle a zdroje, úklid dočasných dat a
+  dokončení čekajícího přenosu). Dokumentace `README.md`,
+  `docs/{architecture,security,decisions}.md` popisuje scénář 9, frontu,
+  sync plán, read-only hranice a známá omezení; `ADR-058`. Povinné
+  kontroly a release build prošly (968 testů, 0 selhalo, 7 ignorovaných).
 
 ## Etapa 8 — Linux integrace (TODO)
 

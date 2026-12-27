@@ -2382,3 +2382,50 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   oznámení na stavovém řádku; `tests/acceptance.rs` ověřuje read-only
   archivní zápisy. Povinné kontroly prošly (`cargo test --workspace`:
   966 testů, 0 selhalo, 7 ignorovaných; release build bez varování).
+
+## ADR-058 — Akceptační ověření scénáře 9 a přerušení přenosu ve frontě (E7-T07)
+
+- **Datum:** 2026-12-27
+- **Stav:** přijato
+- **Kontext:** E7-T07 (funkce 047, 125–126, 184–190, 197–198) vyžaduje
+  ověřit scénář 9 `SPEC.md` §7 (jednosměrná synchronizace nejprve zobrazí
+  plán a nikdy bez výslovného potvrzení nemaže cíl), přerušení přenosu bez
+  poškození cíle a responzivitu UI při čekající frontě a popsat limity.
+  Dílčí jednotkové testy fronty, přenosů, integrity, synchronizace, logu
+  a read-only režimu již existovaly z E7-T01 až E7-T06; chyběla jim společná
+  akceptační cesta přes veřejné API TUI a aplikace.
+- **Rozhodnutí:**
+  - Do `crates/tui/tests/acceptance.rs` přidat dva integrační testy
+    používající jen `tempfile` a veřejné rozhraní:
+    `scenario_9_sync_reviews_plan_and_requires_explicit_delete_confirmation`
+    a `interrupted_transfer_preserves_target_and_keeps_ui_responsive_with_queued_transfer`.
+  - Scénář 9 projde `Action::SynchronizeDirectories` → plánovací worker →
+    `SyncDialogPhase::Review` s přesnými cíli mazání; první `Enter` pouze
+    otevře `ConfirmDelete` a nic nezmění, `Cancel` nechá oba adresáře beze
+    změny, druhé potvrzení vytvoří `SyncApplyRequest` s
+    `confirm_deletions = true` a worker provede kopii/aktualizaci/mazání
+    přes ověřený staging, zatímco zdroj zůstane nedotčený.
+  - Test přerušení použije testovací obal lokálního backendu se závorou ve
+    čtení zdroje a `TransferQueue::with_concurrency(1)`: první přenos je
+    `Running`, druhý `Queued`, event loop mezitím otevře a zruší paletu
+    (responzivita), `CancelTransfer` zruší aktivní přenos, původní cílový
+    soubor i zdroj zůstanou beze změny, dočasná data se uklidí a čekající
+    přenos se dokončí.
+  - Zdokumentovat scénář 9, frontu a její stavy, sync plán, read-only
+    hranice a známá omezení v `README.md`, `docs/architecture.md`,
+    `docs/security.md`, `TASKS.md` a `PROGRESS.md`; `SPEC.md` ani produkční
+    kód se nemění, protože testy neodhalily vadu. Obousměrná synchronizace
+    191 zůstává nedostupná, funkce 178/179 zakázané.
+- **Důsledky:** Akceptační kritéria etapy 7 jsou ověřená end-to-end bez
+  reálných uživatelských dat a síťových služeb. Test záměrně ověřuje
+  dvoufázové potvrzení (první `Enter` a `Cancel` nesmí zapsat) a izolaci
+  zrušeného přenosu od původního cíle i od čekající položky ve frontě.
+  Omezení (pouze lokální panely, `resume = false`, průběh po fázích,
+  read-only mimo proces aplikace, `#[ignore]` live testy) zůstávají
+  popsaná a nejsou vydávána za hotové funkce.
+- **Ověření:** `cargo test -p rcommander-tui --test acceptance` (8 testů)
+  a následně povinné kontroly `cargo fmt --all -- --check`,
+  `cargo check --workspace --all-targets`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (968 testů, 0 selhalo, 7 ignorovaných)
+  a `cargo build --release`.

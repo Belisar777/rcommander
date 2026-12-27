@@ -1,15 +1,23 @@
-//! End-to-end acceptance scenarios for stage 4 TUI state and workers.
+//! End-to-end acceptance scenarios for the TUI state and background workers.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::TryRecvError;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use ratatui::layout::Rect;
 use rcommander_config::{Action, Config, SavedFilterMode};
+use rcommander_core::{Capabilities, FileBackend, FileEntry, OperationOutcome, QueueEvent};
+use rcommander_fs_local::LocalBackend;
+use rcommander_fs_remote::TransferOptions;
 use rcommander_search::{ExternalTools, SearchOptions, SearchQuery, spawn_directory_sizes};
 use rcommander_tui::{
-    App, PanelEntry, PanelId, SearchDialog, SearchInput, SearchMode, SearchOutcome, SearchRequest,
-    ShellOptions, VirtualPanelInput, execute_search, spawn_search,
+    App, FilterInput, PanelEntry, PanelId, SearchDialog, SearchInput, SearchMode, SearchOutcome,
+    SearchRequest, ShellOptions, SyncDialogPhase, TransferOutcome, TransferQueue, TransferTask,
+    VirtualPanelInput, build_sync_plan, execute_search, spawn_search, spawn_sync_apply,
+    spawn_sync_plan,
 };
 use tempfile::TempDir;
 
@@ -426,4 +434,455 @@ fn read_only_mode_blocks_archive_writes_with_clear_errors() {
         app.notice()
             .is_some_and(|notice| notice.contains("Archive OK"))
     );
+}
+
+#[test]
+fn scenario_9_sync_reviews_plan_and_requires_explicit_delete_confirmation() {
+    let temp = TempDir::new().expect("tempdir");
+    let left = temp.path().join("left");
+    let right = temp.path().join("right");
+    fs::create_dir(&left).expect("left");
+    fs::create_dir(&right).expect("right");
+    fs::write(left.join("new.txt"), b"new content").expect("new source");
+    fs::write(left.join("changed.txt"), b"fresh content").expect("changed source");
+    fs::write(right.join("changed.txt"), b"old content").expect("changed target");
+    fs::write(right.join("extra.txt"), b"keep until confirmed").expect("delete target");
+
+    let mut app = App::new();
+    app.panel_mut(PanelId::Left).visit_directory(&left);
+    app.panel_mut(PanelId::Right).visit_directory(&right);
+    let _ = app.take_listing_requests();
+    app.set_viewport(Rect::new(0, 0, 120, 30));
+
+    app.handle_action(Action::SynchronizeDirectories);
+    let request = app.take_sync_plan_request().expect("sync plan request");
+    let receiver = spawn_sync_plan(request).expect("plan worker");
+    let plan = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("plan result")
+        .expect("plan");
+    assert!(plan.is_applicable());
+    assert_eq!(plan.delete_count(), 1);
+    app.apply_sync_plan_result(Ok(plan));
+
+    let dialog = app.sync_dialog().expect("review dialog");
+    assert_eq!(dialog.phase(), SyncDialogPhase::Review);
+    assert_eq!(dialog.deletion_targets(), vec![right.join("extra.txt")]);
+    assert_eq!(
+        fs::read(right.join("changed.txt")).expect("old target"),
+        b"old content"
+    );
+    assert_eq!(
+        fs::read(right.join("extra.txt")).expect("delete candidate"),
+        b"keep until confirmed"
+    );
+    assert!(!right.join("new.txt").exists());
+
+    // The first Enter only opens the separate permanent-deletion confirmation.
+    app.handle_sync_input(FilterInput::Confirm);
+    assert_eq!(
+        app.sync_dialog().expect("confirmation").phase(),
+        SyncDialogPhase::ConfirmDelete
+    );
+    assert!(app.take_sync_apply_request().is_none());
+    assert_eq!(
+        fs::read(right.join("changed.txt")).expect("old target"),
+        b"old content"
+    );
+    assert_eq!(
+        fs::read(right.join("extra.txt")).expect("delete candidate"),
+        b"keep until confirmed"
+    );
+    assert!(!right.join("new.txt").exists());
+
+    // Cancelling the confirmation changes neither directory.
+    app.handle_sync_input(FilterInput::Cancel);
+    assert!(!app.sync_dialog_open());
+    assert!(app.take_sync_apply_request().is_none());
+    assert!(
+        app.notice()
+            .is_some_and(|notice| notice.contains("no changes were made")),
+        "notice: {:?}",
+        app.notice()
+    );
+    assert_eq!(
+        fs::read(right.join("changed.txt")).expect("old target"),
+        b"old content"
+    );
+    assert_eq!(
+        fs::read(right.join("extra.txt")).expect("delete candidate"),
+        b"keep until confirmed"
+    );
+
+    // Review again, confirm both steps and execute on the background worker.
+    app.handle_action(Action::SynchronizeDirectories);
+    let plan = build_sync_plan(&app.take_sync_plan_request().expect("second plan request"))
+        .expect("second plan");
+    app.apply_sync_plan_result(Ok(plan));
+    app.handle_sync_input(FilterInput::Confirm);
+    app.handle_sync_input(FilterInput::Confirm);
+    let apply = app.take_sync_apply_request().expect("confirmed apply");
+    assert!(apply.confirm_deletions);
+    assert_eq!(apply.backend_panel, PanelId::Left);
+    let backend: Arc<dyn FileBackend> = Arc::new(LocalBackend::new());
+    let receiver =
+        spawn_sync_apply(backend, apply.plan, apply.confirm_deletions).expect("sync apply worker");
+    let outcome = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("sync outcome");
+    assert!(outcome.is_completed(), "{outcome:?}");
+    app.apply_sync_outcome(outcome);
+
+    assert!(
+        app.notice()
+            .is_some_and(|notice| notice.contains("Synchronization complete")),
+        "notice: {:?}",
+        app.notice()
+    );
+    assert_eq!(
+        fs::read(right.join("new.txt")).expect("copied target"),
+        b"new content"
+    );
+    assert_eq!(
+        fs::read(right.join("changed.txt")).expect("updated target"),
+        b"fresh content"
+    );
+    assert!(!right.join("extra.txt").exists());
+    assert_eq!(
+        fs::read(left.join("new.txt")).expect("source kept"),
+        b"new content"
+    );
+    assert_eq!(
+        fs::read(left.join("changed.txt")).expect("source kept"),
+        b"fresh content"
+    );
+    assert!(!left.join("extra.txt").exists());
+}
+
+#[derive(Clone, Debug)]
+struct TransferGate {
+    entered: Arc<(Mutex<bool>, Condvar)>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl TransferGate {
+    fn new() -> Self {
+        Self {
+            entered: Arc::new((Mutex::new(false), Condvar::new())),
+            release: Arc::new((Mutex::new(false), Condvar::new())),
+        }
+    }
+
+    fn wait_until_entered(&self) -> bool {
+        let (lock, condvar) = &*self.entered;
+        let entered = lock.lock().expect("entered lock");
+        let (entered, _) = condvar
+            .wait_timeout_while(entered, Duration::from_secs(5), |entered| !*entered)
+            .expect("entered wait");
+        *entered
+    }
+
+    fn release(&self) {
+        let (lock, condvar) = &*self.release;
+        *lock.lock().expect("release lock") = true;
+        condvar.notify_all();
+    }
+
+    fn block(&self) {
+        {
+            let (lock, condvar) = &*self.entered;
+            *lock.lock().expect("entered lock") = true;
+            condvar.notify_all();
+        }
+        {
+            let (lock, condvar) = &*self.release;
+            let mut released = lock.lock().expect("release lock");
+            while !*released {
+                released = condvar.wait(released).expect("release wait");
+            }
+        }
+    }
+}
+
+struct GatedBackend {
+    inner: LocalBackend,
+    gate: TransferGate,
+}
+
+impl std::fmt::Debug for GatedBackend {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GatedBackend")
+            .finish_non_exhaustive()
+    }
+}
+
+impl FileBackend for GatedBackend {
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    fn list(&self, directory: &Path) -> rcommander_core::Result<Vec<FileEntry>> {
+        self.inner.list(directory)
+    }
+
+    fn stat(&self, path: &Path) -> rcommander_core::Result<FileEntry> {
+        self.inner.stat(path)
+    }
+
+    fn create_dir(&self, parent: &Path, name: &OsStr) -> rcommander_core::Result<PathBuf> {
+        self.inner.create_dir(parent, name)
+    }
+
+    fn create_file(&self, parent: &Path, name: &OsStr) -> rcommander_core::Result<PathBuf> {
+        self.inner.create_file(parent, name)
+    }
+
+    fn read_file(&self, path: &Path) -> rcommander_core::Result<Vec<u8>> {
+        self.gate.block();
+        self.inner.read_file(path)
+    }
+
+    fn write_file(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+        content: &[u8],
+        replace: bool,
+    ) -> rcommander_core::Result<PathBuf> {
+        self.inner.write_file(parent, name, content, replace)
+    }
+
+    fn rename(
+        &self,
+        source: &Path,
+        new_name: &OsStr,
+        replace: bool,
+    ) -> rcommander_core::Result<PathBuf> {
+        self.inner.rename(source, new_name, replace)
+    }
+
+    fn copy(
+        &self,
+        source: &Path,
+        parent: &Path,
+        name: &OsStr,
+        replace: bool,
+    ) -> rcommander_core::Result<PathBuf> {
+        self.inner.copy(source, parent, name, replace)
+    }
+
+    fn move_entry(
+        &self,
+        source: &Path,
+        parent: &Path,
+        name: &OsStr,
+        replace: bool,
+    ) -> rcommander_core::Result<PathBuf> {
+        self.inner.move_entry(source, parent, name, replace)
+    }
+
+    fn remove_entry(&self, path: &Path, recursive: bool) -> rcommander_core::Result<()> {
+        self.inner.remove_entry(path, recursive)
+    }
+
+    fn create_symlink(
+        &self,
+        target: &Path,
+        parent: &Path,
+        name: &OsStr,
+        allow_dangling: bool,
+    ) -> rcommander_core::Result<PathBuf> {
+        self.inner
+            .create_symlink(target, parent, name, allow_dangling)
+    }
+
+    fn create_hardlink(
+        &self,
+        source: &Path,
+        parent: &Path,
+        name: &OsStr,
+    ) -> rcommander_core::Result<PathBuf> {
+        self.inner.create_hardlink(source, parent, name)
+    }
+
+    fn chmod(&self, path: &Path, mode: u32) -> rcommander_core::Result<()> {
+        self.inner.chmod(path, mode)
+    }
+
+    fn chown(&self, path: &Path, uid: u32, gid: u32) -> rcommander_core::Result<()> {
+        self.inner.chown(path, uid, gid)
+    }
+}
+
+#[test]
+fn interrupted_transfer_preserves_target_and_keeps_ui_responsive_with_queued_transfer() {
+    let temp = TempDir::new().expect("tempdir");
+    let source_dir = temp.path().join("source");
+    let destination_dir = temp.path().join("destination");
+    fs::create_dir(&source_dir).expect("source dir");
+    fs::create_dir(&destination_dir).expect("destination dir");
+    let first_source = source_dir.join("first.bin");
+    let second_source = source_dir.join("second.bin");
+    fs::write(&first_source, b"replacement bytes").expect("first source");
+    fs::write(&second_source, b"queued bytes").expect("second source");
+    let previous_target = destination_dir.join("first.bin");
+    fs::write(&previous_target, b"previous target").expect("previous target");
+
+    let gate = TransferGate::new();
+    let gated: Arc<dyn FileBackend> = Arc::new(GatedBackend {
+        inner: LocalBackend::new(),
+        gate: gate.clone(),
+    });
+    let queue = TransferQueue::with_concurrency(1).expect("transfer queue");
+    let mut app = App::new();
+    app.set_viewport(Rect::new(0, 0, 100, 30));
+    app.request_transfer(TransferTask {
+        label: "blocked transfer".to_owned(),
+        source_backend: Arc::clone(&gated),
+        source: first_source.clone(),
+        destination_backend: Arc::new(LocalBackend::new()),
+        destination_parent: destination_dir.clone(),
+        name: OsString::from("first.bin"),
+        options: TransferOptions::copy().with_replace(true),
+    });
+    app.request_transfer(TransferTask {
+        label: "queued transfer".to_owned(),
+        source_backend: Arc::new(LocalBackend::new()),
+        source: second_source.clone(),
+        destination_backend: Arc::new(LocalBackend::new()),
+        destination_parent: destination_dir.clone(),
+        name: OsString::from("second.bin"),
+        options: TransferOptions::copy(),
+    });
+    let first_id = queue
+        .submit(app.take_transfer_task().expect("first task"))
+        .expect("submit first");
+    let second_id = queue
+        .submit(app.take_transfer_task().expect("second task"))
+        .expect("submit second");
+    assert_eq!(app.pending_transfer_count(), 0);
+    if !gate.wait_until_entered() {
+        gate.release();
+        panic!("the first transfer never reached the gated source read");
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        while let Ok(event) = queue.try_recv() {
+            app.apply_transfer_queue_event(event);
+        }
+        if app.running_transfer_count() == 1 && app.queued_transfer_count() == 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "queue did not report one running and one queued transfer"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.active_transfer_id(), Some(first_id));
+    let labels: Vec<String> = app
+        .queue_items()
+        .map(|item| format!("{}:{:?}", item.label(), item.state()))
+        .collect();
+    assert!(
+        labels.iter().any(|item| item == "blocked transfer:Running"),
+        "queue: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|item| item == "queued transfer:Queued"),
+        "queue: {labels:?}"
+    );
+
+    // The terminal event loop can still open and cancel a dialog while the
+    // first transfer is blocked in source I/O.
+    app.handle_action(Action::CommandPalette);
+    assert!(app.palette_open());
+    app.handle_action(Action::Cancel);
+    assert!(!app.palette_open());
+
+    app.handle_action(Action::CancelTransfer);
+    assert!(
+        app.notice()
+            .is_some_and(|notice| notice.contains("Cancelling transfer")),
+        "notice: {:?}",
+        app.notice()
+    );
+    assert!(app.take_transfer_cancel_request());
+    let active = app.active_transfer_id().expect("active transfer id");
+    assert_eq!(active, first_id);
+    assert!(queue.cancel(active));
+    gate.release();
+
+    let mut first_cancelled = false;
+    let mut second_completed = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(first_cancelled && second_completed) {
+        match queue.try_recv() {
+            Ok(event) => {
+                match &event {
+                    QueueEvent::Finished { id, outcome } if *id == first_id => {
+                        assert!(
+                            matches!(outcome, OperationOutcome::Cancelled),
+                            "first outcome: {outcome:?}"
+                        );
+                        first_cancelled = true;
+                    }
+                    QueueEvent::Finished { id, outcome } if *id == second_id => {
+                        assert!(
+                            matches!(outcome, OperationOutcome::Completed(_)),
+                            "second outcome: {outcome:?}"
+                        );
+                        second_completed = true;
+                    }
+                    _ => {}
+                }
+                app.apply_transfer_queue_event(event);
+            }
+            Err(TryRecvError::Empty) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "cancelled and queued transfers did not finish in time"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryRecvError::Disconnected) => panic!("transfer queue disconnected"),
+        }
+    }
+
+    assert_eq!(
+        fs::read(&previous_target).expect("previous target"),
+        b"previous target"
+    );
+    assert_eq!(
+        fs::read(&first_source).expect("first source kept"),
+        b"replacement bytes"
+    );
+    assert_eq!(
+        fs::read(destination_dir.join("second.bin")).expect("queued copy"),
+        b"queued bytes"
+    );
+    assert_eq!(
+        fs::read(&second_source).expect("second source kept"),
+        b"queued bytes"
+    );
+    let mut names: Vec<String> = fs::read_dir(&destination_dir)
+        .expect("destination listing")
+        .map(|entry| {
+            entry
+                .expect("destination entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["first.bin".to_owned(), "second.bin".to_owned()]);
+    assert_eq!(app.running_transfer_count(), 0);
+    assert_eq!(app.queued_transfer_count(), 0);
+    assert!(matches!(
+        app.transfer().and_then(|display| display.outcome()),
+        Some(TransferOutcome::Completed(_))
+    ));
 }

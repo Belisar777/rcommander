@@ -515,6 +515,8 @@ ADR-016…ADR-021.
 - Akceptační scénáře ze `SPEC.md` §7 se promítají do regresních testů etap;
   scénář 6 je offline pokrytý loopback FTP/FTPS testy, fake-seam SMB testy,
   SFTP host-key/profilovými testy a testy zrušení přenosu se zachováním cíle.
+  Scénář 9 a přerušení přenosu ve frontě ověřují integrační testy v
+  `crates/tui/tests/acceptance.rs`.
 
 ## Co etapa 0 neobsahuje
 
@@ -617,3 +619,35 @@ předstírat hotové funkce.
 - Fixtures a bezpečnostní scénáře jsou v `tests/fixtures/archives/`
   (README popisuje obsah, determinismus a regeneraci); testy pokrývají
   `../../escape`, absolutní cesty a escapující symlinky pro všechny formáty.
+
+## Etapa 7 — fronty, synchronizace a read-only: akceptace a limity
+
+- **Scénář 9 (`SPEC.md` §7):** `scenario_9_sync_reviews_plan_and_requires_explicit_delete_confirmation`
+  v `crates/tui/tests/acceptance.rs` projde dva lokální adresáře přes akci
+  `SynchronizeDirectories`, plánovací worker, dialog s revizí a druhý krok
+  potvrzení trvalého mazání. První `Enter` jen otevře potvrzení a nic
+  nezmění; `Esc`/`Cancel` ponechá oba adresáře beze změny. Po druhém potvrzení
+  worker provede kopii, aktualizaci a smazání přes ověřený staging a zdroj
+  zůstane nedotčený.
+- **Přerušení přenosu a responzivita:** `interrupted_transfer_preserves_target_and_keeps_ui_responsive_with_queued_transfer`
+  používá v testu blokovaný lokální backend s limitem souběžnosti 1. První
+  přenos se zastaví ve čtení zdroje, druhý zůstane ve stavu `Queued`, UI
+  mezitím otevře a zruší paletu. `CancelTransfer` zruší aktivní běžící
+  operaci, původní cílový soubor i zdroj zůstanou beze změny, dočasná data
+  se uklidí a čekající přenos se poté dokončí.
+- **Regresní pokrytí:** `core::queue` ověřuje typované přechody, pořadí,
+  chybový stav, zrušení, pauzu/resume a omezený souběh; TUI testy ověřují
+  frontu přenosů, pauzu/resume na checkpointu, izolaci chyby a responzivitu
+  během blokovaného I/O; `fs-local` ověřuje interní integritu kopie včetně
+  poškození stejné velikosti; `search::compare` a TUI testují sync plán,
+  konflikty, symlinky a dvoufázové potvrzení; `core::oplog` a TUI ověřují
+  sanitizaci logu a vynucení read-only v backendu, UI i event loopu.
+- **Známá omezení:** synchronizace je dostupná jen pro dva různé lokální
+  panely (vzdálené panely se odmítnou) a obousměrná synchronizace 191 není
+  dostupná; skutečný backendový resume vestavěné backendy nepodporují
+  (`Capabilities::resume = false`, obnovení přerušeného přenosu vrátí
+  `Unsupported` bez změny dat); průběh přenosu je po fázích a dokončených
+  souborech, ne po bajtových blocích; read-only nelze vynutit pro externí
+  shell mimo aplikaci a UI to varováním přiznává; volitelné live
+  SFTP/SMB/keyring testy zůstávají `#[ignore]`, protože v prostředí chybí
+  izolované služby.

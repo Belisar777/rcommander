@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 6 DONE (výhrady v etapě 2), etapa 7 IN_PROGRESS
+## Stav: etapa 7 DONE (výhrady v etapě 2), etapa 8 TODO
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -107,7 +107,7 @@ spuštění/náhled/hledání/archivy a operace respektují `Capabilities` backe
 připravené a dokumentované, ale v prostředí bez `sshd`/`smbd`/izolované
 Secret Service neběžely (viz `docs/security.md`); offline části scénáře 6
 (FTP/FTPS loopback, SFTP validace/known_hosts, SMB fake seam) a TUI testy
-připojení a přenosů prošly. Etapa 7 je rozpracovaná: E7-T01 přinesla
+připojení a přenosů prošly. Etapa 7 je **DONE** (2026-12-27): E7-T01 přinesla
 frontu operací s typovanými stavy (`Queued -> Running -> Completed/Failed/
 Cancelled`, `Paused -> Running`), kooperativní pauzou a zrušením a napojením
 přenosů v TUI na frontu mimo render smyčku (ADR-052). E7-T02 přidal
@@ -122,12 +122,16 @@ potvrzením trvalého mazání a prováděním na pozadí přes ověřený stagi
 (ADR-056); obousměrná synchronizace 191 není dostupná. E7-T06 přidal
 typovaný log operací se sanitizací tajných údajů a obsahu souborů a vynucený
 read-only režim napříč backendy, archivy, akcemi aplikace i UI včetně
-varování, že externí shell mimo aplikaci nelze omezit (ADR-057).
+varování, že externí shell mimo aplikaci nelze omezit (ADR-057). E7-T07
+ověřil scénář 9 (plán → dvoufázové potvrzení trvalého mazání → provedení na
+pozadí), přerušení přenosu ve frontě se zachováním původního cíle a
+responzivitu UI během blokovaného I/O; dokumentace popisuje stavy fronty,
+synchronizační plán, read-only hranice a známá omezení (ADR-058).
 
-Co zatím **není** implementované: dokončení etapy 7 (akceptační scénáře a
-dokumentace E7-T07), Linux integrace (etapa 8),
+Co zatím **není** implementované: Linux integrace (etapa 8),
 stabilizace (etapa 9), ukládání změn z konfiguračního dialogu a uložených
-filtrů do souboru. Dále nejsou dokončeny E2-T11 (kopírování do
+filtrů do souboru. Etapa 8 se nezačíná bez dalšího schválení uživatele. Dále
+nejsou dokončeny E2-T11 (kopírování do
 schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip` a chyba se tiše
 ignoruje) a E2-T12 (Undo běžného přejmenování/kopie: `Action::Undo`
 obsluhuje jen dávku hromadného přejmenování; `Journal::undo` je pro běžné
@@ -146,8 +150,8 @@ Co v projektu existuje:
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
   030, 032–036, 041–044, 046, 049, 051–057, 059–065, 070–075, 080–089,
   140–142, 145, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
-  105–107, 108–110, 113, 120–124, 125–126, 128–129, 184–190, 197–198;
-  schránka 037, 038, 040 je
+  105–107, 108–110, 113, 120–124, 125–126, 128–129, 184–190, 197–198,
+  047; schránka 037, 038, 040 je
   jen částečná — 039 je zakázaná) s testy vykreslení přes `TestBackend`
   a korektním obnovením terminálu; součástí je dialog vzdálených profilů,
   asynchronní připojení backendu, přenosy na pozadí s průběhem/zrušením
@@ -174,7 +178,10 @@ Co v projektu existuje:
   uživatelská pauza/resume (125, 126, 185, 186) v E7-T02, limit souběžnosti
   (187) v E7-T03, ověření integrity (188) v E7-T04 a jednosměrná
   synchronizace adresářů (047, 189, 190) v E7-T05; skutečný backendový
-  resume zůstává `false` (vrátí `Unsupported` bez změny dat);
+  resume zůstává `false` (vrátí `Unsupported` bez změny dat); log operací
+  bez tajných údajů a vynucený read-only režim s varováním pro externí shell
+  přinesl E7-T06 a akceptační scénář 9, přerušení přenosu a responzivitu
+  fronty ověřil E7-T07 (ADR-057, ADR-058);
 - minimální CLI s logováním do stderr přes `tracing` (`RUST_LOG`);
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
@@ -210,13 +217,15 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny výchozí testy v etapách 0–6 běží offline a nepoužívají skutečné
+Všechny výchozí testy v etapách 0–7 běží offline a nepoužívají skutečné
 uživatelské adresáře; mutující testy pracují v `tempfile` adresáři. Výjimkou
 jsou volitelné síťové integrační testy FTP/FTPS, SFTP (klíč i agent) a SMB
 a skutečný keyring roundtrip, které jsou ve výchozím stavu `#[ignore]`
 (celkem 7 ignorovaných: 2 FTP, 2 SFTP, 1 SMB a 2 klíčenka, z toho jeden je
 pomocný child test) a spouštějí se jen proti izolovanému lokálnímu serveru
 podle proměnných prostředí a příkazů popsaných v `docs/security.md`.
+Akceptační scénář 9 a přerušení přenosu ve frontě se zachováním cíle a
+responzivitou UI ověřují testy v `crates/tui/tests/acceptance.rs`.
 Offline protějšky používají vestavěný loopback FTP/FTPS server a fake-seam
 SMB/SFTP testy. Testy přesunu mezi souborovými systémy používají
 `/dev/shm` jen tehdy, je-li to samostatný souborový systém, jinak se

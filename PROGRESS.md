@@ -3,27 +3,27 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 7 — Fronty a synchronizace (dle `SPEC.md` kapitoly 8) —
-  **IN_PROGRESS** (2026-12-27). Uživatel schválil pokračování etapou 7
-  a dokončení rozpracované etapy; E7-T01 až E7-T06 jsou hotové a otestované,
-  E7-T07 zbývá. Etapa 6 je **DONE** včetně E6-T08. Volitelné live
-  SFTP/SMB/keyring testy v tomto prostředí neběžely kvůli chybějícím
-  serverům/klíčence (`#[ignore]`).
-- **Poslední ověřený hotový úkol:** E7-T06 — Log operací a režim pouze pro
-  čtení (funkce 197, 198); předtím E7-T05 (synchronizace adresářů, funkce
-  047, 189, 190), E7-T04 (ověření integrity, funkce 188), E7-T03 (limit
-  souběžnosti, funkce 187), E7-T02 (pauza/resume, funkce 125, 126, 185,
-  186), E7-T01 (fronta operací a stavy, funkce 184), E6-T08 a E6-T01 až
-  E6-T07, etapa 5 a etapa 4.
+  **DONE** (2026-12-27). Uživatel schválil pokračování etapou 7; E7-T01 až
+  E7-T07 jsou hotové a otestované. Etapa 6 je **DONE** včetně E6-T08.
+  Etapa 8 je **TODO** a nezačíná se bez dalšího schválení uživatele.
+  Volitelné live SFTP/SMB/keyring testy v tomto prostředí neběžely kvůli
+  chybějícím serverům/klíčence (`#[ignore]`).
+- **Poslední ověřený hotový úkol:** E7-T07 — Akceptační scénáře,
+  dokumentace a regrese etapy 7 (funkce 047, 125–126, 184–190, 197–198);
+  předtím E7-T06 (log operací a režim pouze pro čtení, funkce 197, 198),
+  E7-T05 (synchronizace adresářů, funkce 047, 189, 190), E7-T04 (ověření
+  integrity, funkce 188), E7-T03 (limit souběžnosti, funkce 187), E7-T02
+  (pauza/resume, funkce 125, 126, 185, 186), E7-T01 (fronta operací a stavy,
+  funkce 184), E6-T08 a E6-T01 až E6-T07, etapa 5 a etapa 4.
 - **Rozpracovaný úkol:** žádný.
-- **Další úkoly:** E7-T07 — Akceptační scénáře, dokumentace a regrese etapy
-  7 (funkce 047, 125–126, 184–190, 197–198).
-- **Režim schvalování:** uživatel schválil etapu 7 a dokončení rozpracované
-  etapy; po dokončení E7-T07 se etapa 7 uzavře a etapa 8 se nezačíná bez
-  dalšího pokynu.
+- **Další úkoly:** Etapa 8 — Linux integrace (TODO) až po výslovném schválení
+  uživatele; etapa 8 se nezačíná automaticky.
+- **Režim schvalování:** uživatel schválil etapu 7; E7-T07 ji uzavřel.
+  Etapa 8 se nezačíná bez dalšího pokynu.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
   se skutečným stavem kódu; 2026-12-27 byly aktualizovány po dokončení
-  E7-T06 (`TASKS.md` E7-T06 `DONE`, `README.md`, `docs/architecture.md`,
-  `docs/security.md`, `docs/decisions.md` ADR-057 a `config.example.toml`).
+  E7-T07 (`TASKS.md` etapa 7 `DONE`, `README.md`, `docs/architecture.md`,
+  `docs/security.md`, `docs/decisions.md` ADR-058).
   `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt bez
   zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
@@ -374,7 +374,7 @@
   vykreslení dialogu a označení) + 1 app test načtení profilů bez citlivých
   údajů. ADR-051.
 
-### Etapa 7 — Fronty a synchronizace (IN_PROGRESS)
+### Etapa 7 — Fronty a synchronizace (DONE)
 
 - **E7-T01** — Model fronty operací a stavy (184): **DONE** (2026-12-24).
   `crates/core/src/queue.rs` zavádí `OperationId`, typované
@@ -457,7 +457,15 @@
   zachycení logu bez tajných údajů/obsahu, podstrčené požadavky všech typů,
   archivní worker, varování stavového řádku a acceptance scénář; celkem
   966 testů (7 ignorovaných). ADR-057.
-- **Zbývá:** E7-T07 (akceptační scénáře, dokumentace a regrese etapy 7).
+- **E7-T07** — Akceptační scénáře, dokumentace a regrese etapy 7 (047,
+  125–126, 184–190, 197–198): **DONE** (2026-12-27). `acceptance.rs` přidává
+  scénář 9 (plán → dialog → první `Enter` jen otevře potvrzení trvalého
+  mazání → `Cancel` nezmění data → druhé potvrzení → worker) a test
+  přerušení blokovaného přenosu s čekající položkou ve frontě, responzivní
+  paletou, zrušením se zachováním původního cíle a zdroje, úklidem
+  dočasných dat a dokončením čekajícího přenosu. Dokumentace popisuje
+  scénář 9, stavy fronty, sync plán, read-only hranice a známá omezení
+  (ADR-058); celkem 968 testů (7 ignorovaných).
 
 ### Etapy 8–9 (TODO)
 
@@ -466,9 +474,8 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný. Etapa 7 je `IN_PROGRESS`: E7-T01 až E7-T06
-  jsou hotové a otestované; dalším krokem je E7-T07 (akceptační scénáře,
-  dokumentace a regrese etapy 7).
+- Žádný úkol není rozpracovaný. Etapa 7 je **DONE**: E7-T01 až E7-T07 jsou
+  hotové a otestované; etapa 8 je `TODO` a čeká na schválení uživatele.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -478,14 +485,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-27, po dokončení E7-T06.
+bez `rustup`). Datum: 2026-12-27, po dokončení E7-T07.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 966 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `tui` 447 unit testů + 6 akceptačních, `core` 83 + 4 + 8; nově +18 testů E7-T06 (core oplog/readonly, TUI read-only obal, průřez akcí, log, podstrčené požadavky, archivní worker, stavový řádek a acceptance). |
+| `cargo test --workspace` | **Prošlo: 968 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `tui` 447 unit testů + 8 akceptačních (nově +2 testy E7-T07: scénář 9 a přerušení přenosu ve frontě), `core` 83 + 4 + 8; celkem +2 testy proti E7-T06 (966). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -545,10 +552,11 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   neběžely (FTP/FTPS část scénáře 6 je pokrytá offline loopback serverem;
   SFTP a SMB jen offline částmi). Postup a proměnné prostředí jsou
   v `docs/security.md`.
-- **Etapa 7:** `IN_PROGRESS` — E7-T01 (fronta operací), E7-T02
+- **Etapa 7 — DONE (2026-12-27):** E7-T01 (fronta operací), E7-T02
   (pauza/resume), E7-T03 (limit souběžnosti), E7-T04 (ověření integrity),
-  E7-T05 (synchronizace adresářů) a E7-T06 (log operací a read-only režim)
-  jsou hotové a otestované; E7-T07 zbývá.
+  E7-T05 (synchronizace adresářů), E7-T06 (log operací a read-only režim)
+  a E7-T07 (akceptační scénáře, dokumentace a regrese) jsou hotové
+  a otestované.
 - **Etapa 8–9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
@@ -662,6 +670,7 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 - E7-T01 až E7-T06 jsou **DONE** a povinné kontroly včetně release buildu
   prošly.
-- E7-T07 — Akceptační scénáře, dokumentace a regrese etapy 7 (047, 125–126,
-  184–190, 197–198): ověřit scénář 9, přerušení přenosu bez poškození cíle a
-  responzivitu při frontě, popsat limity a projít povinné kontroly.
+- E7-T07 je **DONE**: akceptační scénáře 9 a přerušení přenosu ve frontě
+  jsou v `crates/tui/tests/acceptance.rs`, dokumentace etapy 7 je uzavřená
+  a povinné kontroly včetně release buildu prošly. Stage 8 nezačínat bez
+  dalšího pokynu uživatele.

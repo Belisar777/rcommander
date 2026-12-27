@@ -392,6 +392,32 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   `READ-ONLY · external shells unrestricted`; toto omezení je vědomé a není
   vydáváno za sandbox operačního systému.
 
+## Akceptační scénáře a limity etapy 7
+
+- **Scénář 9 (`SPEC.md` §7):** `crates/tui/tests/acceptance.rs` ověřuje
+  cestu `SynchronizeDirectories` → plánovací worker → dialog → první
+  `Enter` pouze otevře potvrzení trvalého mazání → `Cancel` nechá oba
+  adresáře beze změny → druhé potvrzení → worker provede kopii, aktualizaci
+  a mazání. Bez výslovného potvrzení se cíl nemaže ani nemění.
+- **Přerušení přenosu a responzivita:** stejný soubor testů ověřuje
+  zrušení přenosu blokovaného ve čtení zdroje při souběžnosti 1. Druhý
+  přenos čeká ve frontě, UI zvládá otevřít a zrušit paletu, zrušený přenos
+  zachová původní cílový soubor i zdroj, uklidí dočasná data a čekající
+  přenos pak doběhne. Přenosy nepoužívají skutečná uživatelská data.
+- **Pokrytí:** fronta a stavy (`core::queue`), pauza/resume a souběh
+  (TUI `transfer_worker`), interní integrita (`fs_local::copy`), synchronizační
+  plán a dvoufázové potvrzení (`search::compare`, TUI `sync_dialog`/`sync_worker`),
+  sanitizace logu a read-only hranice (`core::oplog`/`readonly`, TUI
+  backend/UI/event loop) jsou pokryté offline testy. Podrobnosti jsou v
+  ADR-052 až ADR-058.
+- **Známá omezení:** synchronizace je jen mezi dvěma lokálními panely
+  různých adresářů, obousměrná synchronizace 191 není dostupná; skutečný
+  backendový resume je `false` (obnovení přerušeného přenosu vrátí
+  `Unsupported` bez změny dat); průběh je po fázích/souborech, ne po
+  bajtových blocích; read-only neomezuje shell spuštěný mimo aplikaci a UI
+  na to upozorňuje; volitelné live SFTP/SMB/keyring testy jsou `#[ignore]`
+  kvůli chybějícím izolovaným službám v prostředí.
+
 ## Testy
 
 `crates/app/src/launch.rs` testuje s falešnými skripty `gio` a editoru
@@ -431,5 +457,7 @@ hesel/obsahu, podstrčené požadavky v event loopu (editor/spuštění odmítnu
 GIO otevření povolené, vytvoření/přejmenování/dávkové přejmenování/Undo/
 kopie/přesun/mazání/odkazy/chmod/chown, archivy, synchronizace a přenosy),
 read-only archivní worker a varování stavového řádku; `tests/acceptance.rs`
-ověřuje read-only archivní scénář. Testy používají `tempfile` a izolované
+ověřuje kromě read-only archivního scénáře také scénář 9 se dvoufázovým
+potvrzením mazání a zrušení blokovaného přenosu ve frontě se zachováním
+původního cíle a responzivitou UI. Testy používají `tempfile` a izolované
 fake backendy, nikoli reálná uživatelská data.
