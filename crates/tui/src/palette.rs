@@ -7,13 +7,22 @@
 //! command items for the entry or panel under the pointer. The models are pure
 //! and tested without a terminal.
 
-use rcommander_config::{Action, Keymap};
+use rcommander_config::{Action, ContextMenuItem, CustomAction, Keymap, MenuContext};
+
+/// What a palette or context-menu item executes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// A built-in action routed through the application state.
+    Action(Action),
+    /// A user-configured external action identified by its stable id.
+    CustomAction(String),
+}
 
 /// One executable command shown in the palette or context menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandItem {
-    /// Action executed when the item is chosen.
-    pub action: Action,
+    /// Command executed when the item is chosen.
+    pub command: Command,
     /// Human-readable action name.
     pub label: String,
     /// Current shortcut from the keymap, if the action has one.
@@ -24,7 +33,7 @@ impl CommandItem {
     /// Builds an item from a keymap binding.
     fn from_binding(action: Action, shortcut: String) -> Self {
         Self {
-            action,
+            command: Command::Action(action),
             label: action.to_string(),
             shortcut,
         }
@@ -35,15 +44,53 @@ impl CommandItem {
         let chord = keymap.chord_for(action)?;
         Some(Self::from_binding(action, chord.to_string()))
     }
+
+    /// Builds an item for a configured custom action without a shortcut.
+    fn for_custom_action(action: &CustomAction) -> Self {
+        Self {
+            command: Command::CustomAction(action.id.clone()),
+            label: action.label.clone(),
+            shortcut: String::new(),
+        }
+    }
+
+    /// Built-in action of this item, if it is one.
+    #[must_use]
+    pub const fn action(&self) -> Option<Action> {
+        match &self.command {
+            Command::Action(action) => Some(*action),
+            Command::CustomAction(_) => None,
+        }
+    }
+
+    /// Custom action id of this item, if it is one.
+    #[must_use]
+    pub fn custom_action_id(&self) -> Option<&str> {
+        match &self.command {
+            Command::Action(_) => None,
+            Command::CustomAction(id) => Some(id),
+        }
+    }
+
+    /// Line shown in the palette or context menu.
+    #[must_use]
+    pub fn display_line(&self) -> String {
+        if self.shortcut.is_empty() {
+            self.label.clone()
+        } else {
+            format!("{}  {}", self.label, self.shortcut)
+        }
+    }
 }
 
-/// All actions present in the keymap, sorted by display name.
+/// All keymap actions and configured custom actions, sorted by display name.
 #[must_use]
-pub fn all_command_items(keymap: &Keymap) -> Vec<CommandItem> {
+pub fn all_command_items(keymap: &Keymap, custom_actions: &[CustomAction]) -> Vec<CommandItem> {
     let mut items: Vec<CommandItem> = keymap
         .bindings()
         .iter()
         .map(|binding| CommandItem::from_binding(binding.action, binding.chord.to_string()))
+        .chain(custom_actions.iter().map(CommandItem::for_custom_action))
         .collect();
 
     items.sort_by(|left, right| {
@@ -55,10 +102,42 @@ pub fn all_command_items(keymap: &Keymap) -> Vec<CommandItem> {
     items
 }
 
+/// Appends configured menu items matching `matches`, preserving order and
+/// avoiding duplicate action ids within one menu.
+fn append_custom_context_items(
+    items: &mut Vec<CommandItem>,
+    custom_actions: &[CustomAction],
+    context_menus: &[ContextMenuItem],
+    mut matches: impl FnMut(MenuContext) -> bool,
+) {
+    let mut seen: Vec<&str> = Vec::new();
+    for menu_item in context_menus {
+        if !matches(menu_item.context) || seen.contains(&menu_item.action.as_str()) {
+            continue;
+        }
+        let Some(action) = custom_actions
+            .iter()
+            .find(|action| action.id == menu_item.action)
+        else {
+            continue;
+        };
+        seen.push(menu_item.action.as_str());
+        items.push(CommandItem::for_custom_action(action));
+    }
+}
+
 /// Context menu items for the entry under the cursor.
+///
+/// Built-in actions come first and stay available; configured items bound to
+/// a matching context are appended in configuration order.
 #[must_use]
-pub fn entry_context_items(keymap: &Keymap) -> Vec<CommandItem> {
-    [
+pub fn entry_context_items(
+    keymap: &Keymap,
+    custom_actions: &[CustomAction],
+    context_menus: &[ContextMenuItem],
+    is_directory: bool,
+) -> Vec<CommandItem> {
+    let mut items: Vec<CommandItem> = [
         Action::Open,
         Action::ToggleSelection,
         Action::FileInfo,
@@ -69,13 +148,21 @@ pub fn entry_context_items(keymap: &Keymap) -> Vec<CommandItem> {
     ]
     .into_iter()
     .filter_map(|action| CommandItem::for_action(keymap, action))
-    .collect()
+    .collect();
+    append_custom_context_items(&mut items, custom_actions, context_menus, |context| {
+        context.applies_to_entry(is_directory)
+    });
+    items
 }
 
 /// Context menu items for a panel without an entry under the cursor.
 #[must_use]
-pub fn panel_context_items(keymap: &Keymap) -> Vec<CommandItem> {
-    [
+pub fn panel_context_items(
+    keymap: &Keymap,
+    custom_actions: &[CustomAction],
+    context_menus: &[ContextMenuItem],
+) -> Vec<CommandItem> {
+    let mut items: Vec<CommandItem> = [
         Action::QuickFilter,
         Action::CycleSort,
         Action::ToggleHidden,
@@ -83,7 +170,11 @@ pub fn panel_context_items(keymap: &Keymap) -> Vec<CommandItem> {
     ]
     .into_iter()
     .filter_map(|action| CommandItem::for_action(keymap, action))
-    .collect()
+    .collect();
+    append_custom_context_items(&mut items, custom_actions, context_menus, |context| {
+        context == MenuContext::Panel
+    });
+    items
 }
 
 /// Case-insensitive ordered subsequence score.
@@ -301,24 +392,25 @@ mod tests {
     #[test]
     fn all_keymap_actions_are_listed_with_shortcuts() {
         let keymap = keymap();
-        let items = all_command_items(&keymap);
+        let items = all_command_items(&keymap, &[]);
 
         assert_eq!(items.len(), keymap.bindings().len());
         let sort = items
             .iter()
-            .find(|item| item.action == Action::CycleSort)
+            .find(|item| item.action() == Some(Action::CycleSort))
             .expect("cycle sort is bound");
         assert_eq!(sort.label, "cycle sort");
         assert_eq!(sort.shortcut, "Alt+S");
+        assert_eq!(sort.display_line(), "cycle sort  Alt+S");
         let pause = items
             .iter()
-            .find(|item| item.action == Action::PauseTransfer)
+            .find(|item| item.action() == Some(Action::PauseTransfer))
             .expect("pause transfer is bound");
         assert_eq!(pause.label, "pause transfer");
         assert_eq!(pause.shortcut, "Alt+Shift+S");
         let resume = items
             .iter()
-            .find(|item| item.action == Action::ResumeTransfer)
+            .find(|item| item.action() == Some(Action::ResumeTransfer))
             .expect("resume transfer is bound");
         assert_eq!(resume.label, "resume transfer");
         assert_eq!(resume.shortcut, "Alt+Shift+R");
@@ -347,7 +439,7 @@ mod tests {
 
     #[test]
     fn filtering_and_editing_query_reset_the_selection() {
-        let mut palette = CommandPalette::new(all_command_items(&keymap()));
+        let mut palette = CommandPalette::new(all_command_items(&keymap(), &[]));
         palette.move_down();
         palette.move_down();
         assert_eq!(palette.cursor(), 2);
@@ -373,7 +465,7 @@ mod tests {
 
     #[test]
     fn navigation_clamps_to_filtered_results() {
-        let mut palette = CommandPalette::new(all_command_items(&keymap()));
+        let mut palette = CommandPalette::new(all_command_items(&keymap(), &[]));
 
         palette.move_up();
         assert_eq!(palette.cursor(), 0);
@@ -395,41 +487,142 @@ mod tests {
 
     #[test]
     fn selected_returns_the_filtered_command() {
-        let mut palette = CommandPalette::new(all_command_items(&keymap()));
+        let mut palette = CommandPalette::new(all_command_items(&keymap(), &[]));
         palette.push_char('s');
         palette.push_char('o');
         palette.push_char('r');
         palette.push_char('t');
 
         let selected = palette.selected().expect("sort action matches");
-        assert_eq!(selected.action, Action::CycleSort);
+        assert_eq!(selected.action(), Some(Action::CycleSort));
     }
 
     #[test]
     fn context_items_include_entry_actions_and_panel_actions() {
         let keymap = keymap();
-        let entry = entry_context_items(&keymap);
-        assert!(entry.iter().any(|item| item.action == Action::Open));
-        assert!(entry.iter().any(|item| item.action == Action::FileInfo));
+        let entry = entry_context_items(&keymap, &[], &[], false);
+        assert!(entry.iter().any(|item| item.action() == Some(Action::Open)));
         assert!(
             entry
                 .iter()
-                .any(|item| item.action == Action::ToggleSelection)
+                .any(|item| item.action() == Some(Action::FileInfo))
+        );
+        assert!(
+            entry
+                .iter()
+                .any(|item| item.action() == Some(Action::ToggleSelection))
         );
 
-        let panel = panel_context_items(&keymap);
-        assert!(!panel.iter().any(|item| item.action == Action::Open));
-        assert!(panel.iter().any(|item| item.action == Action::QuickFilter));
+        let panel = panel_context_items(&keymap, &[], &[]);
+        assert!(!panel.iter().any(|item| item.action() == Some(Action::Open)));
         assert!(
             panel
                 .iter()
-                .any(|item| item.action == Action::ShowFavorites)
+                .any(|item| item.action() == Some(Action::QuickFilter))
+        );
+        assert!(
+            panel
+                .iter()
+                .any(|item| item.action() == Some(Action::ShowFavorites))
+        );
+    }
+
+    #[test]
+    fn custom_actions_are_listed_and_bound_to_their_contexts() {
+        let keymap = keymap();
+        let actions = vec![
+            CustomAction {
+                id: "run-tool".to_owned(),
+                label: "Run selected tool".to_owned(),
+                program: "tool".to_owned(),
+                args: vec!["{path}".to_owned()],
+            },
+            CustomAction {
+                id: "dir-tool".to_owned(),
+                label: "Directory tool".to_owned(),
+                program: "dtool".to_owned(),
+                args: Vec::new(),
+            },
+        ];
+        let menus = vec![
+            ContextMenuItem {
+                action: "run-tool".to_owned(),
+                context: MenuContext::File,
+            },
+            ContextMenuItem {
+                action: "dir-tool".to_owned(),
+                context: MenuContext::Directory,
+            },
+            ContextMenuItem {
+                action: "run-tool".to_owned(),
+                context: MenuContext::Panel,
+            },
+        ];
+
+        let items = all_command_items(&keymap, &actions);
+        assert_eq!(items.len(), keymap.bindings().len() + actions.len());
+        let custom = items
+            .iter()
+            .find(|item| item.custom_action_id() == Some("run-tool"))
+            .expect("custom action is listed");
+        assert_eq!(custom.label, "Run selected tool");
+        assert_eq!(custom.shortcut, "");
+        assert_eq!(custom.display_line(), "Run selected tool");
+
+        let file_menu = entry_context_items(&keymap, &actions, &menus, false);
+        assert_eq!(
+            file_menu
+                .iter()
+                .filter(|item| item.action().is_some())
+                .count(),
+            7,
+            "default entry controls stay present"
+        );
+        assert!(
+            file_menu
+                .iter()
+                .any(|item| item.action() == Some(Action::Open))
+        );
+        assert_eq!(
+            file_menu
+                .iter()
+                .filter_map(CommandItem::custom_action_id)
+                .collect::<Vec<_>>(),
+            vec!["run-tool"]
+        );
+
+        let directory_menu = entry_context_items(&keymap, &actions, &menus, true);
+        assert_eq!(
+            directory_menu
+                .iter()
+                .filter_map(CommandItem::custom_action_id)
+                .collect::<Vec<_>>(),
+            vec!["dir-tool"]
+        );
+        assert!(
+            directory_menu
+                .iter()
+                .any(|item| item.action() == Some(Action::ToggleSelection))
+        );
+
+        let panel_menu = panel_context_items(&keymap, &actions, &menus);
+        assert!(
+            panel_menu
+                .iter()
+                .any(|item| item.action() == Some(Action::QuickFilter))
+        );
+        assert_eq!(
+            panel_menu
+                .iter()
+                .filter_map(CommandItem::custom_action_id)
+                .collect::<Vec<_>>(),
+            vec!["run-tool"]
         );
     }
 
     #[test]
     fn context_menu_navigation_clamps_and_selects() {
-        let mut menu = ContextMenu::new(entry_context_items(&keymap()), 12, 5);
+        let mut menu = ContextMenu::new(entry_context_items(&keymap(), &[], &[], false), 12, 5);
 
         assert_eq!(menu.anchor_column(), 12);
         assert_eq!(menu.anchor_row(), 5);
@@ -437,8 +630,8 @@ mod tests {
         assert_eq!(menu.cursor(), 0);
         menu.move_down();
         assert_eq!(
-            menu.selected().map(|item| item.action),
-            Some(Action::ToggleSelection)
+            menu.selected().map(|item| item.action()),
+            Some(Some(Action::ToggleSelection))
         );
         menu.move_end();
         let last = menu.items().len() - 1;

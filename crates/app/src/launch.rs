@@ -18,7 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
-use rcommander_config::{Config, PATH_PLACEHOLDER};
+use rcommander_config::{Config, CustomAction, PATH_PLACEHOLDER};
 use rcommander_tui::FileLauncher;
 
 /// Program used for the system MIME association.
@@ -52,6 +52,32 @@ pub enum LaunchError {
     NotExecutable {
         /// Rejected path.
         path: PathBuf,
+    },
+    /// A custom action id is not present in the loaded configuration.
+    UnknownCustomAction {
+        /// Id that could not be resolved.
+        action: String,
+    },
+    /// A custom action program failed runtime validation.
+    InvalidCustomActionProgram {
+        /// Action id whose program is invalid.
+        action: String,
+        /// Reason the program was rejected.
+        reason: &'static str,
+    },
+    /// A custom action argument failed runtime validation.
+    InvalidCustomActionArgument {
+        /// Action id whose argument is invalid.
+        action: String,
+        /// Reason the argument was rejected.
+        reason: &'static str,
+    },
+    /// A custom action contains `{path}` more than once.
+    CustomActionPlaceholderCount {
+        /// Action id with too many placeholders.
+        action: String,
+        /// Number of placeholder occurrences found.
+        count: usize,
     },
     /// File metadata could not be read before launching.
     Metadata {
@@ -101,6 +127,25 @@ impl fmt::Display for LaunchError {
             Self::NotExecutable { path } => {
                 write!(formatter, "'{}' is not an executable file", path.display())
             }
+            Self::UnknownCustomAction { action } => {
+                write!(formatter, "custom action '{action}' is not configured")
+            }
+            Self::InvalidCustomActionProgram { action, reason } => {
+                write!(
+                    formatter,
+                    "custom action '{action}' has an invalid program: {reason}"
+                )
+            }
+            Self::InvalidCustomActionArgument { action, reason } => {
+                write!(
+                    formatter,
+                    "custom action '{action}' has an invalid argument: {reason}"
+                )
+            }
+            Self::CustomActionPlaceholderCount { action, count } => write!(
+                formatter,
+                "custom action '{action}' must contain {PATH_PLACEHOLDER} at most once (found {count})"
+            ),
             Self::Metadata { path, source } => {
                 write!(formatter, "cannot inspect '{}': {source}", path.display())
             }
@@ -134,6 +179,7 @@ impl std::error::Error for LaunchError {
 pub struct Launcher {
     gio: OsString,
     editor: Vec<String>,
+    custom_actions: Vec<CustomAction>,
 }
 
 impl Launcher {
@@ -148,6 +194,7 @@ impl Launcher {
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
         Self::new(config.external.editor.clone())
+            .with_custom_actions(config.custom_actions.entries.clone())
     }
 
     /// Creates a launcher with an explicit `gio` program for tests.
@@ -156,7 +203,15 @@ impl Launcher {
         Self {
             gio: program.into(),
             editor,
+            custom_actions: Vec::new(),
         }
+    }
+
+    /// Replaces the custom actions available to `run_custom_action`.
+    #[must_use]
+    pub fn with_custom_actions(mut self, actions: Vec<CustomAction>) -> Self {
+        self.custom_actions = actions;
+        self
     }
 
     /// Opens a file with the system default application via `gio open`.
@@ -201,6 +256,27 @@ impl Launcher {
         let status = spawn_status(&mut command, path.as_os_str())?;
         check_status(path.as_os_str(), status)
     }
+
+    /// Runs a configured custom action as a program plus raw argument list.
+    ///
+    /// No shell is involved. `{path}` is replaced by the exact `OsStr` bytes at
+    /// most once, so spaces, shell metacharacters and non-UTF-8 names stay
+    /// literal single arguments.
+    pub fn run_custom_action(&self, action_id: &str, path: &Path) -> Result<(), LaunchError> {
+        validate_path(path)?;
+        let action = self
+            .custom_actions
+            .iter()
+            .find(|action| action.id == action_id)
+            .ok_or_else(|| LaunchError::UnknownCustomAction {
+                action: action_id.to_owned(),
+            })?;
+        let (program, arguments) = expand_custom_action(action, path)?;
+        let mut command = Command::new(&program);
+        command.args(&arguments);
+        let status = spawn_status(&mut command, &program)?;
+        check_status(&program, status)
+    }
 }
 
 impl FileLauncher for Launcher {
@@ -214,6 +290,10 @@ impl FileLauncher for Launcher {
 
     fn run_executable(&mut self, path: &Path) -> Result<(), String> {
         Self::run_executable(self, path).map_err(|error| error.to_string())
+    }
+
+    fn run_custom_action(&mut self, action_id: &str, path: &Path) -> Result<(), String> {
+        Self::run_custom_action(self, action_id, path).map_err(|error| error.to_string())
     }
 }
 
@@ -248,6 +328,53 @@ fn is_executable_file(path: &Path) -> Result<bool, LaunchError> {
         source,
     })?;
     Ok(metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+/// Validates and expands a custom action into a program plus argument list.
+fn expand_custom_action(
+    action: &CustomAction,
+    path: &Path,
+) -> Result<(OsString, Vec<OsString>), LaunchError> {
+    if action.program.trim().is_empty() {
+        return Err(LaunchError::InvalidCustomActionProgram {
+            action: action.id.clone(),
+            reason: "must name a program",
+        });
+    }
+    if action.program.contains('\0') || action.program.chars().any(char::is_control) {
+        return Err(LaunchError::InvalidCustomActionProgram {
+            action: action.id.clone(),
+            reason: "must not contain control characters",
+        });
+    }
+    if action.program.contains(PATH_PLACEHOLDER) {
+        return Err(LaunchError::InvalidCustomActionProgram {
+            action: action.id.clone(),
+            reason: "must not contain the {path} placeholder; use it in args",
+        });
+    }
+
+    let mut expanded = Vec::with_capacity(action.args.len());
+    let mut substitutions = 0usize;
+    for argument in &action.args {
+        if argument.contains('\0') || argument.chars().any(char::is_control) {
+            return Err(LaunchError::InvalidCustomActionArgument {
+                action: action.id.clone(),
+                reason: "must not contain control characters",
+            });
+        }
+        let (value, count) = substitute_placeholder(argument, path);
+        substitutions += count;
+        expanded.push(value);
+    }
+    if substitutions > 1 {
+        return Err(LaunchError::CustomActionPlaceholderCount {
+            action: action.id.clone(),
+            count: substitutions,
+        });
+    }
+
+    Ok((OsString::from(&action.program), expanded))
 }
 
 /// Expands the configured editor command into a program and argument vector.
@@ -582,5 +709,201 @@ mod tests {
             .expect_err("non-zero exit fails");
 
         assert!(matches!(error, LaunchError::NonZeroExit { .. }));
+    }
+
+    fn custom_action(id: &str, program: impl Into<String>, args: &[&str]) -> CustomAction {
+        CustomAction {
+            id: id.to_owned(),
+            label: "Custom action".to_owned(),
+            program: program.into(),
+            args: args.iter().map(|argument| (*argument).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn custom_action_runs_program_and_arguments_without_a_shell() {
+        let temp = TempDir::new().expect("temp dir");
+        let tool_dir = temp.path().join("tool dir");
+        fs::create_dir(&tool_dir).expect("tool directory");
+        let record = temp.path().join("args");
+        let tool = recording_script(&tool_dir, "record tool", &record);
+        let file = regular_file(temp.path(), "note;$(touch pwned) and 'quote'.txt");
+        let launcher = Launcher::new(Vec::new()).with_custom_actions(vec![custom_action(
+            "record",
+            tool.to_string_lossy().into_owned(),
+            &["--label", "value;$(touch pwned2)", "{path}"],
+        )]);
+
+        launcher
+            .run_custom_action("record", &file)
+            .expect("fake program succeeds");
+
+        let recorded = fs::read_to_string(&record).expect("arguments recorded");
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "--label",
+                "value;$(touch pwned2)",
+                file.to_str().expect("utf8 temp path"),
+            ]
+        );
+        assert!(!temp.path().join("pwned").exists());
+        assert!(!temp.path().join("pwned2").exists());
+        assert!(
+            !temp.path().join("id").exists(),
+            "command substitutions must stay literal"
+        );
+    }
+
+    #[test]
+    fn custom_action_without_placeholder_passes_configured_arguments_only() {
+        let temp = TempDir::new().expect("temp dir");
+        let record = temp.path().join("args");
+        let tool = recording_script(temp.path(), "tool", &record);
+        let file = regular_file(temp.path(), "file.txt");
+        let launcher = Launcher::new(Vec::new()).with_custom_actions(vec![custom_action(
+            "configured",
+            tool.to_string_lossy().into_owned(),
+            &["--fixed", "two words"],
+        )]);
+
+        launcher
+            .run_custom_action("configured", &file)
+            .expect("fake program succeeds");
+
+        let recorded = fs::read_to_string(&record).expect("arguments recorded");
+        assert_eq!(recorded, "--fixed\ntwo words\n");
+    }
+
+    #[test]
+    fn custom_action_keeps_non_utf8_paths_intact() {
+        let temp = TempDir::new().expect("temp dir");
+        let record = temp.path().join("args");
+        let tool = recording_script(temp.path(), "tool", &record);
+
+        let mut raw = temp.path().as_os_str().to_os_string().into_vec();
+        raw.extend_from_slice(b"/bad\xffname");
+        let file = PathBuf::from(OsString::from_vec(raw));
+        fs::write(&file, b"content").expect("non-utf8 file is written");
+
+        let launcher = Launcher::new(Vec::new()).with_custom_actions(vec![custom_action(
+            "record",
+            tool.to_string_lossy().into_owned(),
+            &["{path}"],
+        )]);
+        launcher
+            .run_custom_action("record", &file)
+            .expect("fake program succeeds");
+
+        let recorded = fs::read(&record).expect("arguments recorded");
+        let mut expected = file.as_os_str().as_bytes().to_vec();
+        expected.push(b'\n');
+        assert_eq!(recorded, expected);
+    }
+
+    #[test]
+    fn custom_action_reports_missing_program_unknown_id_and_nonzero_exit() {
+        let temp = TempDir::new().expect("temp dir");
+        let record = temp.path().join("args");
+        let file = regular_file(temp.path(), "file.txt");
+
+        let missing = Launcher::new(Vec::new()).with_custom_actions(vec![custom_action(
+            "missing-program",
+            "rcommander-definitely-missing-custom-program",
+            &["{path}"],
+        )]);
+        let error = missing
+            .run_custom_action("missing-program", &file)
+            .expect_err("missing program fails");
+        assert!(matches!(error, LaunchError::Spawn { .. }));
+        assert!(error.to_string().contains("cannot start"));
+
+        let unknown = Launcher::new(Vec::new())
+            .run_custom_action("unknown", &file)
+            .expect_err("unknown action fails");
+        assert!(matches!(unknown, LaunchError::UnknownCustomAction { .. }));
+        assert!(unknown.to_string().contains("not configured"));
+
+        let relative = missing
+            .run_custom_action("missing-program", Path::new("relative/file.txt"))
+            .expect_err("relative path is refused before spawning");
+        assert!(matches!(relative, LaunchError::DangerousPath { .. }));
+
+        let failing = write_script(temp.path(), "failing", "exit 7");
+        let launcher = Launcher::new(Vec::new()).with_custom_actions(vec![custom_action(
+            "failing",
+            failing.to_string_lossy().into_owned(),
+            &[],
+        )]);
+        let error = launcher
+            .run_custom_action("failing", &file)
+            .expect_err("non-zero exit fails");
+        assert!(matches!(error, LaunchError::NonZeroExit { .. }));
+        assert!(!record.exists());
+    }
+
+    #[test]
+    fn custom_action_runtime_validation_rejects_bad_program_arguments_and_placeholders() {
+        let temp = TempDir::new().expect("temp dir");
+        let file = regular_file(temp.path(), "file.txt");
+        let run = |action: CustomAction| {
+            Launcher::new(Vec::new())
+                .with_custom_actions(vec![action])
+                .run_custom_action("bad", &file)
+                .expect_err("invalid custom action is refused")
+        };
+
+        assert!(matches!(
+            run(custom_action("bad", "  ", &["{path}"])),
+            LaunchError::InvalidCustomActionProgram { .. }
+        ));
+        assert!(matches!(
+            run(custom_action("bad", "to\0ol", &["{path}"])),
+            LaunchError::InvalidCustomActionProgram { .. }
+        ));
+        assert!(matches!(
+            run(custom_action("bad", "{path}", &[])),
+            LaunchError::InvalidCustomActionProgram { .. }
+        ));
+        assert!(matches!(
+            run(custom_action("bad", "tool", &["{path}", "bad\narg"])),
+            LaunchError::InvalidCustomActionArgument { .. }
+        ));
+        let too_many = run(custom_action("bad", "tool", &["{path}", "{path}"]));
+        assert!(matches!(
+            too_many,
+            LaunchError::CustomActionPlaceholderCount { count: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn launcher_loads_custom_actions_from_validated_config() {
+        let temp = TempDir::new().expect("temp dir");
+        let record = temp.path().join("args");
+        let tool = recording_script(temp.path(), "tool", &record);
+        let file = regular_file(temp.path(), "notes with spaces.txt");
+        let config = Config::from_toml_str(&format!(
+            r#"
+[[custom_actions.entries]]
+id = "record"
+label = "Record"
+program = "{}"
+args = ["{{path}}"]
+"#,
+            tool.to_string_lossy()
+        ))
+        .expect("configuration is valid");
+
+        let launcher = Launcher::from_config(&config);
+        launcher
+            .run_custom_action("record", &file)
+            .expect("configured custom action runs");
+
+        let recorded = fs::read_to_string(&record).expect("arguments recorded");
+        assert_eq!(
+            recorded,
+            format!("{}\n", file.to_str().expect("utf8 temp path"))
+        );
     }
 }

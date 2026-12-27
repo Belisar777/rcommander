@@ -118,6 +118,36 @@ synchronize_directories = "Alt+Y"
 # Externí editor pro explicitní akci Upravit (program + argumenty).
 editor = ["nano", "{path}"]
 
+[custom_actions]
+# Vlastní akce (funkce 159): program + pole argumentů, nikdy neošetřený
+# shellový řetězec. Volitelný `{path}` se nahradí přesnou cestou vybrané
+# položky nejvýše jednou v argumentech; program `{path}` obsahovat nesmí.
+# Mezery, metaznaky ani non-UTF8 bajty v cestě zůstávají literální argument.
+# Příklad:
+# entries = [
+#   { id = "open-reader", label = "Otevřít v čtečce", program = "/usr/bin/reader", args = ["--new-window", "{path}"] },
+#   { id = "inspect-dir", label = "Prozkoumat adresář", program = "du", args = ["-sh", "{path}"] },
+# ]
+entries = []
+
+[context_menus]
+# Vlastní položky kontextové nabídky (funkce 160) odkazují na id akce
+# z [custom_actions]. Kontext: entry | file | directory | panel. Výchozí
+# akce a ovládání zůstávají v nabídce vždy dostupné. Příklad:
+# entries = [
+#   { action = "open-reader", context = "file" },
+#   { action = "inspect-dir", context = "directory" },
+# ]
+entries = []
+
+[associations]
+# Explicitní přepis systémové MIME asociace (funkce 161) podle přípony bez
+# tečky. Bez záznamu zůstává výchozí `gio open`. Příklad:
+# entries = [
+#   { extension = "txt", action = "open-reader" },
+# ]
+entries = []
+
 [favorites]
 # Oblíbené adresáře (funkce 013). Názvy musí být jedinečné a cesty absolutní.
 # Příklad:

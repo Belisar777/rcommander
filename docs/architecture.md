@@ -651,3 +651,51 @@ předstírat hotové funkce.
   shell mimo aplikaci a UI to varováním přiznává; volitelné live
   SFTP/SMB/keyring testy zůstávají `#[ignore]`, protože v prostředí chybí
   izolované služby.
+
+## Etapa 8 — vlastní akce, kontextové nabídky a asociace
+
+- **Konfigurace (funkce 159–161):** `Config` obsahuje `custom_actions`,
+  `context_menus` a `associations`. `CustomAction` je stabilní `id`,
+  popisek `label`, `program` a pole argumentů `args`; `{path}` se smí
+  v argumentech vyskytnout nejvýše jednou a v programu nikdy. Validace
+  odmítne prázdné/duplicitní/neplatné ID, prázdný nebo řídicí znak
+  v popisku, prázdný/řídicí program, řídicí argumenty, neznámou akci
+  v menu či asociaci, duplicitní vazbu akce+kontext a příponu bez
+  písmen, s tečkou, oddělovačem, mezerou nebo duplicitní (bez ohledu na
+  velikost písmen). `Config::custom_action(id)` vrací akci podle ID;
+  `Config::association_action_for_path(path)` hledá výslovný přepis podle
+  přípony bez ohledu na velikost písmen a bez záznamu vrací `None`, takže
+  výchozí zůstává systémová asociace MIME (`gio open`).
+- **Paleta a kontextové nabídky (funkce 159–160):** `Command` rozlišuje
+  `Action` a `CustomAction(id)`; `CommandItem` nese `command`, `label`,
+  `shortcut` a `display_line()`. Vlastní akce se přidají do palety
+  (bez zkratky) a do kontextové nabídky pouze podle vazby na kontext:
+  `entry` pro soubor i adresář, `file` pro soubor, `directory` pro
+  adresář, `panel` pro prázdnou plochu panelu. Výchozí položky nabídky
+  zůstávají první a jejich ovládání se nemění; v jedné nabídce se stejná
+  akce neopakuje. Výběr položky v paletě či nabídce projde jednotným
+  `App::execute_command`, takže vestavěné akce a vlastní akce sdílejí
+  stejnou obsluhu.
+- **Cíl a přednost asociací (funkce 159, 161):** vlastní akce z palety či
+  menu cílí na aktuální položku aktivního panelu, případně na jeho aktuální
+  adresář, pokud panel žádnou položku nemá. `Enter` na běžné položce nejprve
+  ověří vzdálený panel, spustitelný soubor a adresář; poté se aplikuje
+  výslovná asociace (ta má přednost před interní detekcí archivu i před
+  GIO), jinak zůstává výchozí chování archivu nebo `gio open`. Explicitní
+  asociace se neuplatní na adresáře a nespouští spustitelné soubory. Akce
+  se neodesílá na vzdálený panel a read-only režim ji odmítne s oznámením.
+- **Spouštění (funkce 159):** `Launcher::run_custom_action` ověří cestu
+  (`validate_path`), najde akci podle ID, znovu validuje program a argumenty
+  a spustí program + `OsString` argumenty přes `std::process::Command` bez
+  shellu. `{path}` se nahradí přesnými bajty cesty jako jeden argument,
+  takže mezery, metaznaky i non-UTF8 názvy zůstanou literální. Chybějící
+  program, neznámá akce, neplatný program/argument, více `{path}`,
+  relativní cesta i nenulový exit jsou typované `LaunchError`. Event loop
+  pro `OpenKind::Custom` obnoví terminál před spuštěním a po něm (i při
+  chybě), výsledek zapíše do `OperationLog` jako `OperationKind::CustomAction`
+  (`Succeeded`/`Failed`/`Refused`) a zobrazí oznámení. Při ověření byla
+  opravena časová podmínka `OperationQueue::cancel`: manažer aplikuje
+  zrušení ještě před návratem volání, takže blokovaný worker po uvolnění
+  I/O brány už necommitne cíl; `config.example.toml` dokumentuje prázdné
+  výchozí sekce a příklady, žádná nová závislost nebyla přidána a funkce
+  178/179 zůstávají neimplementované.

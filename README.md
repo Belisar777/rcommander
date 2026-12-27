@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 7 DONE (výhrady v etapě 2), etapa 8 TODO
+## Stav: etapa 8 IN_PROGRESS (E8-T01 DONE), etapa 7 DONE (výhrady v etapě 2)
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -128,9 +128,19 @@ pozadí), přerušení přenosu ve frontě se zachováním původního cíle a
 responzivitu UI během blokovaného I/O; dokumentace popisuje stavy fronty,
 synchronizační plán, read-only hranice a známá omezení (ADR-058).
 
-Co zatím **není** implementované: Linux integrace (etapa 8),
-stabilizace (etapa 9), ukládání změn z konfiguračního dialogu a uložených
-filtrů do souboru. Etapa 8 se nezačíná bez dalšího schválení uživatele. Dále
+Etapa 8 je **IN_PROGRESS** (2026-12-27): E8-T01 přinesla vlastní akce jako
+program + argumenty bez shellu (`[custom_actions]`), vlastní položky
+akční/kontextové palety a kontextové nabídky (`[context_menus]`) se
+zachováním výchozích položek a explicitní asociace souborů
+(`[associations]`) s předností před výchozím `gio open`; přesné cesty
+včetně mezer, metaznaků a non-UTF8 bajtů se předávají jako argumenty a
+read-only/vzdálené panely vlastní akce odmítnou (ADR-059). E8-T02 až E8-T08
+zatím nejsou implementované a nezačínají bez dalšího pokynu uživatele.
+
+Co zatím **není** implementované: zbývající úkoly Linux integrace (etapa 8
+— příkazový řádek, shell, skripty, Git status, sudo/polkit a relace;
+funkce 178/179 jsou zakázané), stabilizace (etapa 9), ukládání změn
+z konfiguračního dialogu a uložených filtrů do souboru. Dále
 nejsou dokončeny E2-T11 (kopírování do
 schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip` a chyba se tiše
 ignoruje) a E2-T12 (Undo běžného přejmenování/kopie: `Action::Undo`
@@ -145,11 +155,12 @@ Co v projektu existuje:
 - Rust workspace s vrstvami podle `SPEC.md` (jádro, backendy, archivy,
   přejmenování, hledání, konfigurace, TUI, aplikace);
 - typované chyby v `rcommander-core` (`thiserror`) s testy;
-- konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157, 162)
-  s testy, včetně keymapy a detekce konfliktů;
+- konfigurace v `rcommander-config` (funkce 147, 148, 150–154, 156, 157,
+  159–161, 162) s testy, včetně keymapy, validace vlastních akcí/menu/
+  asociací a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
   030, 032–036, 041–044, 046, 049, 051–057, 059–065, 070–075, 080–089,
-  140–142, 145, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
+  140–142, 145, 159–161, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
   105–107, 108–110, 113, 120–124, 125–126, 128–129, 184–190, 197–198,
   047; schránka 037, 038, 040 je
   jen částečná — 039 je zakázaná) s testy vykreslení přes `TestBackend`
@@ -186,7 +197,8 @@ Co v projektu existuje:
 - testovací fixtures v `tests/fixtures/` a integrační testy binárky;
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
   `docs/keybindings.md`, `docs/security.md`, `TASKS.md`, `PROGRESS.md`,
-  `config.example.toml`;
+  `config.example.toml` (včetně vlastních akcí, kontextových nabídek
+  a asociací z E8-T01);
 - CI workflow (fmt, check, clippy, test, release build).
 
 ## Požadavky
@@ -217,8 +229,9 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny výchozí testy v etapách 0–7 běží offline a nepoužívají skutečné
-uživatelské adresáře; mutující testy pracují v `tempfile` adresáři. Výjimkou
+Všechny výchozí testy v etapách 0–7 a E8-T01 běží offline a nepoužívají
+skutečné uživatelské adresáře; mutující testy pracují v `tempfile` adresáři.
+Výjimkou
 jsou volitelné síťové integrační testy FTP/FTPS, SFTP (klíč i agent) a SMB
 a skutečný keyring roundtrip, které jsou ve výchozím stavu `#[ignore]`
 (celkem 7 ignorovaných: 2 FTP, 2 SFTP, 1 SMB a 2 klíčenka, z toho jeden je
@@ -245,9 +258,22 @@ Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové va
 akce `pause_transfer` (`Alt+Shift+S`), `resume_transfer` (`Alt+Shift+R`) a
 `synchronize_directories` (`Alt+Y`) jsou v příkladu uvedené.
 `general.read_only = true` zapíná režim pouze pro čtení (blokuje všechny
-zápisy aplikace včetně archivů, synchronizace, přenosů, editoru a spuštění;
-systémové otevření přes GIO a čtení zůstávají dostupné a stavový řádek
-varuje, že externí shell mimo aplikaci nelze omezit).
+zápisy aplikace včetně archivů, synchronizace, přenosů, editoru, spuštění
+a vlastních akcí; systémové otevření přes GIO a čtení zůstávají dostupné
+a stavový řádek varuje, že externí shell mimo aplikaci nelze omezit).
+
+Vlastní akce (funkce 159–161, E8-T01) se definují v `[[custom_actions.entries]]`
+jako `id`, `label`, `program` a `args`; `{path}` je volitelný a smí se
+v argumentech objevit nejvýše jednou (nikdy v programu). Program se vždy
+spouští jako program + argumenty bez shellu, takže mezery, metaznaky ani
+non-UTF8 bajty cesty zůstanou literálním argumentem. `[[context_menus.entries]]`
+připojí akci podle `action` ke kontextu `entry`, `file`, `directory` nebo
+`panel` za vestavěné položky, takže výchozí ovládání zůstává dostupné;
+vlastní akce se objeví i v příkazové paletě. `[[associations.entries]]`
+výslovně přepíše výchozí asociaci pro zadanou příponu (`extension` bez
+tečky, `action`); bez záznamu zůstává výchozí systémové MIME otevření
+`gio open` (a stávající chování archivů). Příklady a prázdné výchozí
+sekce jsou v [`config.example.toml`](config.example.toml).
 
 Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
 včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty

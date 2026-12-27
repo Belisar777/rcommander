@@ -46,7 +46,8 @@ use crate::input::{
 };
 use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
-    CommandPalette, ContextMenu, all_command_items, entry_context_items, panel_context_items,
+    Command, CommandPalette, ContextMenu, all_command_items, entry_context_items,
+    panel_context_items,
 };
 use crate::panel::{Motion, Panel, PanelEntry, PanelId};
 use crate::permission_dialog::{PermissionDialog, PermissionKind, mode_label};
@@ -258,6 +259,9 @@ pub enum OpenKind {
     Editor,
     /// Explicitly confirmed execution of an executable file.
     Run,
+    /// Configured custom action from the palette, context menu or association
+    /// (features 159–161).
+    Custom,
 }
 
 /// An exact path the event loop hands to an external program.
@@ -268,8 +272,10 @@ pub enum OpenKind {
 pub struct OpenRequest {
     /// Which external program should handle the path.
     pub kind: OpenKind,
-    /// Exact path of the selected entry.
+    /// Exact path of the selected entry or active panel directory.
     pub path: PathBuf,
+    /// Configured custom action id when `kind` is [`OpenKind::Custom`].
+    pub custom_action: Option<String>,
 }
 
 /// A pending explicit execution with its confirmation dialog.
@@ -1995,8 +2001,19 @@ impl App {
             Some(entry) if entry.kind == EntryKind::Executable => {
                 self.set_notice("Executable files are not run automatically; use Run and confirm.");
             }
-            Some(entry) if entry.kind == EntryKind::Archive => self.open_archive_path(&entry.path),
             Some(entry) => {
+                // Feature 161: an explicit association overrides the system
+                // MIME default and internal archive detection; without one GIO
+                // (or the archive panel) remains the default.
+                if let Some(action) = self.config.association_action_for_path(&entry.path) {
+                    let action_id = action.id.clone();
+                    self.queue_custom_action(&action_id, entry.path);
+                    return;
+                }
+                if entry.kind == EntryKind::Archive {
+                    self.open_archive_path(&entry.path);
+                    return;
+                }
                 // Feature 107: detect archive content even without a known
                 // extension before handing the file to GIO.
                 if entry.kind == EntryKind::Regular && detect_format(&entry.path).is_ok() {
@@ -2006,6 +2023,7 @@ impl App {
                 self.pending_open = Some(OpenRequest {
                     kind: OpenKind::System,
                     path: entry.path,
+                    custom_action: None,
                 });
                 self.notice = None;
             }
@@ -2061,9 +2079,56 @@ impl App {
                 self.pending_open = Some(OpenRequest {
                     kind: OpenKind::Editor,
                     path: entry.path,
+                    custom_action: None,
                 });
                 self.notice = None;
             }
+        }
+    }
+
+    /// Queues a configured custom action for the current entry or directory
+    /// (features 159–161).
+    fn start_custom_action(&mut self, action_id: &str) {
+        let show_hidden = self.show_hidden;
+        let panel = &self.panels[self.active_panel.index()];
+        let target = panel
+            .current_entry(show_hidden)
+            .map(|entry| entry.path.clone())
+            .or_else(|| panel.current_directory().map(Path::to_path_buf));
+        match target {
+            Some(path) => self.queue_custom_action(action_id, path),
+            None => self.set_notice("There is no entry or directory for this custom action."),
+        }
+    }
+
+    /// Validates a custom action request and hands it to the event loop.
+    fn queue_custom_action(&mut self, action_id: &str, path: PathBuf) {
+        if self.config.custom_action(action_id).is_none() {
+            self.set_notice(format!("Custom action '{action_id}' is not configured."));
+            return;
+        }
+        if !self.allow_write("running custom actions") {
+            return;
+        }
+        if self.active_panel_is_remote() {
+            self.set_notice(
+                "Remote entries cannot be passed to local custom actions; copy the file to a local panel first.",
+            );
+            return;
+        }
+        self.pending_open = Some(OpenRequest {
+            kind: OpenKind::Custom,
+            path,
+            custom_action: Some(action_id.to_owned()),
+        });
+        self.notice = None;
+    }
+
+    /// Executes a command selected in the palette or context menu.
+    fn execute_command(&mut self, command: Command) {
+        match command {
+            Command::Action(action) => self.handle_action(action),
+            Command::CustomAction(action_id) => self.start_custom_action(&action_id),
         }
     }
 
@@ -3286,6 +3351,7 @@ impl App {
                     self.pending_open = Some(OpenRequest {
                         kind: OpenKind::Run,
                         path: confirm.path,
+                        custom_action: None,
                     });
                 }
                 self.notice = None;
@@ -3665,11 +3731,11 @@ impl App {
             PaletteInput::Home => palette.move_home(),
             PaletteInput::End => palette.move_end(),
             PaletteInput::Confirm => {
-                let action = palette.selected().map(|item| item.action);
-                if let Some(action) = action {
+                let command = palette.selected().map(|item| item.command.clone());
+                if let Some(command) = command {
                     self.palette = None;
                     self.notice = None;
-                    self.handle_action(action);
+                    self.execute_command(command);
                 }
             }
             PaletteInput::Cancel => {
@@ -4912,7 +4978,7 @@ impl App {
     }
 
     fn open_palette(&mut self) {
-        let items = all_command_items(&self.keymap);
+        let items = all_command_items(&self.keymap, &self.config.custom_actions.entries);
         self.palette = Some(CommandPalette::new(items));
         self.context_menu = None;
         self.notice = None;
@@ -4935,10 +5001,20 @@ impl App {
             }
         }
 
-        let items = if self.panel(id).current_entry(show_hidden).is_some() {
-            entry_context_items(&self.keymap)
+        let entry = self.panel(id).current_entry(show_hidden).cloned();
+        let items = if let Some(entry) = entry {
+            entry_context_items(
+                &self.keymap,
+                &self.config.custom_actions.entries,
+                &self.config.context_menus.entries,
+                entry.is_directory(),
+            )
         } else {
-            panel_context_items(&self.keymap)
+            panel_context_items(
+                &self.keymap,
+                &self.config.custom_actions.entries,
+                &self.config.context_menus.entries,
+            )
         };
 
         if items.is_empty() {
@@ -4974,14 +5050,14 @@ impl App {
                 }
             }
             Action::Open => {
-                let selected = self
+                let command = self
                     .context_menu
                     .as_ref()
-                    .and_then(|menu| menu.selected().map(|item| item.action));
+                    .and_then(|menu| menu.selected().map(|item| item.command.clone()));
                 self.context_menu = None;
-                if let Some(action) = selected {
+                if let Some(command) = command {
                     self.notice = None;
-                    self.handle_action(action);
+                    self.execute_command(command);
                 }
             }
             Action::Cancel => {
@@ -5165,6 +5241,7 @@ impl Default for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::palette::CommandItem;
     use crate::panel::PanelEntry;
     use crate::permission_dialog::OwnerField;
     use crate::theme::EntryKind;
@@ -5703,7 +5780,7 @@ mod tests {
         assert!(
             palette
                 .selected()
-                .is_some_and(|item| item.action == Action::CycleSort),
+                .is_some_and(|item| item.action() == Some(Action::CycleSort)),
             "selected: {:?}",
             palette.selected()
         );
@@ -5787,7 +5864,9 @@ mod tests {
         assert_eq!(app.active_panel(), PanelId::Right);
         assert_eq!(app.panel(PanelId::Right).cursor(), 2);
         assert!(
-            menu.items().iter().any(|item| item.action == Action::Open),
+            menu.items()
+                .iter()
+                .any(|item| item.action() == Some(Action::Open)),
             "entry menu includes open"
         );
         assert_eq!(menu.anchor_column(), 45);
@@ -5817,13 +5896,16 @@ mod tests {
         let menu = app.context_menu().expect("context menu opened");
         assert_eq!(app.active_panel(), PanelId::Left);
         assert!(
-            !menu.items().iter().any(|item| item.action == Action::Open),
+            !menu
+                .items()
+                .iter()
+                .any(|item| item.action() == Some(Action::Open)),
             "empty panel has no entry actions"
         );
         assert!(
             menu.items()
                 .iter()
-                .any(|item| item.action == Action::ToggleHidden)
+                .any(|item| item.action() == Some(Action::ToggleHidden))
         );
 
         app.handle_action(Action::Cancel);
@@ -6245,6 +6327,7 @@ mod tests {
             Some(OpenRequest {
                 kind: OpenKind::System,
                 path: PathBuf::from("/base/file.txt"),
+                custom_action: None,
             })
         );
         assert!(app.notice().is_none());
@@ -6294,6 +6377,7 @@ mod tests {
             Some(OpenRequest {
                 kind: OpenKind::Editor,
                 path: PathBuf::from("/base/notes.txt"),
+                custom_action: None,
             })
         );
     }
@@ -6324,6 +6408,7 @@ mod tests {
             Some(OpenRequest {
                 kind: OpenKind::Run,
                 path: PathBuf::from("/base/tool"),
+                custom_action: None,
             })
         );
     }
@@ -9127,5 +9212,322 @@ mod tests {
         for secret in ["hunter2", "TOP_SECRET_BODY", "tok_123"] {
             assert!(!logged.contains(secret), "log leaked {secret}: {logged}");
         }
+    }
+
+    const CUSTOM_ACTION_CONFIG: &str = r#"
+[[custom_actions.entries]]
+id = "file-tool"
+label = "File tool"
+program = "tool"
+args = ["--file", "{path}"]
+
+[[custom_actions.entries]]
+id = "dir-tool"
+label = "Directory tool"
+program = "dtool"
+
+[[context_menus.entries]]
+action = "file-tool"
+context = "file"
+
+[[context_menus.entries]]
+action = "dir-tool"
+context = "directory"
+
+[[context_menus.entries]]
+action = "file-tool"
+context = "panel"
+"#;
+
+    fn custom_app(extra: &str) -> App {
+        let document = format!("{CUSTOM_ACTION_CONFIG}\n{extra}");
+        let config = Config::from_toml_str(&document).expect("custom config is valid");
+        let keymap = config.keymap().expect("keymap");
+        let mut app = App::with_options(ShellOptions {
+            config,
+            keymap,
+            ..ShellOptions::default()
+        });
+        app.start_both(Path::new("/base"));
+        let _initial = app.take_listing_requests();
+        app.set_viewport(viewport());
+        app
+    }
+
+    fn select_palette_custom_action(app: &mut App, query: &str, id: &str) {
+        app.handle_action(Action::CommandPalette);
+        for character in query.chars() {
+            app.handle_palette_input(PaletteInput::Char(character));
+        }
+        let selected = app
+            .palette()
+            .and_then(CommandPalette::selected)
+            .expect("custom action matches the query");
+        assert_eq!(selected.custom_action_id(), Some(id));
+        app.handle_palette_input(PaletteInput::Confirm);
+    }
+
+    #[test]
+    fn custom_action_from_palette_targets_the_selected_entry() {
+        let mut app = custom_app("");
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "notes.txt",
+            EntryKind::Regular,
+            "/base/notes.txt",
+        )]);
+
+        select_palette_custom_action(&mut app, "file tool", "file-tool");
+
+        assert!(!app.palette_open());
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::Custom,
+                path: PathBuf::from("/base/notes.txt"),
+                custom_action: Some("file-tool".to_owned()),
+            })
+        );
+        assert!(app.notice().is_none());
+    }
+
+    #[test]
+    fn custom_context_menu_items_follow_their_context_and_preserve_defaults() {
+        let mut app = custom_app("");
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "notes.txt",
+            EntryKind::Regular,
+            "/base/notes.txt",
+        )]);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 1,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        let menu = app.context_menu().expect("file context menu");
+        assert!(
+            menu.items()
+                .iter()
+                .any(|item| item.action() == Some(Action::Open))
+        );
+        assert!(
+            menu.items()
+                .iter()
+                .any(|item| item.action() == Some(Action::FileInfo))
+        );
+        assert_eq!(
+            menu.items()
+                .iter()
+                .filter_map(CommandItem::custom_action_id)
+                .collect::<Vec<_>>(),
+            vec!["file-tool"]
+        );
+        app.handle_action(Action::MoveEnd);
+        assert_eq!(
+            app.context_menu()
+                .and_then(|menu| menu.selected())
+                .and_then(CommandItem::custom_action_id),
+            Some("file-tool")
+        );
+        app.handle_action(Action::Open);
+        assert!(app.context_menu().is_none());
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::Custom,
+                path: PathBuf::from("/base/notes.txt"),
+                custom_action: Some("file-tool".to_owned()),
+            })
+        );
+
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "docs",
+            EntryKind::Directory,
+            "/base/docs",
+        )]);
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 1,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        let menu = app.context_menu().expect("directory context menu");
+        assert!(
+            menu.items()
+                .iter()
+                .any(|item| item.action() == Some(Action::ToggleSelection))
+        );
+        assert_eq!(
+            menu.items()
+                .iter()
+                .filter_map(CommandItem::custom_action_id)
+                .collect::<Vec<_>>(),
+            vec!["dir-tool"]
+        );
+        app.handle_action(Action::Cancel);
+
+        app.panel_mut(PanelId::Left).set_entries(Vec::new());
+        app.handle_pointer(
+            PointerEvent {
+                column: 5,
+                row: 4,
+                kind: PointerKind::ContextMenu,
+            },
+            viewport(),
+        );
+        let menu = app.context_menu().expect("panel context menu");
+        assert!(
+            !menu
+                .items()
+                .iter()
+                .any(|item| item.action() == Some(Action::Open))
+        );
+        assert!(
+            menu.items()
+                .iter()
+                .any(|item| item.action() == Some(Action::ToggleHidden))
+        );
+        assert_eq!(
+            menu.items()
+                .iter()
+                .filter_map(CommandItem::custom_action_id)
+                .collect::<Vec<_>>(),
+            vec!["file-tool"]
+        );
+        app.handle_action(Action::MoveEnd);
+        app.handle_action(Action::Open);
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::Custom,
+                path: PathBuf::from("/base"),
+                custom_action: Some("file-tool".to_owned()),
+            }),
+            "panel context action targets the current directory"
+        );
+    }
+
+    #[test]
+    fn explicit_association_overrides_gio_and_unconfigured_files_keep_the_system_default() {
+        let mut app = custom_app(
+            r#"
+[[associations.entries]]
+extension = "TXT"
+action = "file-tool"
+
+[[associations.entries]]
+extension = "zip"
+action = "file-tool"
+"#,
+        );
+
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "notes.txt",
+            EntryKind::Regular,
+            "/base/notes.txt",
+        )]);
+        app.handle_action(Action::Open);
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::Custom,
+                path: PathBuf::from("/base/notes.txt"),
+                custom_action: Some("file-tool".to_owned()),
+            })
+        );
+
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "document.pdf",
+            EntryKind::Regular,
+            "/base/document.pdf",
+        )]);
+        app.handle_action(Action::Open);
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::System,
+                path: PathBuf::from("/base/document.pdf"),
+                custom_action: None,
+            }),
+            "without an explicit association GIO remains the default"
+        );
+
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "bundle.zip",
+            EntryKind::Archive,
+            "/base/bundle.zip",
+        )]);
+        app.handle_action(Action::Open);
+        assert_eq!(
+            app.take_open_request(),
+            Some(OpenRequest {
+                kind: OpenKind::Custom,
+                path: PathBuf::from("/base/bundle.zip"),
+                custom_action: Some("file-tool".to_owned()),
+            }),
+            "an explicit association also wins over internal archive detection"
+        );
+    }
+
+    #[test]
+    fn custom_actions_are_refused_in_read_only_mode_and_on_remote_panels() {
+        let mut app = custom_app("");
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "notes.txt",
+            EntryKind::Regular,
+            "/base/notes.txt",
+        )]);
+        app.set_read_only(true);
+
+        select_palette_custom_action(&mut app, "file tool", "file-tool");
+        assert!(app.take_open_request().is_none());
+        assert_eq!(
+            app.notice(),
+            Some("Read-only mode: running custom actions is disabled.")
+        );
+
+        app.set_read_only(false);
+        app.panel_connections[PanelId::Left.index()] = Some(PanelConnection {
+            profile_name: "nas".to_owned(),
+            label: "nas".to_owned(),
+        });
+        select_palette_custom_action(&mut app, "file tool", "file-tool");
+        assert!(app.take_open_request().is_none());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Remote entries cannot be passed")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn unknown_custom_action_and_missing_target_report_honest_notices() {
+        let mut app = custom_app("");
+        app.queue_custom_action("missing", PathBuf::from("/base/file.txt"));
+        assert!(app.take_open_request().is_none());
+        assert_eq!(
+            app.notice(),
+            Some("Custom action 'missing' is not configured.")
+        );
+
+        let config = Config::from_toml_str(CUSTOM_ACTION_CONFIG).expect("custom config is valid");
+        let keymap = config.keymap().expect("keymap");
+        let mut empty = App::with_options(ShellOptions {
+            config,
+            keymap,
+            ..ShellOptions::default()
+        });
+        select_palette_custom_action(&mut empty, "file tool", "file-tool");
+        assert!(empty.take_open_request().is_none());
+        assert_eq!(
+            empty.notice(),
+            Some("There is no entry or directory for this custom action.")
+        );
     }
 }

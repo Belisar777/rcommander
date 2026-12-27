@@ -20,7 +20,8 @@ pub use load::{
     default_config_path,
 };
 pub use model::{
-    Column, Config, ConnectionKind, ConnectionProfile, Connections, External, Favorite, Favorites,
-    General, KeyProfile, Keybindings, Layout, MAX_CONCURRENCY, PATH_PLACEHOLDER, Panels,
-    ProfileSftpAuth, SavedFilter, SavedFilterMode, SearchConfig, SortKey, Transfers,
+    Associations, Column, Config, ConnectionKind, ConnectionProfile, Connections, ContextMenuItem,
+    ContextMenus, CustomAction, CustomActions, External, Favorite, Favorites, FileAssociation,
+    General, KeyProfile, Keybindings, Layout, MAX_CONCURRENCY, MenuContext, PATH_PLACEHOLDER,
+    Panels, ProfileSftpAuth, SavedFilter, SavedFilterMode, SearchConfig, SortKey, Transfers,
 };

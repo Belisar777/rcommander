@@ -28,6 +28,12 @@ pub struct Config {
     pub keybindings: Keybindings,
     /// External programs used only by explicit actions (feature 157).
     pub external: External,
+    /// User-defined external actions (feature 159).
+    pub custom_actions: CustomActions,
+    /// Additional context-menu bindings (feature 160).
+    pub context_menus: ContextMenus,
+    /// Explicit file associations overriding the system default (feature 161).
+    pub associations: Associations,
     /// User-defined favorite directories (feature 013).
     pub favorites: Favorites,
     /// Transfer queue settings (concurrency for feature 187; queue itself is
@@ -70,12 +76,32 @@ impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.panels.validate()?;
         self.external.validate()?;
+        self.custom_actions.validate()?;
+        self.context_menus.validate(&self.custom_actions)?;
+        self.associations.validate(&self.custom_actions)?;
         self.favorites.validate()?;
         self.transfers.validate()?;
         self.search.validate()?;
         self.connections.validate()?;
         self.keymap()?;
         Ok(())
+    }
+
+    /// Looks up a configured custom action by its stable id (feature 159).
+    #[must_use]
+    pub fn custom_action(&self, id: &str) -> Option<&CustomAction> {
+        self.custom_actions.find(id)
+    }
+
+    /// Resolves an explicit file association for `path` (feature 161).
+    ///
+    /// Returns `None` when no configured association matches, so callers keep
+    /// the system MIME default through GIO.
+    #[must_use]
+    pub fn association_action_for_path(&self, path: &std::path::Path) -> Option<&CustomAction> {
+        let extension = path.extension()?.to_str()?;
+        let id = self.associations.action_for_extension(extension)?;
+        self.custom_action(id)
     }
 
     /// Builds the keymap for the configured profile.
@@ -742,6 +768,277 @@ impl External {
 
         Ok(())
     }
+}
+
+/// User-defined external actions (feature 159).
+///
+/// Each action is a program plus an argument list, never an implicit shell
+/// string. The optional `{path}` placeholder is replaced by the exact selected
+/// path bytes in at most one argument.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CustomActions {
+    /// Configured actions in declaration order.
+    pub entries: Vec<CustomAction>,
+}
+
+impl CustomActions {
+    /// Finds an action by its unique id.
+    #[must_use]
+    pub fn find(&self, id: &str) -> Option<&CustomAction> {
+        self.entries.iter().find(|action| action.id == id)
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        let mut ids = std::collections::BTreeSet::new();
+        for (index, action) in self.entries.iter().enumerate() {
+            let base = format!("custom_actions.entries[{index}]");
+            if action.id.is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.id"),
+                    "must not be empty",
+                ));
+            }
+            if !action.id.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+            }) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.id"),
+                    "must contain only ASCII letters, digits, '-', '_' or '.'",
+                ));
+            }
+            if !ids.insert(action.id.as_str()) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.id"),
+                    format!("duplicate custom action \"{}\"", action.id),
+                ));
+            }
+            if action.label.trim().is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.label"),
+                    "must not be empty",
+                ));
+            }
+            if action.label.chars().any(char::is_control) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.label"),
+                    "must not contain control characters",
+                ));
+            }
+            if action.program.trim().is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.program"),
+                    "must name a program",
+                ));
+            }
+            if action.program.contains('\0') || action.program.chars().any(char::is_control) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.program"),
+                    "must not contain control characters",
+                ));
+            }
+            if action.program.contains(PATH_PLACEHOLDER) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.program"),
+                    format!("must not contain the {PATH_PLACEHOLDER} placeholder; use it in args"),
+                ));
+            }
+            for (argument_index, argument) in action.args.iter().enumerate() {
+                if argument.contains('\0') || argument.chars().any(char::is_control) {
+                    return Err(ConfigError::invalid(
+                        format!("{base}.args[{argument_index}]"),
+                        "must not contain control characters",
+                    ));
+                }
+            }
+            let placeholder_count: usize = action
+                .args
+                .iter()
+                .map(|argument| argument.matches(PATH_PLACEHOLDER).count())
+                .sum();
+            if placeholder_count > 1 {
+                return Err(ConfigError::invalid(
+                    format!("{base}.args"),
+                    format!(
+                        "must contain {PATH_PLACEHOLDER} at most once (found {placeholder_count})"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One custom action: program plus raw argument list (feature 159).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomAction {
+    /// Stable identifier used by menus, associations and requests.
+    pub id: String,
+    /// Human-readable label shown in the palette and menus.
+    pub label: String,
+    /// Program to execute; never passed through a shell.
+    pub program: String,
+    /// Arguments; `{path}` is substituted with the exact path bytes at most once.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// Contexts a custom context-menu item can bind to (feature 160).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MenuContext {
+    /// Any entry under the pointer (file or directory).
+    Entry,
+    /// A non-directory entry under the pointer.
+    File,
+    /// A directory entry under the pointer.
+    Directory,
+    /// Empty panel area without an entry under the pointer.
+    Panel,
+}
+
+impl MenuContext {
+    /// True when this context applies to the entry kind under the pointer.
+    #[must_use]
+    pub const fn applies_to_entry(self, is_directory: bool) -> bool {
+        match self {
+            Self::Entry => true,
+            Self::File => !is_directory,
+            Self::Directory => is_directory,
+            Self::Panel => false,
+        }
+    }
+}
+
+/// Additional context-menu bindings (feature 160).
+///
+/// Configured items are appended to the built-in entry or panel menu, so
+/// default controls and actions stay available unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ContextMenus {
+    /// Additional menu items in declaration order.
+    pub entries: Vec<ContextMenuItem>,
+}
+
+impl ContextMenus {
+    fn validate(&self, actions: &CustomActions) -> Result<(), ConfigError> {
+        let mut seen: Vec<(&str, MenuContext)> = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            let base = format!("context_menus.entries[{index}]");
+            if actions.find(&entry.action).is_none() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.action"),
+                    format!("unknown custom action \"{}\"", entry.action),
+                ));
+            }
+            if seen
+                .iter()
+                .any(|(action, context)| *action == entry.action && *context == entry.context)
+            {
+                return Err(ConfigError::invalid(
+                    format!("{base}.action"),
+                    format!(
+                        "duplicate menu binding for action \"{}\" in context {:?}",
+                        entry.action, entry.context
+                    ),
+                ));
+            }
+            seen.push((entry.action.as_str(), entry.context));
+        }
+        Ok(())
+    }
+}
+
+/// One custom item appended to a context menu (feature 160).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextMenuItem {
+    /// Id of the custom action to offer.
+    pub action: String,
+    /// Context in which the item is offered.
+    pub context: MenuContext,
+}
+
+/// Explicit file associations (feature 161).
+///
+/// The system MIME association stays the default. An entry here explicitly
+/// overrides it for the named file extension.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Associations {
+    /// Extension-to-action overrides in declaration order.
+    pub entries: Vec<FileAssociation>,
+}
+
+impl Associations {
+    /// Returns the configured action id for an extension, ASCII-case-insensitively.
+    #[must_use]
+    pub fn action_for_extension(&self, extension: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|entry| entry.extension.eq_ignore_ascii_case(extension))
+            .map(|entry| entry.action.as_str())
+    }
+
+    fn validate(&self, actions: &CustomActions) -> Result<(), ConfigError> {
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            let base = format!("associations.entries[{index}]");
+            if entry.extension.is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.extension"),
+                    "must not be empty",
+                ));
+            }
+            if entry.extension.starts_with('.') {
+                return Err(ConfigError::invalid(
+                    format!("{base}.extension"),
+                    "must not start with a dot; write the extension without '.'",
+                ));
+            }
+            if entry.extension.contains('/')
+                || entry.extension.contains('\\')
+                || entry.extension.contains('.')
+                || entry
+                    .extension
+                    .chars()
+                    .any(|character| character.is_whitespace() || character.is_control())
+            {
+                return Err(ConfigError::invalid(
+                    format!("{base}.extension"),
+                    "must be a single extension without dots, path separators, whitespace or control characters",
+                ));
+            }
+            if actions.find(&entry.action).is_none() {
+                return Err(ConfigError::invalid(
+                    format!("{base}.action"),
+                    format!("unknown custom action \"{}\"", entry.action),
+                ));
+            }
+            if !seen.insert(entry.extension.to_ascii_lowercase()) {
+                return Err(ConfigError::invalid(
+                    format!("{base}.extension"),
+                    format!(
+                        "duplicate association for extension \"{}\"",
+                        entry.extension
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One explicit file-association override (feature 161).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileAssociation {
+    /// File extension without a leading dot, for example `"md"`.
+    pub extension: String,
+    /// Id of the configured custom action to run instead of the system default.
+    pub action: String,
 }
 
 /// User-defined favorite directories (feature 013).
@@ -2234,5 +2531,188 @@ mod tests {
             bad_name.contains("connections.profiles[0].tls_server_name"),
             "{bad_name}"
         );
+    }
+
+    #[test]
+    fn custom_actions_menus_and_associations_parse_and_validate() {
+        let config = parse(
+            r#"
+[[custom_actions.entries]]
+id = "open-reader"
+label = "Open in reader"
+program = "/usr/bin/reader"
+args = ["--new-window", "{path}"]
+
+[[custom_actions.entries]]
+id = "directory-runner"
+label = "Run for directory"
+program = "runner"
+args = ["--dir"]
+
+[[context_menus.entries]]
+action = "open-reader"
+context = "file"
+
+[[context_menus.entries]]
+action = "directory-runner"
+context = "directory"
+
+[[context_menus.entries]]
+action = "directory-runner"
+context = "panel"
+
+[[associations.entries]]
+extension = "TXT"
+action = "open-reader"
+"#,
+        );
+
+        assert_eq!(config.custom_actions.entries.len(), 2);
+        assert_eq!(
+            config.custom_action("open-reader").unwrap().program,
+            "/usr/bin/reader"
+        );
+        assert_eq!(
+            config.custom_actions.entries[0].args,
+            vec!["--new-window", "{path}"]
+        );
+        assert_eq!(config.context_menus.entries.len(), 3);
+        assert_eq!(
+            config.associations.entries,
+            vec![FileAssociation {
+                extension: "TXT".to_owned(),
+                action: "open-reader".to_owned(),
+            }]
+        );
+
+        let action = config
+            .association_action_for_path(std::path::Path::new("/tmp/notes.txt"))
+            .expect("explicit association is case-insensitive");
+        assert_eq!(action.id, "open-reader");
+        assert!(
+            config
+                .association_action_for_path(std::path::Path::new("/tmp/notes.pdf"))
+                .is_none(),
+            "unconfigured extension keeps the system MIME default"
+        );
+        assert!(
+            config
+                .association_action_for_path(std::path::Path::new("/tmp/noext"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn custom_action_validation_rejects_invalid_definitions() {
+        let base = "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"Ok\"\nprogram = \"tool\"\n";
+        for (document, expected) in [
+            (
+                "[[custom_actions.entries]]\nid = \"\"\nlabel = \"Ok\"\nprogram = \"tool\"\n",
+                "must not be empty",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"bad id\"\nlabel = \"Ok\"\nprogram = \"tool\"\n",
+                "ASCII letters",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"  \"\nprogram = \"tool\"\n",
+                "must not be empty",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"bad\\u0001label\"\nprogram = \"tool\"\n",
+                "control characters",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"Ok\"\nprogram = \"  \"\n",
+                "must name a program",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"Ok\"\nprogram = \"to\\u0000ol\"\n",
+                "control characters",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"Ok\"\nprogram = \"tool\"\nargs = [\"{path}\", \"bad\\u0000arg\"]\n",
+                "control characters",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"Ok\"\nprogram = \"tool\"\nargs = [\"{path}\", \"--x={path}\"]\n",
+                "at most once",
+            ),
+            (
+                "[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"Ok\"\nprogram = \"{path}\"\n",
+                "must not contain the {path} placeholder",
+            ),
+        ] {
+            let message = parse_error(document);
+            assert!(message.contains(expected), "{document}: {message}");
+        }
+
+        let duplicated = format!(
+            "{base}\n[[custom_actions.entries]]\nid = \"ok\"\nlabel = \"Again\"\nprogram = \"tool\"\n"
+        );
+        let message = parse_error(&duplicated);
+        assert!(message.contains("duplicate custom action"), "{message}");
+
+        let extra = format!("{base}unknown = 1\n");
+        assert!(parse_error(&extra).contains("unknown field"), "{extra}");
+    }
+
+    #[test]
+    fn context_menu_validation_requires_known_actions_and_unique_bindings() {
+        let action =
+            "[[custom_actions.entries]]\nid = \"run\"\nlabel = \"Run\"\nprogram = \"tool\"\n";
+
+        let unknown =
+            parse_error("[[context_menus.entries]]\naction = \"missing\"\ncontext = \"entry\"\n");
+        assert!(unknown.contains("unknown custom action"), "{unknown}");
+
+        let duplicate = parse_error(&format!(
+            "{action}\n[[context_menus.entries]]\naction = \"run\"\ncontext = \"file\"\n\n[[context_menus.entries]]\naction = \"run\"\ncontext = \"file\"\n"
+        ));
+        assert!(duplicate.contains("duplicate menu binding"), "{duplicate}");
+
+        let same_action_other_context = parse(&format!(
+            "{action}\n[[context_menus.entries]]\naction = \"run\"\ncontext = \"file\"\n\n[[context_menus.entries]]\naction = \"run\"\ncontext = \"directory\"\n"
+        ));
+        assert_eq!(same_action_other_context.context_menus.entries.len(), 2);
+
+        let bad_context = parse_error(&format!(
+            "{action}\n[[context_menus.entries]]\naction = \"run\"\ncontext = \"elsewhere\"\n"
+        ));
+        assert!(bad_context.contains("unknown variant"), "{bad_context}");
+    }
+
+    #[test]
+    fn association_validation_rejects_bad_extensions_actions_and_duplicates() {
+        let action =
+            "[[custom_actions.entries]]\nid = \"run\"\nlabel = \"Run\"\nprogram = \"tool\"\n";
+
+        let unknown =
+            parse_error("[[associations.entries]]\nextension = \"txt\"\naction = \"missing\"\n");
+        assert!(unknown.contains("unknown custom action"), "{unknown}");
+
+        for extension in [
+            "",
+            ".txt",
+            "tar.gz",
+            "a/b",
+            "a\\\\b",
+            "bad ext",
+            "bad\\u0000ext",
+        ] {
+            let document = format!(
+                "{action}[[associations.entries]]\nextension = \"{extension}\"\naction = \"run\"\n"
+            );
+            let message = parse_error(&document);
+            assert!(
+                message.contains("associations.entries[0].extension"),
+                "extension {extension:?}: {message}"
+            );
+        }
+
+        let duplicate = parse_error(&format!(
+            "{action}[[associations.entries]]\nextension = \"txt\"\naction = \"run\"\n\n[[associations.entries]]\nextension = \"TXT\"\naction = \"run\"\n"
+        ));
+        assert!(duplicate.contains("duplicate association"), "{duplicate}");
     }
 }

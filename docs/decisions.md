@@ -2429,3 +2429,69 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace` (968 testů, 0 selhalo, 7 ignorovaných)
   a `cargo build --release`.
+
+## ADR-059 — Vlastní akce, kontextové nabídky a asociace souborů (E8-T01)
+
+- **Datum:** 2026-12-27
+- **Stav:** přijato
+- **Kontext:** E8-T01 (funkce 159–161) zavádí konfigurovatelné vlastní akce,
+  vlastní kontextové nabídky a explicitní asociace souborů. Akce nesmí být
+  shellový řetězec, cesty musí zůstat přesné včetně mezer, metaznaků a
+  non-UTF8 bajtů, výchozí ovládání se nesmí změnit a systémová asociace
+  MIME musí zůstat výchozí, dokud ji uživatel výslovně nepřepíše.
+- **Rozhodnutí:**
+  - `Config` rozšířit o `custom_actions: CustomActions`,
+    `context_menus: ContextMenus` a `associations: Associations`; položky
+    jsou `CustomAction { id, label, program, args }`, `ContextMenuItem
+    { action, context }` a `FileAssociation { extension, action }`.
+    `MenuContext` je `entry`/`file`/`directory`/`panel`. Validace odmítne
+    prázdné/duplicitní/neplatné ID, prázdný nebo řídicí popisek, prázdný
+    nebo řídicí program, řídicí argumenty, `{path}` v programu, více než
+    jedno `{path}`, neznámou akci v menu/asociaci, duplicitní vazbu
+    akce+kontext a prázdnou/tečkovanou/oddělovačovou/duplicitní příponu.
+  - `Config::custom_action(id)` a
+    `Config::association_action_for_path(path)` vyhledají akci podle ID,
+    respektive podle přípony bez ohledu na velikost písmen; bez explicitní
+    asociace vrací druhá metoda `None`, takže výchozí zůstává `gio open`.
+  - V TUI zavést `Command::Action` a `Command::CustomAction(id)` a
+    `CommandItem` s `display_line()`. Vlastní akce se přidají do palety
+    (bez zkratky) a do kontextové nabídky podle kontextu za vestavěné
+    položky; výchozí položky a jejich ovládání zůstávají zachované.
+    `App::execute_command` sjednocuje obsluhu obou druhů položek. Vlastní
+    akce cílí na aktuální položku nebo adresář aktivního panelu.
+  - `open_current` ověří adresář, vzdálený panel a spustitelný soubor,
+    poté výslovnou asociaci (ta má přednost před interní detekcí archivu
+    i před GIO), jinak zachovat výchozí archiv/GIO chování. Vlastní akci
+    na vzdáleném panelu a v read-only režimu odmítnout s oznámením.
+  - `Launcher::run_custom_action` (a `FileLauncher::run_custom_action`)
+    spustí program + `OsString` argumenty přes `std::process::Command`
+    bez shellu, po ověření cesty a běhové validaci akce. `{path}` se
+    nahradí přesnými bajty cesty nejvýše jednou; chybějící program,
+    neznámá akce, neplatný program/argument, více placeholderů, relativní
+    cesta a nenulový exit jsou typované `LaunchError`. Event loop
+    `OpenKind::Custom` obnoví terminál před i po spuštění a loguje
+    `OperationKind::CustomAction` (`Succeeded`/`Failed`/`Refused`) bez
+    obsahu souborů.
+  - `config.example.toml` dokumentuje nové sekce s prázdnými výchozími
+    hodnotami a komentovanými příklady; žádná nová závislost, `SPEC.md`
+    ani zakázané funkce 178/179 se nemění.
+- **Důsledky:** Vlastní akce nelze vložit do shellu ani ztratit hranice
+  argumentů; cesta zůstává `PathBuf`/`OsString` až k procesu. Explicitní
+  asociace je vědomý přepis výchozího systému, ne tichá změna. Externí
+  program nadále běží s oprávněními uživatele a aplikace ho nesandboxuje;
+  read-only varování pro externí shell zůstává. Budoucí E8-T02 a další
+  úkoly etapy 8 nejsou tímto rozhodnutím zahájeny.
+- **Ověření:** `crates/config/src/model.rs` a `tests/example_config.rs`
+  pokrývají parsování, výchozí hodnoty, validaci a lookup asociací;
+  `crates/tui/src/{palette,ui}.rs` vlastní položky, kontexty a vykreslení;
+  `crates/tui/src/app.rs` výběr cíle, přednost asociací, výchozí GIO/archiv,
+  read-only a vzdálené odmítnutí; `crates/app/src/launch.rs` falešné
+  programy s mezerami, metaznaky, non-UTF8 cestou a chybami;
+  `crates/tui/src/lib.rs` logování a read-only odmítnutí. Povinné ověření
+  odhalilo časovou podmínku mezi `OperationQueue::cancel` a blokovaným I/O
+  workerem (cíl mohl být po uvolnění brány commitnutý dřív, než manažer
+  zrušení zpracoval); `cancel` nyní čeká na potvrzení manažera před
+  návratem a core test ověřuje, že blokovaný job po uvolnění brány už
+  necommitne. Povinné kontroly znovu prošly (`cargo test --workspace`:
+  988 testů, 0 selhalo, 7 ignorovaných; `cargo build --release` bez
+  varování).

@@ -91,7 +91,7 @@ pub use input::{
     PointerEvent, PointerKind, SearchInput, VirtualPanelInput,
 };
 pub use link_dialog::{LinkDialog, LinkField, LinkKind};
-pub use palette::{CommandItem, CommandPalette, ContextMenu};
+pub use palette::{Command, CommandItem, CommandPalette, ContextMenu};
 pub use panel::{Motion, Panel, PanelEntry, PanelId};
 pub use permission_dialog::{
     OwnerField, PermissionDialog, PermissionKind, mode_label, symbolic_permissions,
@@ -152,6 +152,8 @@ pub trait FileLauncher {
     fn open_editor(&mut self, path: &std::path::Path) -> Result<(), String>;
     /// Runs an executable after the user confirmed the exact path.
     fn run_executable(&mut self, path: &std::path::Path) -> Result<(), String>;
+    /// Runs a configured custom action as program plus arguments (feature 159).
+    fn run_custom_action(&mut self, action_id: &str, path: &std::path::Path) -> Result<(), String>;
 }
 
 /// Runs the interactive interface until the user quits.
@@ -1324,6 +1326,7 @@ fn refuse_read_only_open(app: &mut App, request: &OpenRequest) -> bool {
     let (kind, operation) = match request.kind {
         OpenKind::Editor => (OperationKind::Edit, "external editor"),
         OpenKind::Run => (OperationKind::Run, "running executables"),
+        OpenKind::Custom => (OperationKind::CustomAction, "running custom actions"),
         OpenKind::System => (OperationKind::OpenSystem, "open"),
     };
     OperationLogEntry::new(
@@ -1346,6 +1349,7 @@ fn open_outcome_record<'a>(
         OpenKind::System => OperationKind::OpenSystem,
         OpenKind::Editor => OperationKind::Edit,
         OpenKind::Run => OperationKind::Run,
+        OpenKind::Custom => OperationKind::CustomAction,
     };
     match outcome {
         Ok(()) => (kind, OperationStatus::Succeeded, None),
@@ -1366,6 +1370,24 @@ fn finish_open_request(app: &mut App, request: &OpenRequest, outcome: Result<(),
 /// Hands a path to the system MIME association without suspending the TUI.
 fn run_system_open(app: &mut App, request: &OpenRequest, launcher: &mut dyn FileLauncher) {
     let outcome = launcher.open_system(&request.path);
+    finish_open_request(app, request, outcome);
+}
+
+/// Executes a custom action request as program plus arguments (feature 159).
+fn run_custom_action_request(
+    app: &mut App,
+    request: &OpenRequest,
+    launcher: &mut dyn FileLauncher,
+) {
+    let Some(action_id) = request.custom_action.as_deref() else {
+        finish_open_request(
+            app,
+            request,
+            Err("custom action request is missing its action id".to_owned()),
+        );
+        return;
+    };
+    let outcome = launcher.run_custom_action(action_id, &request.path);
     finish_open_request(app, request, outcome);
 }
 
@@ -1402,6 +1424,11 @@ fn run_pending_open(
             let outcome = launcher.run_executable(&request.path);
             *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
             finish_open_request(app, &request, outcome);
+        }
+        OpenKind::Custom => {
+            ratatui::restore();
+            run_custom_action_request(app, &request, launcher);
+            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
         }
     }
 
@@ -3121,8 +3148,8 @@ profiles = [
         assert_eq!(
             app.palette()
                 .and_then(CommandPalette::selected)
-                .map(|item| item.action),
-            Some(Action::ShowConnections)
+                .map(|item| item.action()),
+            Some(Some(Action::ShowConnections))
         );
         app.handle_palette_input(PaletteInput::Confirm);
         assert!(app.connections_open());
@@ -3413,8 +3440,8 @@ profiles = [
         assert_eq!(
             app.palette()
                 .and_then(CommandPalette::selected)
-                .map(|item| item.action),
-            Some(Action::CopyToOtherPanel)
+                .map(|item| item.action()),
+            Some(Some(Action::CopyToOtherPanel))
         );
         app.handle_palette_input(PaletteInput::Confirm);
 
@@ -3746,6 +3773,8 @@ profiles = [
     #[derive(Default)]
     struct RecordingLauncher {
         calls: Vec<(&'static str, PathBuf)>,
+        custom_calls: Vec<(String, PathBuf)>,
+        custom_error: Option<String>,
     }
 
     impl FileLauncher for RecordingLauncher {
@@ -3763,6 +3792,142 @@ profiles = [
             self.calls.push(("run_executable", path.to_path_buf()));
             Ok(())
         }
+
+        fn run_custom_action(
+            &mut self,
+            action_id: &str,
+            path: &std::path::Path,
+        ) -> Result<(), String> {
+            self.custom_calls
+                .push((action_id.to_owned(), path.to_path_buf()));
+            match &self.custom_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(()),
+            }
+        }
+    }
+
+    #[test]
+    fn custom_action_requests_run_the_launcher_and_log_outcomes() {
+        let _log_guard = lock_log_capture();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let note = temp.path().join("note.txt");
+        std::fs::write(&note, b"note body").expect("note");
+
+        let mut app = app_listing(temp.path());
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut launcher = RecordingLauncher::default();
+
+        tracing::subscriber::with_default(subscriber, || {
+            let request = OpenRequest {
+                kind: OpenKind::Custom,
+                path: note.clone(),
+                custom_action: Some("file-tool".to_owned()),
+            };
+            run_custom_action_request(&mut app, &request, &mut launcher);
+            assert_eq!(
+                launcher.custom_calls,
+                vec![("file-tool".to_owned(), note.clone())]
+            );
+            assert!(app.notice().is_none());
+
+            launcher.custom_error = Some("custom tool failed".to_owned());
+            let failed = OpenRequest {
+                kind: OpenKind::Custom,
+                path: note.clone(),
+                custom_action: Some("file-tool".to_owned()),
+            };
+            run_custom_action_request(&mut app, &failed, &mut launcher);
+            assert_eq!(app.notice(), Some("custom tool failed"));
+
+            let missing = OpenRequest {
+                kind: OpenKind::Custom,
+                path: note.clone(),
+                custom_action: None,
+            };
+            run_custom_action_request(&mut app, &missing, &mut launcher);
+            assert!(
+                app.notice()
+                    .is_some_and(|notice| notice.contains("missing its action id")),
+                "notice: {:?}",
+                app.notice()
+            );
+            assert_eq!(
+                launcher.custom_calls.len(),
+                2,
+                "a request without an action id never reaches the launcher"
+            );
+        });
+
+        let logged = log.contents();
+        assert!(
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"custom_action\"")
+                    && line.contains("status=\"succeeded\"")),
+            "missing successful custom action log: {logged}"
+        );
+        assert!(
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"custom_action\"")
+                    && line.contains("status=\"failed\"")
+                    && line.contains("custom tool failed")),
+            "missing failed custom action log: {logged}"
+        );
+        assert!(
+            !logged.contains("note body"),
+            "log leaked file content: {logged}"
+        );
+    }
+
+    #[test]
+    fn read_only_refuses_forged_custom_action_requests_and_logs_them() {
+        let _log_guard = lock_log_capture();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let note = temp.path().join("note.txt");
+        std::fs::write(&note, b"note body").expect("note");
+
+        let mut app = app_listing(temp.path());
+        app.set_read_only(true);
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut launcher = RecordingLauncher::default();
+
+        tracing::subscriber::with_default(subscriber, || {
+            let request = OpenRequest {
+                kind: OpenKind::Custom,
+                path: note.clone(),
+                custom_action: Some("file-tool".to_owned()),
+            };
+            assert!(refuse_read_only_open(&mut app, &request));
+            assert_eq!(
+                app.notice(),
+                Some("Read-only mode: running custom actions is disabled.")
+            );
+            if !refuse_read_only_open(&mut app, &request) {
+                run_custom_action_request(&mut app, &request, &mut launcher);
+            }
+            assert!(launcher.custom_calls.is_empty());
+        });
+
+        let logged = log.contents();
+        assert!(
+            logged
+                .lines()
+                .any(|line| line.contains("operation=\"custom_action\"")
+                    && line.contains("status=\"refused\"")),
+            "missing refused custom action log: {logged}"
+        );
     }
 
     #[test]

@@ -7,7 +7,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use rcommander_config::{
-    Column, Config, External, Favorites, KeyProfile, Keybindings, Layout, Panels, SortKey,
+    Associations, Column, Config, ContextMenus, CustomActions, External, Favorites, KeyProfile,
+    Keybindings, Layout, Panels, SortKey,
 };
 
 fn example_path() -> PathBuf {
@@ -98,6 +99,9 @@ fn example_config_parses_and_validates() {
             editor: vec!["nano".to_owned(), "{path}".to_owned()],
         }
     );
+    assert_eq!(config.custom_actions, CustomActions::default());
+    assert_eq!(config.context_menus, ContextMenus::default());
+    assert_eq!(config.associations, Associations::default());
     assert_eq!(config.favorites, Favorites::default());
     assert_eq!(config.transfers.concurrency, 2);
     assert_eq!(config.search.ripgrep, None);

@@ -362,6 +362,35 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   odmítne), log operací bez tajných údajů a úplné vynucení read-only (E7-T06,
   ADR-057) jsou hotové.
 
+## Vlastní akce, kontextové nabídky a asociace
+
+- **Bezpečnost spouštění (funkce 159):** vlastní akce je vždy program +
+  pole argumentů (`std::process::Command`), nikdy shellový řetězec ani
+  interpolace cesty do příkazové řádky. Program nesmí obsahovat `{path}`;
+  v argumentech se placeholder nahradí nejvýše jednou přesnými bajty
+  `OsStr`, takže mezery, uvozovky, `;`, `$()`, nové řádky ani non-UTF8
+  bajty nezmění hranice argumentů. Validace konfigurace i běhová validace
+  v `Launcher` odmítnou prázdný/řídicí program, řídicí argumenty a více
+  placeholderů. `run_custom_action` nejprve ověří cestu (`validate_path`),
+  takže relativní, prázdné a NUL cesty se odmítnou před spuštěním procesu.
+- **Hranice kontextu a read-only (funkce 160, 198):** vlastní položky
+  kontextové nabídky se vážou pouze na nakonfigurovaný kontext a jsou
+  připojené za vestavěné položky, takže nemohou odstranit ani přepsat
+  výchozí ovládání. Vlastní akce se odmítnou na vzdáleném panelu (cesta
+  by nepatřila lokálnímu programu) a v read-only režimu je odmítne jak
+  fronta `App`, tak obranná kontrola event loopu; odmítnutí i výsledek se
+  zalogují jako `OperationKind::CustomAction` bez obsahu souborů nebo
+  tajných údajů. Externí program však může dělat cokoli, co dovolí
+  oprávnění procesu; aplikace ho nesandboxuje a varování read-only režimu
+  pro externí shell zůstává.
+- **Asociace (funkce 161):** výslovná asociace přepíše výchozí chování
+  pouze pro nakonfigurovanou příponu a jen když je akce známá a
+  validovaná; bez záznamu se cesta předá systémové asociaci MIME přes
+  `gio open` (nebo internímu archivu podle stávajících pravidel). Adresáře
+  a spustitelné soubory se asociací nespouštějí. Testy používají jen
+  falešné skripty a `tempfile` adresáře, nikoli skutečné uživatelské
+  soubory ani shell příkazové řádky.
+
 ## Log operací, read-only režim a externí shell
 
 - **Log operací (197):** `rcommander_core::oplog` vede typované záznamy
@@ -385,8 +414,8 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   kopii do druhého panelu, trvalé mazání, symbolické/pevné odkazy,
   chmod/chown, archivní extrakci/tvorbu/přidání, plánování i provádění
   synchronizace a přenosy; čtení, archivní test integrity a systémové
-  otevření přes GIO (`Enter`) zůstávají dostupné. Externí editor a spuštění
-  programu se odmítnou.
+  otevření přes GIO (`Enter`) zůstávají dostupné. Externí editor, spuštění
+  programu a vlastní akce se odmítnou.
 - **Varování pro externí shell:** Aplikace nemůže omezit shell ani programy
   spuštěné mimo ni. Stavový řádek proto v read-only režimu zobrazuje
   `READ-ONLY · external shells unrestricted`; toto omezení je vědomé a není
@@ -461,3 +490,17 @@ ověřuje kromě read-only archivního scénáře také scénář 9 se dvoufázo
 potvrzením mazání a zrušení blokovaného přenosu ve frontě se zachováním
 původního cíle a responzivitou UI. Testy používají `tempfile` a izolované
 fake backendy, nikoli reálná uživatelská data.
+
+Vlastní akce, kontextové nabídky a asociace (E8-T01) testují
+`crates/config/src/model.rs` a `crates/config/tests/example_config.rs`
+(parsování, výchozí hodnoty, validace ID/programu/argumentů/kontextů/
+přípon a explicitní lookup asociace), `crates/tui/src/{palette,ui}.rs`
+(vlastní položky v paletě a kontextové nabídce, zachování výchozích položek
+a vykreslení), `crates/tui/src/app.rs` (vazby na soubor/adresář/panel,
+výběr cílového adresáře, přednost výslovné asociace před GIO i archivem,
+read-only a vzdálené odmítnutí) a `crates/app/src/launch.rs` s falešnými
+skripty (spuštění programu + argumentů bez shellu, mezery, metaznaky,
+non-UTF8 cesta, chybějící program, neplatná akce, nenulový exit);
+`crates/tui/src/lib.rs` ověřuje log `CustomAction` a odmítnutí read-only.
+Testovací programy jsou jen dočasné skripty v `tempfile`, nikoli reálné
+uživatelské soubory.

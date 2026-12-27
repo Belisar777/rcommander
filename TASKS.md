@@ -1501,11 +1501,12 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   sync plán, read-only hranice a známá omezení; `ADR-058`. Povinné
   kontroly a release build prošly (968 testů, 0 selhalo, 7 ignorovaných).
 
-## Etapa 8 — Linux integrace (TODO)
+## Etapa 8 — Linux integrace (IN_PROGRESS)
 
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
-jsou **Neimplementovat**.
+jsou **Neimplementovat**. E8-T01 je hotový; E8-T02 až E8-T08 zůstávají
+`TODO` a další úkol se nezačíná bez výslovného pokynu uživatele.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1514,8 +1515,9 @@ jsou **Neimplementovat**.
   kontextové nabídky a asociace souborů s předností systémového MIME,
   pokud není výslovně přepsána.
 - Závislosti: E1-T08 (kontextová nabídka), E2-T13 (spouštění programů).
-- Soubory: `crates/config/src/{model,keymap}.rs`,
-  `crates/tui/src/{app,palette,ui}.rs`, `crates/app/src/launch.rs`,
+- Soubory: `crates/config/src/{model,lib}.rs`,
+  `crates/tui/src/{app,palette,ui,lib}.rs`, `crates/app/src/launch.rs`,
+  `crates/core/src/oplog.rs`, `crates/config/tests/example_config.rs`,
   `config.example.toml`.
 - Akceptace:
   - akce se spouštějí bez shellu jako program + argumenty a bezpečně
@@ -1523,7 +1525,30 @@ jsou **Neimplementovat**.
   - vlastní nabídky se vážou na kontext a nerozbijí výchozí ovládání;
   - systémové MIME asociace zůstávají výchozí, explicitní přepis má
     přednost; testy s falešnými programy a ne-UTF8 cestami.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-27). Schéma `[custom_actions]`, `[context_menus]`
+  a `[associations]` v `rcommander_config` validuje jedinečná ID akcí,
+  neprázdné/bezřídicí popisky a programy, `{path}` nejvýše jednou v
+  argumentech (nikdy v programu), známé akce, jedinečné vazby akce+kontext
+  a přípony bez tečky/mezer/duplicit (case-insensitive). Akce se v paletě
+  a kontextové nabídce zobrazí jako `Command::CustomAction`; výchozí
+  položky zůstávají první a vlastní se připojí podle kontextu
+  `entry`/`file`/`directory`/`panel`. `App` řeší výslovnou asociaci před
+  interní detekcí archivu i GIO; bez asociace zůstává výchozí `gio open`
+  a chování archivů. `Launcher::run_custom_action` spouští program + `OsString`
+  argumenty bez shellu, zachovává mezery, metaznaky i non-UTF8 bajty cesty
+  a vrací typované chyby pro neznámou akci, neplatný program/argument,
+  více `{path}`, chybějící program, relativní cestu a nenulový exit.
+  Read-only režim i vzdálené panely vlastní akce odmítnou; výsledek se
+  loguje jako `OperationKind::CustomAction` (`Succeeded`/`Failed`/`Refused`)
+  bez obsahu souboru. Testy: konfigurace (parsování, validace, výchozí
+  hodnoty, ukázkový config), paleta/kontextové nabídky a jejich vykreslení,
+  výběr cíle a precedence asociací v `App`, spuštění falešných programů
+  v `Launcher` (mezery, metaznaky, non-UTF8, chyby) a event-loop log/odmítnutí
+  read-only. Při povinném ověření byla navíc opravena časová podmínka
+  `OperationQueue::cancel`: manažer potvrdí aplikaci zrušení před návratem,
+  takže worker blokovaný v I/O už po uvolnění brány necommitne cíl; přidán
+  regresní test. `SPEC.md` beze změny, žádná nová závislost; 178/179 nejsou
+  implementované.
 
 ### E8-T02 — Integrovaný příkazový řádek, historie a doplňování
 

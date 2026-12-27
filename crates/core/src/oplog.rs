@@ -63,6 +63,8 @@ pub enum OperationKind {
     Edit,
     /// Running an executable.
     Run,
+    /// Running a configured custom action (features 159–161).
+    CustomAction,
     /// Connecting to a remote profile.
     Connect,
 }
@@ -95,6 +97,7 @@ impl OperationKind {
             Self::OpenSystem => "open_system",
             Self::Edit => "edit",
             Self::Run => "run",
+            Self::CustomAction => "custom_action",
             Self::Connect => "connect",
         }
     }

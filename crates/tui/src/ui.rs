@@ -183,10 +183,7 @@ fn render_palette_dialog(frame: &mut Frame<'_>, palette: &CommandPalette, theme:
 
     let items: Vec<ListItem<'_>> = visible[start..end]
         .iter()
-        .map(|item| {
-            let line = format!("{}  {}", item.label, item.shortcut);
-            ListItem::new(columns::fit(&line, list_area.width))
-        })
+        .map(|item| ListItem::new(columns::fit(&item.display_line(), list_area.width)))
         .collect();
 
     let mut state = ListState::default();
@@ -1237,10 +1234,7 @@ fn render_context_menu(frame: &mut Frame<'_>, menu: &ContextMenu, theme: Theme) 
 
     let items: Vec<ListItem<'_>> = menu.items()[start..end]
         .iter()
-        .map(|item| {
-            let line = format!("{}  {}", item.label, item.shortcut);
-            ListItem::new(columns::fit(&line, inner.width))
-        })
+        .map(|item| ListItem::new(columns::fit(&item.display_line(), inner.width)))
         .collect();
 
     let mut state = ListState::default();
@@ -2320,6 +2314,57 @@ mod tests {
         assert_eq!(app.panel(PanelId::Left).cursor(), 1);
         let menu = app.context_menu().expect("menu");
         assert_eq!((menu.anchor_column(), menu.anchor_row()), (6, 2));
+    }
+
+    #[test]
+    fn custom_actions_render_in_the_palette_and_context_menu() {
+        let mut config = Config::default();
+        config.custom_actions.entries = vec![rcommander_config::CustomAction {
+            id: "inspect".to_owned(),
+            label: "Inspect selected".to_owned(),
+            program: "tool".to_owned(),
+            args: vec!["{path}".to_owned()],
+        }];
+        config.context_menus.entries = vec![rcommander_config::ContextMenuItem {
+            action: "inspect".to_owned(),
+            context: rcommander_config::MenuContext::File,
+        }];
+        let config =
+            Config::from_toml_str(&config.to_toml_string().expect("serializes")).expect("valid");
+        let mut app = App::with_options(ShellOptions {
+            config: config.clone(),
+            keymap: config.keymap().expect("keymap"),
+            ..ShellOptions::default()
+        });
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![PanelEntry::new("alpha", EntryKind::Regular)]);
+        app.set_viewport(Rect::new(0, 0, WIDTH, HEIGHT));
+
+        app.handle_action(Action::CommandPalette);
+        for character in "inspect".chars() {
+            app.handle_palette_input(PaletteInput::Char(character));
+        }
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(rendered.contains("Inspect selected"), "palette: {rendered}");
+        app.handle_palette_input(PaletteInput::Cancel);
+
+        app.handle_pointer(
+            PointerEvent {
+                column: 6,
+                row: 1,
+                kind: PointerKind::ContextMenu,
+            },
+            Rect::new(0, 0, WIDTH, HEIGHT),
+        );
+        let rendered = text(&draw(&app, Theme::new(true)));
+        assert!(
+            rendered.contains("Inspect selected"),
+            "context menu: {rendered}"
+        );
+        assert!(
+            rendered.contains("toggle selection"),
+            "default entries remain: {rendered}"
+        );
     }
 
     #[test]

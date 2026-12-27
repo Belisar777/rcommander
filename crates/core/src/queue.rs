@@ -324,7 +324,10 @@ enum QueueCommand<P, O> {
     },
     Pause(OperationId),
     Resume(OperationId),
-    Cancel(OperationId),
+    Cancel {
+        id: OperationId,
+        acknowledged: Sender<()>,
+    },
     JobFinished {
         id: OperationId,
         result: Result<O, String>,
@@ -528,7 +531,10 @@ where
             }
             QueueCommand::Pause(id) => self.pause(id),
             QueueCommand::Resume(id) => self.resume(id),
-            QueueCommand::Cancel(id) => self.cancel(id),
+            QueueCommand::Cancel { id, acknowledged } => {
+                self.cancel(id);
+                let _ = acknowledged.send(());
+            }
             QueueCommand::JobFinished { id, result } => {
                 self.finish_job(id, result);
                 self.schedule_next();
@@ -624,10 +630,17 @@ where
     }
 
     /// Cancels a queued or running operation cooperatively.
+    ///
+    /// The call returns only after the manager has applied the cancellation
+    /// request to the operation record or its active control flag. A running
+    /// job that was blocked in I/O therefore observes cancellation at its next
+    /// checkpoint even if the caller immediately unblocks that I/O.
     pub fn cancel(&self, id: OperationId) -> Result<(), QueueError> {
+        let (acknowledged, ack) = mpsc::channel();
         self.commands
-            .send(QueueCommand::Cancel(id))
-            .map_err(|_| QueueError::Closed)
+            .send(QueueCommand::Cancel { id, acknowledged })
+            .map_err(|_| QueueError::Closed)?;
+        ack.recv().map_err(|_| QueueError::Closed)
     }
 
     /// Receives one pending event without blocking.
@@ -912,6 +925,40 @@ mod tests {
         assert!(
             !ran.load(Ordering::Acquire),
             "a cancelled queued job must never start"
+        );
+    }
+
+    #[test]
+    fn a_blocked_job_observes_cancellation_immediately_after_cancel_returns() {
+        let queue = OperationQueue::<(), ()>::new(1).expect("queue");
+        let (started_tx, started_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let committed = Arc::new(AtomicBool::new(false));
+        let worker_committed = Arc::clone(&committed);
+        let id = queue
+            .submit("blocked io", move |context| {
+                let _ = started_tx.send(());
+                go_rx.recv().map_err(|_| "test gate closed".to_owned())?;
+                context.checkpoint().map_err(|error| error.to_string())?;
+                worker_committed.store(true, Ordering::Release);
+                Ok(())
+            })
+            .expect("submit");
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("job started");
+
+        // The gate is released only after cancel() returned, so a synchronously
+        // processed request must be visible at the worker's next checkpoint.
+        queue.cancel(id).expect("cancel blocked job");
+        go_tx.send(()).expect("release gate");
+
+        let mut outcomes = HashMap::new();
+        wait_for_finished(&queue, &mut outcomes, 1);
+        assert_eq!(outcomes.get(&id), Some(&OperationOutcome::Cancelled));
+        assert!(
+            !committed.load(Ordering::Acquire),
+            "a cancelled job must not commit after its I/O gate unblocks"
         );
     }
 
