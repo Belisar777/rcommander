@@ -3,16 +3,20 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 8 — Linux integrace (dle `SPEC.md` kapitoly 8) —
-  **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE** a
-  otestované (funkce 159–161 a 165–168). E8-T03 (169–171, 173) je nyní
-  **DONE** po úspěšných povinných kontrolách na Ubuntu. E8-T04 až E8-T06
-  jsou **DONE** po společném ověření. E8-T07 (195–196) je **DONE** po
-  kompletní sadě kontrol; E8-T08 zůstává `TODO`.
+  **DONE** (2026-12-28). E8-T01 až E8-T08 jsou dokončené a
+  otestované (funkce 159–161, 165–171, 173–177, 182–183, 195–196).
+  E8-T03 (169–171, 173) je **DONE** po úspěšných kontrolách na Ubuntu.
+  E8-T04 až E8-T06 jsou **DONE** po společném ověření. E8-T07 (195–196) je
+  **DONE** po
+  kompletní sadě kontrol (commit `b35619e`). E8-T08 dokončilo regresní
+  kontrolu dokumentace a celého workspace.
   Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
   (`#[ignore]`).
-- **Poslední ověřené hotové úkoly:** E8-T04 až E8-T06 — spuštění s výběrem,
-  Git status a root práva přes sudo/polkit. Předchozí E8-T03 — shell a terminál v adresáři
+- **Poslední ověřené hotové úkoly:** E8-T08 — regresní kontrola a dokumentace
+  etapy 8; předchozí E8-T07 — pracovní relace; E8-T04 až E8-T06 — spuštění
+  s výběrem, Git status a root práva přes sudo/polkit. Předchozí E8-T03 —
+  shell a terminál v adresáři
   (funkce 169–171, 173); předtím E8-T02 — integrovaný příkazový řádek,
   historie a doplňování (165–168), E8-T01 (vlastní akce,
   kontextové nabídky a asociace souborů, funkce 159–161), E7-T07
@@ -20,9 +24,8 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracováno:** nic v E8-T07; funkce 195–196 jsou implementované a
-  ověřené. E8-T08 nebylo zahájeno.
-- **Další krok:** E8-T08 nezačínat automaticky; navázat až na další pokyn.
+- **Rozpracováno:** nic v etapě 8.
+- **Další krok:** etapa 9 nezačínat bez schválení uživatele.
 - **Režim schvalování:** uživatel výslovně požádal o práci po dvou úkolech
   se souhrnnou kontrolou a následně určil, že se T06 má přidat do stejného
   běhu. E8-T04 až E8-T06 proto tvoří jeden balík; další úkol nezačínat bez
@@ -47,6 +50,13 @@
   spuštění sudo přes oddělené argumenty po uvolnění terminálu. Testy používají
   falešné sudo; žádný privilegovaný příkaz se skutečně nespouštěl.
   Společné ověření prošlo.
+- **E8-T07:** poslední dvojice cest panelů se ukládá do samostatného
+  `session.toml`; raw bajty cest a oprávnění `0600` zachovávají bezpečnost.
+  Commit `b35619e`.
+- **E8-T08:** audit potvrdil stávající testy vlastních akcí, příkazového řádku,
+  explicitního shellu, spuštění s výběrem, Git statusu, sudo a relací.
+  Dokumentace je srovnaná se skutečným chováním. Povinné kontroly prošly;
+  sedm izolovaných live integračních testů zůstalo ignorovaných.
 - **Nástroje (historicky):** na žádost uživatele doplněny chybějící nástroje
   bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
@@ -489,7 +499,7 @@
   scénář 9, stavy fronty, sync plán, read-only hranice a známá omezení
   (ADR-058); celkem 968 testů (7 ignorovaných).
 
-### Etapa 8 — Linux integrace (IN_PROGRESS)
+### Etapa 8 — Linux integrace (DONE)
 
 - **E8-T01** — Vlastní akce, kontextové nabídky a asociace souborů (159–161):
   **DONE** (2026-12-27). `rcommander_config` rozšířeno o validované
@@ -533,9 +543,7 @@
   doplnění (non-UTF8, chybová cesta), neplatný příkaz, falešné programy,
   explicitní shell, read-only logování a vykreslení; celkem 1017 testů
   (7 ignorovaných). Žádná nová závislost; ADR-060.
-- **E8-T03** je `DONE`; E8-T04 (174–176) a E8-T05 (177) jsou implementované,
-  check a testy prošly, ale `BLOCKED` do ověření fmt/Clippy. E8-T06 až
-  E8-T08 jsou `TODO`.
+- **E8-T03 až E8-T08** jsou `DONE`; povinné kontroly etapy 8 prošly.
 
 ### Etapa 9 — Stabilizace (TODO)
 
@@ -559,6 +567,10 @@
 - E8-T04 až E8-T06 (2026-12-28): po aplikaci rustfmt prošly
   `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
   Clippy, `cargo test --workspace` i `cargo build --release`.
+- E8-T07–T08 (2026-12-28): fmt, check, Clippy, `cargo test --workspace`
+  a release build prošly. V prvním sandboxovém běhu testů byly omezené Unix
+  sockety a `chown`; opakovaný workspace běh mimo sandbox prošel. Sedm
+  live integračních testů zůstalo ignorovaných kvůli izolovaným službám.
 
 Prostředí: Ubuntu (toolchain verze v `log-cargo.txt` neuvedena). Datum:
 2026-12-28, po dokončení společného ověření E8-T04 až E8-T06.
@@ -633,10 +645,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   E7-T05 (synchronizace adresářů), E7-T06 (log operací a read-only režim)
   a E7-T07 (akceptační scénáře, dokumentace a regrese) jsou hotové
   a otestované.
-- **Etapa 8 — IN_PROGRESS:** E8-T01 (`159–161`) a E8-T02 (`165–168`) jsou
-  **DONE** a otestované; E8-T03 (`169–171`, `173`) je `DONE`. E8-T04
-  (`174–176`) a E8-T05 (`177`) čekají na společnou kontrolu na Ubuntu;
-  E8-T06 až E8-T08 jsou `TODO`.
+- **Etapa 8 — DONE:** E8-T01 až E8-T08 jsou `DONE`; povinné testy a release
+  build prošly. Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
+  zakázané a nejsou implementované.
   Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
   zakázané a nejsou implementované. Žádný známý bloker E8-T01/E8-T02.
 - **Etapa 9:** `TODO` — neimplementováno; žádné falešné `DONE`.
@@ -767,5 +778,8 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   ukončení uloží dvojici cest. Cílené testy, fmt, check, Clippy a release
   build i `cargo test --workspace` prošly. První testovací běh v sandboxu
   zablokovala omezení Unix socketu/chown; opakování mimo sandbox prošlo.
-- **Další konkrétní krok:** E8-T08 (akceptační scénáře etapy 8) zahájit až
-  po samostatném pokynu; nyní etapa 8 zůstává `IN_PROGRESS`.
+- E8-T08 (funkce 159–161, 165–171, 173–177, 182–183, 195–196) **DONE**;
+  dokumentace, plné workspace
+  testy a release build prošly. Sedm live testů pro externí izolované služby
+  zůstalo ignorovaných.
+- **Další konkrétní krok:** etapa 8 je `DONE`; etapu 9 nezačínat automaticky.

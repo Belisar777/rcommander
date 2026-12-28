@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 8 IN_PROGRESS (E8-T01–T07 DONE; E8-T08 TODO), etapa 7 DONE (výhrady v etapě 2)
+## Stav: etapa 8 DONE (E8-T01–T08), etapa 9 TODO (výhrady v etapě 2 zůstávají)
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -128,7 +128,7 @@ pozadí), přerušení přenosu ve frontě se zachováním původního cíle a
 responzivitu UI během blokovaného I/O; dokumentace popisuje stavy fronty,
 synchronizační plán, read-only hranice a známá omezení (ADR-058).
 
-Etapa 8 je **IN_PROGRESS** (2026-12-28): E8-T01 přinesla vlastní akce jako
+Etapa 8 je **DONE** (2026-12-28): E8-T01 přinesla vlastní akce jako
 program + argumenty bez shellu (`[custom_actions]`), vlastní položky
 akční/kontextové palety a kontextové nabídky (`[context_menus]`) se
 zachováním výchozích položek a explicitní asociace souborů
@@ -147,20 +147,21 @@ event loop s uvolněním/obnovením terminálu a logem `CommandLine`/`Shell`
 a terminál v adresáři aktivního panelu (ADR-061); povinné kontroly na Ubuntu
 prošly. E8-T04 přidává akci pro spuštění příkazu s označenými soubory jako
 samostatnými argumenty, E8-T05 zobrazuje asynchronní Git status aktivního
-lokálního adresáře. Povinné kontroly obou úkolů čekají na společné ověření
-na Ubuntu. E8-T06 přidává jednorázové sudo pouze pro chmod/chown po odmítnutí
-lokálního backendu; ostatní operace se neeskalují. E8-T07 a E8-T08 zůstávají
-nedokončené.
+lokálního adresáře. E8-T04–T08 mají dokončené společné povinné kontroly.
+E8-T06 přidává jednorázové sudo pouze pro chmod/chown po odmítnutí lokálního
+backendu; ostatní operace se neeskalují. E8-T07 ukládá a obnovuje poslední
+dvojici cest panelů. E8-T08 dokončila akceptační a regresní kontrolu etapy 8;
+funkce 178/179 zůstávají zakázané. Všechny povinné workspace kontroly
+prošly; podrobnosti a ignorované live testy jsou v `TASKS.md` a
+`docs/security.md`.
 
-Co zatím **není** implementované: zbývající úkoly Linux integrace (etapa 8
-— skripty, Git status, sudo/polkit a relace; funkce 178/179 jsou zakázané),
-stabilizace (etapa 9), ukládání změn z konfiguračního dialogu a uložených
-filtrů do souboru. Dále
-nejsou dokončeny E2-T11 (kopírování do
-schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip` a chyba se tiše
-ignoruje) a E2-T12 (Undo běžného přejmenování/kopie: `Action::Undo`
-obsluhuje jen dávku hromadného přejmenování; `Journal::undo` je pro běžné
-operace jen stub).
+Etapa 9 (stabilizace, Unicode/non-UTF8 audit, výkonové měření a finální
+akceptační scénáře) ještě není dokončená. Také nejsou dokončeny E2-T11
+(kopírování do schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip`
+a chyba se tiše ignoruje) a E2-T12 (Undo běžného přejmenování/kopie:
+`Action::Undo` obsluhuje jen dávku hromadného přejmenování; `Journal::undo`
+je pro běžné operace jen stub). Ukládání změn z konfiguračního dialogu a
+uložených filtrů do souboru také zůstává mimo hotový rozsah.
 Podrobný přehled je v `TASKS.md` a `PROGRESS.md`.
 Při piping výstupu se TUI vůbec nespustí a binárka vypíše oznámení bez escape
 sekvencí.

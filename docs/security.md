@@ -511,6 +511,18 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   řádku); toto omezení je vědomé a není vydáváno za sandbox operačního
   systému.
 
+## Regresní pokrytí etap 7 a 8
+
+- E8-T01 až E8-T07 mají offline testy pro vlastní akce, raw argumenty a
+  explicitní shell, Git worker a zastaralé výsledky, omezené sudo pro
+  chmod/chown a načítání/ukládání poslední relace. Testovací procesy běží
+  nad `tempfile` nebo fake programy; skutečné sudo, produkční data a externí
+  servery se při workspace testu nepoužívají.
+- `cargo test --workspace` a ostatní povinné kontroly etapy 8 prošly.
+  Izolované FTP/FTPS/SFTP/SMB/keyring live testy jsou označené `#[ignore]`
+  a vyžadují služby popsané výše; jejich vynechání není vydáváno za úspěšný
+  live test.
+
 ## Akceptační scénáře a limity etapy 7
 
 - **Scénář 9 (`SPEC.md` §7):** `crates/tui/tests/acceptance.rs` ověřuje

@@ -746,7 +746,7 @@ předstírat hotové funkce.
   (včetně non-UTF8 a chyb), neplatný příkaz, neznámý program/nulový exit,
   explicitní shell, read-only/vzdálené odmítnutí, logování a vykreslení;
   bez nové závislosti, `SPEC.md` beze změny, funkce 178/179 nejsou
-  implementované a E8-T03 nezačíná automaticky.
+  implementované; bezpečnostní omezení explicitního shellu zůstává stejné.
 
 - **Předání výběru externímu příkazu (funkce 174–176, E8-T04):** akce
   `RunCommandWithSelection` otevře příkazový řádek a připojí označené cesty
@@ -755,17 +755,31 @@ předstírat hotové funkce.
   launcher omezuje příkaz na 1 024 argumentů. Akce je v paletě a má vazbu
   `Alt+Shift+F`. Testy pokrývají přesné argumenty včetně non-UTF8 názvu,
   odmítnutí shellu/prázdného panelu, vykreslení a limit. Povinné kontroly
-  čekají souhrnně s E8-T05 na Ubuntu (ADR-062).
+  fmt/check/Clippy/workspace test/release prošly (ADR-062).
 - **Git status (funkce 177, E8-T05):** event loop průběžně obnovuje stav
   aktivního lokálního adresáře přes `git status --porcelain=v1` na workeru.
   Cesta jde jako samostatný argument a výsledek se aplikuje jen pokud
   adresář zůstává aktivní. Stavový řádek rozlišuje čistý, změněný, chybějící
   Git, adresář mimo repo a chybu; vzdálený panel kontrolu nemá. Testy fake
-  Git skriptů ověřují stavy, worker a non-UTF8 cestu. Bez nové závislosti;
-  funkce 178/179 nejsou dostupné (ADR-063).
+  Git skriptů ověřují stavy, worker a non-UTF8 cestu. Povinné kontroly
+  fmt/check/Clippy/workspace test/release prošly; funkce 178/179 nejsou
+  dostupné (ADR-063).
 - **Jednorázové sudo (funkce 182–183, E8-T06):** root stav se načte při
   startu. Po lokálním `PermissionDenied` při chmod/chown TUI může nabídnout
   potvrzení jediné přesné operace; `sudo` se spouští jako program + argumenty
   po uvolnění terminálu. Read-only, vzdálené panely a proces běžící jako root
-  fallback odmítnou. Jiné operace se neeskalují. Čeká na společné kontroly
-  E8-T04–T06 na Ubuntu (ADR-064).
+  fallback odmítnou. Jiné operace se neeskalují. Povinné kontroly
+  fmt/check/Clippy/workspace test/release prošly; sudo se ověřovalo falešným
+  programem a skutečná eskalace se nespouštěla (ADR-064).
+- **Pracovní relace (funkce 195–196, E8-T07):** `SessionStore` ukládá
+  poslední dvojici absolutních cest panelů do soukromého `session.toml`.
+  Hexadecimální bajtový formát zachovává non-UTF8 názvy; při startu se
+  existující adresáře obnoví a neexistující cesta se nahradí aktuálním
+  adresářem s oznámením. Při normálním ukončení se uloží výsledná dvojice.
+  Testy pokrývají XDG cestu, roundtrip, poškozený soubor a režim `0600`
+  (ADR-065).
+- **Regrese etapy 8 (E8-T08):** workspace testy pokrývají vlastní akce,
+  příkazový řádek, explicitní shell, externí příkaz s výběrem, Git status,
+  sudo/polkit a pracovní relace. Povinné kontroly i release build prošly.
+  Volitelné síťové/keyring integrační testy zůstávají ignorované, protože
+  vyžadují izolované služby; nejsou podmínkou offline workspace testu.

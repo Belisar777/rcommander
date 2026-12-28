@@ -2617,8 +2617,7 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 
 ## ADR-062 — Předání výběru externímu příkazu (E8-T04)
 
-- **Stav:** Implementace připravena; `BLOCKED` do povinných kontrol na Ubuntu
-  (2026-12-28).
+- **Stav:** DONE po povinných kontrolách na Ubuntu (2026-12-28).
 - **Rozsah:** Funkce 174–176. Akce `RunCommandWithSelection` je dostupná
   z palety a má výchozí vazbu `Alt+Shift+F`. Otevře příkazový řádek a předá
   označené cesty jako samostatné argumenty; pokud nic označeno není, předá
@@ -2632,15 +2631,14 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření v kódu:** Testy v `crates/tui/src/app.rs` pokrývají aktuální
   položku, vícenásobný výběr včetně non-UTF8, prázdný panel a odmítnutí
   shellu; UI test ověřuje popisek. `crates/app/src/launch.rs` ověřuje limit
-  argumentů. Před commitem `b53a01c` prošly fmt/check/Clippy/release, ale
-  workspace test selhal v testu E8-T05; po commitu je nutné společný běh
-  zopakovat.
+  argumentů. Společný regresní běh E8-T04 až E8-T07 prošel všemi povinnými
+  kontrolami včetně workspace testů a release buildu.
 - **Závislosti:** Bez nových crate.
 
 ## ADR-063 — Asynchronní Git status aktivního adresáře (E8-T05)
 
-- **Stav:** Implementace připravena; `BLOCKED` do společných kontrol E8-T04
-  a E8-T05 na Ubuntu (2026-12-28).
+- **Stav:** DONE po společných kontrolách E8-T04 až E8-T07 na Ubuntu
+  (2026-12-28).
 - **Rozsah:** Funkce 177. Stav aktivního lokálního adresáře se zobrazuje
   ve stavovém řádku; automaticky se kontroluje při změně adresáře a dále
   každé tři sekundy. Git diff, commit, push a pull se nepřidávají.
@@ -2653,15 +2651,15 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření v kódu:** `crates/tui/src/git_status_worker.rs` používá falešné
   Git skripty pro čistý/změněný stav, chybějící program, chybu, non-UTF8
   argument a asynchronní kanál. `crates/tui/src/app.rs` ověřuje odmítnutí
-  zastaralého výsledku; `crates/tui/src/ui.rs` vykreslení. Před commitem
-  `b53a01c` test `reports_clean_and_changed_worktrees` selhal v workspace
-  běhu; po commitu je nutné společné kontroly z `AGENTS.md` §6 zopakovat.
+  zastaralého výsledku; `crates/tui/src/ui.rs` vykreslení. Následný společný
+  workspace běh prošel; testy potvrzují čistý/změněný stav, chybu i chybějící
+  Git, non-UTF8 cestu a asynchronní worker.
 - **Závislosti:** Bez nových crate.
 
 ## ADR-064 — Omezené jednorázové sudo pro chmod/chown (E8-T06)
 
-- **Stav:** Implementace připravena; `BLOCKED` do společných kontrol E8-T04
-  až E8-T06 na Ubuntu (2026-12-28).
+- **Stav:** DONE po společných kontrolách E8-T04 až E8-T07 na Ubuntu
+  (2026-12-28).
 - **Rozsah:** Funkce 182–183 v uživatelem vybraném minimálním rozsahu.
   Aplikace zjišťuje root stav a nabízí sudo pouze po `PermissionDenied` z
   lokálního chmod/chown. Ostatní zápisy se neeskalují.
@@ -2673,5 +2671,5 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření v kódu:** testy pokrývají potvrzení/zrušení, read-only/root
   odmítnutí, doslovné chmod/chown argumenty, non-UTF8 a metaznaky cesty,
   nenulový exit a chybějící sudo. Testy používají falešné skripty; skutečné
-  sudo se nespouští. Kompletní validační běh T04–T06 zatím čeká na Ubuntu.
+  sudo se nespouští. Společný validační běh T04–T07 prošel na Ubuntu.
 - **Závislosti:** Bez nových crate.

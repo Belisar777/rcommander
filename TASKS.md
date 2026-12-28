@@ -1501,13 +1501,11 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
   sync plán, read-only hranice a známá omezení; `ADR-058`. Povinné
   kontroly a release build prošly (968 testů, 0 selhalo, 7 ignorovaných).
 
-## Etapa 8 — Linux integrace (IN_PROGRESS)
+## Etapa 8 — Linux integrace (DONE)
 
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
-jsou **Neimplementovat**. E8-T01 až E8-T03 jsou hotové. E8-T04 a E8-T05
-jsou implementované a společně ověřené. E8-T06 je implementovaný v omezeném
-rozsahu a společně ověřený; E8-T07 je `DONE`, E8-T08 zůstává `TODO`.
+jsou **Neimplementovat**. E8-T01 až E8-T08 jsou hotové; etapa 8 je ověřená.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1731,7 +1729,14 @@ rozsahu a společně ověřený; E8-T07 je `DONE`, E8-T08 zůstává `TODO`.
   - dokumentace popíše read-only varování pro externí shell a bezpečnostní
     pravidla;
   - povinné kontroly projdou.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-28). Audit potvrdil testovací pokrytí vlastních
+  akcí, příkazového řádku, explicitního shellu, spuštění nad výběrem, Git
+  statusu, omezeného sudo a relací. Bezpečnostní a architektonická dokumentace
+  odpovídá implementaci; ADR-062 až ADR-065 už neuvádějí blokované kontroly.
+  Povinné `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` a `cargo build --release` prošly. Sedm volitelných
+  integračních testů zůstalo ignorovaných kvůli potřebným izolovaným službám.
 
 ## Etapa 9 — Stabilizace (TODO)
 
