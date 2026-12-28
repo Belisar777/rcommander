@@ -1603,6 +1603,34 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
     let id = app.active_panel();
     let panel = app.panel(id);
 
+    if let Some(line) = app.command_line() {
+        let trimmed = line
+            .bytes()
+            .iter()
+            .copied()
+            .find(|byte| !byte.is_ascii_whitespace());
+        let label = if trimmed == Some(b'!') {
+            " Shell (explicit): "
+        } else {
+            " Command: "
+        };
+        let mut spans = vec![
+            Span::styled(format!(" {} ", id.title()), theme.panel_title_style(true)),
+            Span::styled(label, theme.panel_title_style(true)),
+            Span::raw(line.display_before_cursor()),
+            Span::raw("_"),
+            Span::raw(line.display_after_cursor()),
+            Span::raw("  Enter run · Tab complete · Esc/Ctrl+C cancel"),
+        ];
+        if app.is_read_only() {
+            spans.push(Span::styled(
+                format!(" · {READ_ONLY_WARNING}"),
+                theme.notice_style(),
+            ));
+        }
+        return Paragraph::new(Line::from(spans));
+    }
+
     if app.filter_editing() {
         let spans = vec![
             Span::styled(format!(" {} ", id.title()), theme.panel_title_style(true)),
@@ -1706,8 +1734,8 @@ mod tests {
     use super::*;
     use crate::app::{FavoriteDirectory, ShellOptions};
     use crate::input::{
-        ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind, SearchInput,
-        VirtualPanelInput,
+        CommandLineInput, ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind,
+        SearchInput, VirtualPanelInput,
     };
     use crate::panel::PanelEntry;
     use crate::theme::EntryKind;
@@ -3579,5 +3607,36 @@ profiles = [
             "warning must stay visible beside a notice: {status}"
         );
         assert!(!app.create_dialog_open());
+    }
+
+    #[test]
+    fn status_line_renders_command_line_cursor_shell_marker_and_read_only_warning() {
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left)
+            .visit_directory(Path::new("/tmp"));
+        app.handle_action(Action::CommandLine);
+        for character in "echo hi".chars() {
+            app.handle_command_line_input(CommandLineInput::Char(character));
+        }
+        app.handle_command_line_input(CommandLineInput::Left);
+        let buffer = draw_sized(&app, Theme::new(true), 160, 24);
+        let status = row_text(&buffer, STATUS_ROW);
+        assert!(status.contains("Command: echo h_i"), "{status}");
+        assert!(status.contains("Enter run"), "{status}");
+        assert!(status.contains("Esc/Ctrl+C cancel"), "{status}");
+
+        app.handle_command_line_input(CommandLineInput::Cancel);
+        app.handle_action(Action::CommandLine);
+        for character in "!echo hi".chars() {
+            app.handle_command_line_input(CommandLineInput::Char(character));
+        }
+        let buffer = draw_sized(&app, Theme::new(true), 160, 24);
+        let status = row_text(&buffer, STATUS_ROW);
+        assert!(status.contains("Shell (explicit): !echo hi_"), "{status}");
+
+        app.set_read_only(true);
+        let buffer = draw_sized(&app, Theme::new(true), 160, 24);
+        let status = row_text(&buffer, STATUS_ROW);
+        assert!(status.contains(READ_ONLY_WARNING), "{status}");
     }
 }

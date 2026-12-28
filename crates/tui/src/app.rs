@@ -33,6 +33,9 @@ use crate::archive_panel::ArchivePanel;
 use crate::archive_worker::{ArchiveOutcome, ArchiveRequest};
 use crate::batch_rename_dialog::BatchRenameDialog;
 use crate::clipboard::copy_to_clipboard;
+use crate::command_line::{
+    CommandHistory, CommandLine, CompletionOutcome, ParsedCommand, parse_command,
+};
 use crate::config_dialog::{ChangeDirection, ConfigDialog};
 use crate::confirm_dialog::ConfirmDialog;
 use crate::copy_dialog::CopyDialog;
@@ -41,8 +44,8 @@ use crate::delete_dialog::{DeleteDialog, DeleteTarget};
 use crate::geometry;
 use crate::info::FileInfo;
 use crate::input::{
-    BatchRenameInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput,
-    PointerEvent, PointerKind, SearchInput, VirtualPanelInput,
+    BatchRenameInput, CommandLineInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput,
+    PermissionInput, PointerEvent, PointerKind, SearchInput, VirtualPanelInput,
 };
 use crate::link_dialog::{LinkDialog, LinkKind};
 use crate::palette::{
@@ -276,6 +279,32 @@ pub struct OpenRequest {
     pub path: PathBuf,
     /// Configured custom action id when `kind` is [`OpenKind::Custom`].
     pub custom_action: Option<String>,
+}
+
+/// How an integrated command-line request is executed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandRequestKind {
+    /// Program plus literal arguments without a shell (features 165, 166).
+    Program {
+        /// Program name or path.
+        program: OsString,
+        /// Literal arguments.
+        arguments: Vec<OsString>,
+    },
+    /// Explicit `!` shell script passed as one `sh -c` argument (feature 165).
+    Shell {
+        /// Raw shell script.
+        script: OsString,
+    },
+}
+
+/// A validated command waiting for the event loop to launch it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandRequest {
+    /// Program request or explicit shell request.
+    pub kind: CommandRequestKind,
+    /// Active local panel directory used as the child working directory.
+    pub working_directory: Option<PathBuf>,
 }
 
 /// A pending explicit execution with its confirmation dialog.
@@ -618,6 +647,9 @@ pub struct App {
     config: Config,
     keymap: Keymap,
     filter_editing: bool,
+    command_line: Option<CommandLine>,
+    command_history: CommandHistory,
+    pending_command: Option<CommandRequest>,
     quitting: bool,
     read_only: bool,
     notice: Option<String>,
@@ -716,6 +748,9 @@ impl App {
             config: options.config,
             keymap: options.keymap,
             filter_editing: false,
+            command_line: None,
+            command_history: CommandHistory::new(),
+            pending_command: None,
             quitting: false,
             read_only: options.read_only,
             notice: None,
@@ -750,6 +785,30 @@ impl App {
     #[must_use]
     pub fn filter_editing(&self) -> bool {
         self.filter_editing
+    }
+
+    /// Command line currently being edited, if any (features 165–168).
+    #[must_use]
+    pub fn command_line(&self) -> Option<&CommandLine> {
+        self.command_line.as_ref()
+    }
+
+    /// True while the integrated command line owns the keyboard.
+    #[must_use]
+    pub fn command_line_editing(&self) -> bool {
+        self.command_line.is_some()
+    }
+
+    /// Command history, kept separate from each panel's directory history.
+    #[must_use]
+    pub fn command_history(&self) -> &CommandHistory {
+        &self.command_history
+    }
+
+    /// Takes the pending command-line request for the event loop.
+    #[must_use]
+    pub fn take_command_request(&mut self) -> Option<CommandRequest> {
+        self.pending_command.take()
     }
 
     /// Configured favorite directories (feature 013).
@@ -1740,6 +1799,13 @@ impl App {
     /// context menu, favorites, file info) consume actions before they reach
     /// the panels; `Cancel` ends the application when no modal owns it.
     pub fn handle_action(&mut self, action: Action) {
+        if self.command_line.is_some() {
+            if matches!(action, Action::Cancel | Action::CommandLine) {
+                self.cancel_command_line();
+            }
+            return;
+        }
+
         if self.palette.is_some() {
             if matches!(action, Action::Cancel | Action::CommandPalette) {
                 self.palette = None;
@@ -1948,6 +2014,7 @@ impl App {
             Action::InvertSelection => self.invert_selection(),
             Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
+            Action::CommandLine => self.start_command_line(),
             Action::Open => self.open_current(),
             Action::ExtractArchive => self.start_extract_archive(),
             Action::CreateArchive => self.start_create_archive(),
@@ -3682,6 +3749,171 @@ impl App {
         self.notice = None;
     }
 
+    /// Opens the integrated command line on a local active panel.
+    fn start_command_line(&mut self) {
+        if self.active_panel_is_remote() {
+            self.set_notice("Command line is only available on local panels.");
+            return;
+        }
+        self.command_line = Some(CommandLine::new());
+        self.notice = None;
+    }
+
+    fn cancel_command_line(&mut self) {
+        self.command_line = None;
+        self.notice = None;
+    }
+
+    /// Applies one command-line keystroke (features 165–168).
+    ///
+    /// Returns false when the command line is not being edited, so the caller
+    /// can fall back to the configured keymap.
+    pub fn handle_command_line_input(&mut self, input: CommandLineInput) -> bool {
+        if self.command_line.is_none() {
+            return false;
+        }
+
+        match input {
+            CommandLineInput::Char(character) => {
+                if let Some(line) = self.command_line.as_mut() {
+                    line.insert_char(character);
+                }
+                self.notice = None;
+            }
+            CommandLineInput::Backspace => {
+                if let Some(line) = self.command_line.as_mut() {
+                    line.backspace();
+                }
+                self.notice = None;
+            }
+            CommandLineInput::Delete => {
+                if let Some(line) = self.command_line.as_mut() {
+                    line.delete();
+                }
+                self.notice = None;
+            }
+            CommandLineInput::Left => {
+                if let Some(line) = self.command_line.as_mut() {
+                    line.move_left();
+                }
+            }
+            CommandLineInput::Right => {
+                if let Some(line) = self.command_line.as_mut() {
+                    line.move_right();
+                }
+            }
+            CommandLineInput::Home => {
+                if let Some(line) = self.command_line.as_mut() {
+                    line.move_home();
+                }
+            }
+            CommandLineInput::End => {
+                if let Some(line) = self.command_line.as_mut() {
+                    line.move_end();
+                }
+            }
+            CommandLineInput::HistoryPrevious => {
+                let history = &self.command_history;
+                if let Some(line) = self.command_line.as_mut() {
+                    line.history_previous(history);
+                }
+                self.notice = None;
+            }
+            CommandLineInput::HistoryNext => {
+                let history = &self.command_history;
+                if let Some(line) = self.command_line.as_mut() {
+                    line.history_next(history);
+                }
+                self.notice = None;
+            }
+            CommandLineInput::Complete => {
+                let Some(directory) = self
+                    .panel(self.active_panel)
+                    .current_directory()
+                    .map(Path::to_path_buf)
+                else {
+                    self.set_notice("The active panel has no directory for completion.");
+                    return true;
+                };
+                let outcome = self
+                    .command_line
+                    .as_mut()
+                    .map(|line| line.complete_path(&directory));
+                match outcome {
+                    Some(CompletionOutcome::Completed) => self.notice = None,
+                    Some(CompletionOutcome::NoMatch) => self.set_notice("No path completion."),
+                    Some(CompletionOutcome::Ambiguous) => {
+                        self.set_notice(
+                            "Multiple path completions; press Tab after more characters.",
+                        );
+                    }
+                    None => {}
+                }
+            }
+            CommandLineInput::Confirm => self.submit_command_line(),
+            CommandLineInput::Cancel => self.cancel_command_line(),
+        }
+        true
+    }
+
+    /// Parses, validates and queues the current command line.
+    fn submit_command_line(&mut self) {
+        let Some(line) = self.command_line.as_ref() else {
+            return;
+        };
+        let input = line.bytes().to_vec();
+        let parsed = match parse_command(&input) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                self.set_notice(format!("Invalid command: {error}"));
+                return;
+            }
+        };
+        let kind = match parsed {
+            ParsedCommand::Program { program, arguments } => {
+                CommandRequestKind::Program { program, arguments }
+            }
+            ParsedCommand::Shell { script } => CommandRequestKind::Shell { script },
+        };
+        let operation = match &kind {
+            CommandRequestKind::Program { .. } => OperationKind::CommandLine,
+            CommandRequestKind::Shell { .. } => OperationKind::Shell,
+        };
+
+        if self.read_only {
+            OperationLogEntry::new(
+                operation,
+                OperationStatus::Refused,
+                Vec::new(),
+                Some("read-only mode"),
+            )
+            .emit();
+            self.command_line = None;
+            self.set_notice(format!(
+                "Read-only mode: commands are disabled. {READ_ONLY_WARNING}"
+            ));
+            return;
+        }
+
+        if self.active_panel_is_remote() {
+            self.command_line = None;
+            self.set_notice("Command line is only available on local panels.");
+            return;
+        }
+
+        let working_directory = self
+            .panel(self.active_panel)
+            .current_directory()
+            .map(Path::to_path_buf);
+        self.command_history.record(&input);
+        self.command_line = None;
+        self.notice = None;
+        self.pending_command = Some(CommandRequest {
+            kind,
+            working_directory,
+        });
+    }
+
     /// Applies one quick-filter keystroke.
     ///
     /// Returns false when the filter is not being edited, so the caller can
@@ -3754,7 +3986,8 @@ impl App {
     /// The wheel scrolls the panel under the pointer without changing which
     /// panel is active. Modal overlays ignore pointer events.
     pub fn handle_pointer(&mut self, pointer: PointerEvent, viewport: Rect) {
-        if self.palette.is_some()
+        if self.command_line.is_some()
+            || self.palette.is_some()
             || self.favorites_open
             || self.connections_open
             || self.info_open
@@ -5246,6 +5479,7 @@ mod tests {
     use crate::permission_dialog::OwnerField;
     use crate::theme::EntryKind;
     use crate::virtual_panel::ResultEntry;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::path::Path;
 
     fn viewport() -> Rect {
@@ -9528,6 +9762,238 @@ action = "file-tool"
         assert_eq!(
             empty.notice(),
             Some("There is no entry or directory for this custom action.")
+        );
+    }
+
+    fn type_command_line(app: &mut App, text: &str) {
+        for character in text.chars() {
+            assert!(
+                app.handle_command_line_input(CommandLineInput::Char(character)),
+                "command line must own the keyboard"
+            );
+        }
+    }
+
+    #[test]
+    fn command_line_edits_and_cancels_without_executing_or_recording_history() {
+        let mut app = app_in_directory("/dir");
+        assert!(!app.handle_command_line_input(CommandLineInput::Char('x')));
+
+        app.handle_action(Action::CommandLine);
+        assert!(app.command_line_editing());
+        type_command_line(&mut app, "echo hi");
+        app.handle_command_line_input(CommandLineInput::Backspace);
+        app.handle_command_line_input(CommandLineInput::Char('!'));
+        assert_eq!(
+            app.command_line().map(CommandLine::display_text),
+            Some("echo h!".to_owned())
+        );
+
+        app.handle_command_line_input(CommandLineInput::Cancel);
+        assert!(!app.command_line_editing());
+        assert!(app.take_command_request().is_none());
+        assert!(app.command_history().is_empty());
+        assert!(!app.is_quitting());
+        assert!(app.notice().is_none());
+
+        // While the command line owns the keyboard, other panel actions are
+        // ignored and Cancel clears the line instead of quitting the app.
+        app.handle_action(Action::CommandLine);
+        assert!(app.command_line_editing());
+        app.handle_action(Action::Delete);
+        assert!(!app.delete_dialog_open());
+        app.handle_action(Action::Cancel);
+        assert!(!app.command_line_editing());
+        assert!(!app.is_quitting());
+    }
+
+    #[test]
+    fn command_line_submits_program_and_arguments_without_a_shell() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).visit_directory(temp.path());
+        let input = "printf '%s\\n' \"a b\" ';$(touch pwned)' * $HOME";
+        app.handle_action(Action::CommandLine);
+        type_command_line(&mut app, input);
+        app.handle_command_line_input(CommandLineInput::Confirm);
+
+        assert!(!app.command_line_editing());
+        let request = app.take_command_request().expect("command request");
+        assert_eq!(request.working_directory.as_deref(), Some(temp.path()));
+        let CommandRequestKind::Program { program, arguments } = request.kind else {
+            panic!("expected program request");
+        };
+        assert_eq!(program, OsString::from("printf"));
+        let arguments: Vec<String> = arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            arguments,
+            vec!["%s\\n", "a b", ";$(touch pwned)", "*", "$HOME"]
+        );
+        assert_eq!(
+            app.command_history().entries(),
+            &[input.as_bytes().to_vec()]
+        );
+        assert_eq!(
+            app.panel(PanelId::Left).history().entries(),
+            &[temp.path().to_path_buf()],
+            "command history must stay separate from directory history"
+        );
+        assert!(app.notice().is_none());
+    }
+
+    #[test]
+    fn command_line_history_arrows_are_independent_of_directory_history() {
+        let mut app = app_in_directory("/one");
+        for input in ["echo one", "echo two"] {
+            app.handle_action(Action::CommandLine);
+            type_command_line(&mut app, input);
+            app.handle_command_line_input(CommandLineInput::Confirm);
+            assert!(app.take_command_request().is_some());
+        }
+
+        app.handle_action(Action::CommandLine);
+        app.handle_command_line_input(CommandLineInput::HistoryPrevious);
+        assert_eq!(
+            app.command_line().map(CommandLine::bytes),
+            Some(b"echo two".as_slice())
+        );
+        app.handle_command_line_input(CommandLineInput::HistoryPrevious);
+        assert_eq!(
+            app.command_line().map(CommandLine::bytes),
+            Some(b"echo one".as_slice())
+        );
+        app.handle_command_line_input(CommandLineInput::HistoryNext);
+        assert_eq!(
+            app.command_line().map(CommandLine::bytes),
+            Some(b"echo two".as_slice())
+        );
+        app.handle_command_line_input(CommandLineInput::Cancel);
+
+        app.panel_mut(PanelId::Left)
+            .visit_directory(Path::new("/two"));
+        assert_eq!(
+            app.panel(PanelId::Left).history().entries(),
+            &[PathBuf::from("/one"), PathBuf::from("/two")]
+        );
+        assert_eq!(app.command_history().entries().len(), 2);
+        assert_eq!(
+            app.command_history().entries(),
+            &[b"echo one".to_vec(), b"echo two".to_vec()]
+        );
+    }
+
+    #[test]
+    fn command_line_completion_preserves_non_utf8_paths_and_reports_failures() {
+        use std::fs;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let raw_name = OsString::from_vec(b"raw-\xff.txt".to_vec());
+        fs::write(temp.path().join(&raw_name), b"x").expect("raw file");
+        let mut app = App::new();
+        app.panel_mut(PanelId::Left).visit_directory(temp.path());
+
+        app.handle_action(Action::CommandLine);
+        type_command_line(&mut app, "cat raw-");
+        app.handle_command_line_input(CommandLineInput::Complete);
+        assert_eq!(
+            app.command_line().map(CommandLine::bytes),
+            Some(b"cat raw-\xff.txt".as_slice())
+        );
+        assert!(app.notice().is_none());
+        app.handle_command_line_input(CommandLineInput::Confirm);
+        let request = app.take_command_request().expect("command request");
+        let CommandRequestKind::Program { arguments, .. } = request.kind else {
+            panic!("expected program request");
+        };
+        assert_eq!(
+            arguments[0].as_os_str().as_bytes(),
+            raw_name.as_os_str().as_bytes()
+        );
+
+        app.handle_action(Action::CommandLine);
+        type_command_line(&mut app, "cat missing");
+        app.handle_command_line_input(CommandLineInput::Complete);
+        assert_eq!(app.notice(), Some("No path completion."));
+        assert_eq!(
+            app.command_line().map(CommandLine::bytes),
+            Some(b"cat missing".as_slice())
+        );
+        app.handle_command_line_input(CommandLineInput::Cancel);
+
+        fs::write(temp.path().join("report-a.txt"), b"x").expect("a");
+        fs::write(temp.path().join("report-b.txt"), b"x").expect("b");
+        app.handle_action(Action::CommandLine);
+        type_command_line(&mut app, "cat rep");
+        app.handle_command_line_input(CommandLineInput::Complete);
+        assert_eq!(
+            app.command_line().map(CommandLine::bytes),
+            Some(b"cat report-".as_slice())
+        );
+        app.handle_command_line_input(CommandLineInput::Complete);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Multiple path completions")),
+            "notice: {:?}",
+            app.notice()
+        );
+    }
+
+    #[test]
+    fn command_line_invalid_read_only_and_remote_commands_are_refused_clearly() {
+        let mut app = app_in_directory("/dir");
+        app.handle_action(Action::CommandLine);
+        type_command_line(&mut app, "echo 'unterminated");
+        app.handle_command_line_input(CommandLineInput::Confirm);
+        assert!(app.command_line_editing());
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Invalid command")),
+            "notice: {:?}",
+            app.notice()
+        );
+        assert!(app.take_command_request().is_none());
+        assert!(app.command_history().is_empty());
+
+        app.handle_command_line_input(CommandLineInput::Cancel);
+        app.set_read_only(true);
+        app.handle_action(Action::CommandLine);
+        type_command_line(&mut app, "!echo hi");
+        app.handle_command_line_input(CommandLineInput::Confirm);
+        assert!(!app.command_line_editing());
+        assert!(app.take_command_request().is_none());
+        assert!(app.command_history().is_empty());
+        let notice = app.notice().expect("refusal notice");
+        assert!(notice.contains("Read-only mode"), "notice: {notice}");
+        assert!(notice.contains(READ_ONLY_WARNING), "notice: {notice}");
+
+        app.set_read_only(false);
+        app.handle_action(Action::CommandLine);
+        type_command_line(&mut app, "!echo hi");
+        app.handle_command_line_input(CommandLineInput::Confirm);
+        let request = app.take_command_request().expect("shell request");
+        assert_eq!(
+            request.kind,
+            CommandRequestKind::Shell {
+                script: OsString::from("echo hi"),
+            }
+        );
+
+        let mut remote = app_in_directory("/dir");
+        remote.panel_connections[PanelId::Left.index()] = Some(PanelConnection {
+            profile_name: "nas".to_owned(),
+            label: "nas".to_owned(),
+        });
+        remote.handle_action(Action::CommandLine);
+        assert!(!remote.command_line_editing());
+        assert!(
+            remote
+                .notice()
+                .is_some_and(|notice| notice.contains("only available on local panels")),
+            "notice: {:?}",
+            remote.notice()
         );
     }
 }

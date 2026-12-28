@@ -1505,8 +1505,8 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
-jsou **Neimplementovat**. E8-T01 je hotový; E8-T02 až E8-T08 zůstávají
-`TODO` a další úkol se nezačíná bez výslovného pokynu uživatele.
+jsou **Neimplementovat**. E8-T01 a E8-T02 jsou hotové; E8-T03 až E8-T08
+zůstávají `TODO` a další úkol se nezačíná bez výslovného pokynu uživatele.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1565,7 +1565,32 @@ jsou **Neimplementovat**. E8-T01 je hotový; E8-T02 až E8-T08 zůstávají
   - spouštění je program + argumenty bez shellu; shellové příkazy jen po
     explicitní akci a s varováním v read-only režimu;
   - testy pokryjí zadání, historii, doplnění, neplatný příkaz a chybový stav.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-28). Nový čistý modul `crates/tui/src/command_line.rs`
+  drží příkazový řádek jako raw bajty (`Vec<u8>`), takže dokončená non-UTF8
+  cesta zůstane beze změny až do `OsString` argumentu; `parse_command`
+  rozdělí vstup na program + literální argumenty bez expanze proměnných,
+  globů, redirekcí ani příkazové substituce (jednoduché uvozovky zachovají
+  každý bajt, dvojité povolí `\` escape, zpětná lomítka escapují další bajt)
+  a jediný explicitní shell je úvodní `!` (`ParsedCommand::Shell`). `App`
+  přidává akci `CommandLine` s výchozí vazbou `Alt+Shift+L` (50 výchozích
+  vazeb), stav `CommandLine` zobrazovaný na spodním stavovém řádku včetně
+  kurzoru, upozornění na explicitní shell a read-only varování. `Esc` i
+  `Ctrl+C` během editace příkazový řádek zruší bez spuštění (vědomá výjimka
+  z globálního force-quit, mimo editaci `Ctrl+C` stále ukončuje); šipky
+  nahoru/dolů procházejí oddělenou `CommandHistory` (nesouvisí s
+  `DirectoryHistory` panelů), `Tab` doplňuje cesty v aktuálním lokálním
+  adresáři včetně skrytých jen s tečkovým prefixem, mezer se a non-UTF8
+  bajtů. `Launcher::run_command` spouští program + `OsString` argumenty přes
+  `std::process::Command` bez shellu a ověřuje program/argumenty/pracovní
+  adresář; `run_shell_command` je vyhrazen pro výslovný `!` a předá skript
+  jako jediný argument `sh -c`. Event loop uvolní/obnoví terminál, loguje
+  `OperationKind::CommandLine`/`Shell` (`Succeeded`/`Failed`/`Refused`) a
+  read-only režim i vzdálený panel příkazy odmítnou s oznámením a varováním
+  `READ-ONLY · external shells unrestricted`. Testy pokrývají editaci,
+  zrušení, historii, doplnění (mezi jiným non-UTF8 a chybějící adresář),
+  neplatnou syntaxi, neznámý program/nulový exit, explicitní shell,
+  read-only odmítnutí, logování a vykreslení stavového řádku. Bez nové
+  závislosti; ADR-060; 178/179 zůstávají neimplementované.
 
 ### E8-T03 — Přepnutí do shellu a terminál v adresáři
 

@@ -3,30 +3,31 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 8 — Linux integrace (dle `SPEC.md` kapitoly 8) —
-  **IN_PROGRESS** (2026-12-27). Uživatel schválil první krok etapy 8;
-  E8-T01 je **DONE** a otestovaný (funkce 159–161). E8-T02 až E8-T08
-  zůstávají `TODO` a další úkol se nezačíná bez dalšího výslovného pokynu.
+  **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE**
+  a otestované (funkce 159–161 a 165–168). E8-T03 až E8-T08 zůstávají
+  `TODO` a další úkol se nezačíná bez dalšího výslovného pokynu.
   Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
   (`#[ignore]`).
-- **Poslední ověřený hotový úkol:** E8-T01 — Vlastní akce, kontextové
-  nabídky a asociace souborů (funkce 159, 160, 161); předtím E7-T07
+- **Poslední ověřený hotový úkol:** E8-T02 — Integrovaný příkazový řádek,
+  historie a doplňování (funkce 165–168); předtím E8-T01 (vlastní akce,
+  kontextové nabídky a asociace souborů, funkce 159–161), E7-T07
   (akceptační scénáře, dokumentace a regrese etapy 7, funkce 047, 125–126,
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
 - **Rozpracovaný úkol:** žádný.
-- **Další úkoly:** E8-T02 — Integrovaný příkazový řádek, historie
-  a doplňování (funkce 165–168) až po dalším výslovném schválení uživatele;
-  E8-T03 až E8-T08 jsou `TODO`.
-- **Režim schvalování:** uživatel schválil první krok etapy 8 (E8-T01).
-  E8-T01 je uzavřený; E8-T02 se nezačíná automaticky.
+- **Další úkoly:** E8-T03 — Přepnutí do shellu a terminál v adresáři
+  (funkce 169, 170, 171, 173) až po dalším výslovném schválení uživatele;
+  E8-T04 až E8-T08 jsou `TODO`.
+- **Režim schvalování:** uživatel schválil E8-T01 a poté pokynem „Komitni
+  a pokračuj“ E8-T02. E8-T02 je uzavřený; E8-T03 se nezačíná automaticky.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
-  se skutečným stavem kódu; 2026-12-27 byly aktualizovány po dokončení
-  E8-T01 (`TASKS.md` etapa 8 `IN_PROGRESS` / E8-T01 `DONE`, `README.md`,
-  `docs/architecture.md`, `docs/security.md`, `docs/decisions.md` ADR-059).
-  `SPEC.md` zůstává jediný zdroj pravdy a rozsah je celý produkt bez
-  zužování.
+  se skutečným stavem kódu; 2026-12-28 byly aktualizovány po dokončení
+  E8-T02 (`TASKS.md` etapa 8 `IN_PROGRESS` / E8-T02 `DONE`, `README.md`,
+  `docs/architecture.md`, `docs/keybindings.md`, `docs/security.md`,
+  `docs/decisions.md` ADR-060). `SPEC.md` zůstává jediný zdroj pravdy
+  a rozsah je celý produkt bez zužování.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -493,8 +494,27 @@
   (synchronní potvrzení manažerem před návratem, aby worker blokovaný v I/O
   po uvolnění brány necommitl cíl) a přidán regresní test v core queue;
   celkem 988 testů (7 ignorovaných). Žádná nová závislost; ADR-059.
-- **E8-T02 až E8-T08** — `TODO`, nezačato. E8-T02 (příkazový řádek, historie,
-  doplňování; 165–168) až po dalším výslovném pokynu uživatele.
+- **E8-T02** — Integrovaný příkazový řádek, historie a doplňování
+  (165–168): **DONE** (2026-12-28). Nový čistý modul
+  `crates/tui/src/command_line.rs` drží řádek jako raw bajty (`Vec<u8>`),
+  `parse_command` bez shellu vrací program + literární `OsString` argumenty
+  a explicitní shell jen pro úvodní `!`; `CommandLine` umí editaci kurzoru,
+  historii a `Tab` doplňování cest včetně mezer/metaznaků a non-UTF8 bajtů,
+  `CommandHistory` je oddělená od `DirectoryHistory`. `Action::CommandLine`
+  (výchozí `Alt+Shift+L`, 50 vazeb) otevírá řádek na spodním stavovém
+  řádku včetně kurzoru, označení explicitního shellu a read-only varování;
+  `Esc`/`Ctrl+C` zruší vstup bez spuštění (vědomá výjimka z globálního
+  force-quit jen při editaci). `Launcher::run_command` spouští program +
+  `OsString` argumenty bez shellu v adresáři aktivního panelu,
+  `run_shell_command` jen pro `!` předá skript jako jediný argument `sh -c`.
+  Event loop uvolní/obnoví terminál, loguje `OperationKind::CommandLine`/
+  `Shell` (`Succeeded`/`Failed`/`Refused`), read-only i vzdálený panel
+  příkaz odmítnou s oznámením. Testy pokrývají zadání, zrušení, historii,
+  doplnění (non-UTF8, chybová cesta), neplatný příkaz, falešné programy,
+  explicitní shell, read-only logování a vykreslení; celkem 1017 testů
+  (7 ignorovaných). Žádná nová závislost; ADR-060.
+- **E8-T03 až E8-T08** — `TODO`, nezačato. E8-T03 (shell a terminál
+  v adresáři; 169, 170, 171, 173) až po dalším výslovném pokynu uživatele.
 
 ### Etapa 9 — Stabilizace (TODO)
 
@@ -503,8 +523,8 @@
 ## 3. Rozpracováno
 
 - Žádný úkol není rozpracovaný. Etapa 8 je **IN_PROGRESS**: E8-T01
-  (funkce 159–161) je hotový a otestovaný; E8-T02 až E8-T08 jsou `TODO`
-  a čekají na výslovné schválení uživatele.
+  (funkce 159–161) a E8-T02 (funkce 165–168) jsou hotové a otestované;
+  E8-T03 až E8-T08 jsou `TODO` a čekají na výslovné schválení uživatele.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -514,14 +534,14 @@
 ## 4. Výsledky posledních testů
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
-bez `rustup`). Datum: 2026-12-27, po dokončení E8-T01.
+bez `rustup`). Datum: 2026-12-28, po dokončení E8-T02.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 988 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `tui` 456 unit testů + 8 akceptačních, `config` 87 unit + 3 example + 17 load, `core` 41 unit + 4 fixtures, `app` 25 unit + 4 CLI + 4 config_diagnostics; celkem +20 testů proti E7-T07 (968). |
+| `cargo test --workspace` | **Prošlo: 1017 testů, 0 selhalo** (7 ignorovaných: 5 síťových integračních 2 FTP + 2 SFTP + 1 SMB, 1 skutečný keyring roundtrip a 1 pomocný child test klíčenky); `tui` 480 unit testů + 8 akceptačních, `config` 87 unit + 3 example + 17 load, `core` 41 unit + 4 fixtures, `app` 30 unit + 4 CLI + 4 config_diagnostics; celkem +29 testů proti E8-T01 (988). |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
@@ -586,10 +606,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   E7-T05 (synchronizace adresářů), E7-T06 (log operací a read-only režim)
   a E7-T07 (akceptační scénáře, dokumentace a regrese) jsou hotové
   a otestované.
-- **Etapa 8 — IN_PROGRESS:** E8-T01 (`159–161`) je **DONE** a otestovaný;
-  E8-T02 až E8-T08 jsou `TODO` a nezačínají se bez dalšího pokynu.
-  Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou zakázané
-  a nejsou implementované. Žádný známý bloker E8-T01.
+- **Etapa 8 — IN_PROGRESS:** E8-T01 (`159–161`) a E8-T02 (`165–168`) jsou
+  **DONE** a otestované; E8-T03 až E8-T08 jsou `TODO` a nezačínají se bez
+  dalšího pokynu. Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
+  zakázané a nejsou implementované. Žádný známý bloker E8-T01/E8-T02.
 - **Etapa 9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
@@ -698,6 +718,12 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   explicitní asociace s předností před výchozím MIME/GIO, `Command`/
   `CommandItem`, `OpenKind::Custom`, `OperationKind::CustomAction`, obnova
   terminálu a read-only/vzdálené odmítnutí.
+  ADR-060 — E8-T02: raw-bajtový příkazový řádek a parser bez shellu,
+  explicitní `!` shell jako jediný argument `sh -c`, oddělená paměťová
+  historie, path completion nad `OsString` bajty, akce `CommandLine`
+  (`Alt+Shift+L`, výjimka `Ctrl+C` při editaci), `Launcher::run_command`/
+  `run_shell_command`, logování `OperationKind::CommandLine`/`Shell`,
+  read-only odmítnutí s varováním a obnova terminálu.
 - Výchozí ovládání nepoužívá F1–F10; Enter na souboru otevírá přes GIO;
   mazání je trvalé s potvrzením; zakázané funkce se neimplementují.
 - Nové závislosti jen s konkrétním důvodem, licencí a záznamem v ADR;
@@ -707,9 +733,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- E8-T01 je **DONE** (funkce 159–161): vlastní akce, kontextové nabídky
-  a asociace jsou implementované a otestované; povinné kontroly včetně
-  release buildu prošly, dokumentace je aktualizovaná (ADR-059).
-- **Další krok:** E8-T02 — Integrovaný příkazový řádek, historie
-  a doplňování (funkce 165–168) až po dalším výslovném pokynu uživatele.
-  E8-T02 se nezačíná automaticky; E8-T03 až E8-T08 zůstávají `TODO`.
+- E8-T02 je **DONE** (funkce 165–168): integrovaný příkazový řádek,
+  historie a doplňování jsou implementované a otestované; povinné kontroly
+  včetně release buildu prošly, dokumentace je aktualizovaná (ADR-060).
+- **Další krok:** E8-T03 — Přepnutí do shellu a terminál v adresáři
+  (funkce 169, 170, 171, 173) až po dalším výslovném pokynu uživatele.
+  E8-T03 se nezačíná automaticky; E8-T04 až E8-T08 zůstávají `TODO`.

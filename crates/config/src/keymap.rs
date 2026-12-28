@@ -327,6 +327,8 @@ pub enum Action {
     ConfigDialog,
     /// Open the command palette (feature 003).
     CommandPalette,
+    /// Open the integrated command line (feature 165).
+    CommandLine,
     /// Create an empty file (feature 027).
     CreateFile,
     /// Create a new directory (feature 026).
@@ -411,6 +413,7 @@ impl fmt::Display for Action {
             Self::InvertSelection => "invert selection",
             Self::ConfigDialog => "configuration",
             Self::CommandPalette => "command palette",
+            Self::CommandLine => "command line",
             Self::CreateFile => "create file",
             Self::CreateDirectory => "create directory",
             Self::Rename => "rename",
@@ -623,6 +626,17 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('p')),
                 action: Action::CommandPalette,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('l'),
+                ),
+                action: Action::CommandLine,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('n')),
@@ -1152,6 +1166,10 @@ mod tests {
             Some(Action::CommandPalette)
         );
         assert_eq!(
+            keymap.action_for(&chord("Alt+Shift+L")),
+            Some(Action::CommandLine)
+        );
+        assert_eq!(
             keymap.action_for(&chord("Alt+H")),
             Some(Action::ToggleHidden)
         );
@@ -1278,7 +1296,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 49);
+        assert_eq!(keymap.bindings().len(), 50);
     }
 
     #[test]

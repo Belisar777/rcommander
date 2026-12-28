@@ -112,12 +112,18 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 41] = [
+        let entries: [(&str, &str, &str, Action); 42] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
                 &defaults.command_palette,
                 Action::CommandPalette,
+            ),
+            (
+                "keybindings.command_line",
+                &bindings.command_line,
+                &defaults.command_line,
+                Action::CommandLine,
             ),
             (
                 "keybindings.create_file",
@@ -560,6 +566,8 @@ pub struct Keybindings {
     pub profile: KeyProfile,
     /// Key chord opening the command palette (feature 003).
     pub command_palette: String,
+    /// Key chord opening the integrated command line (feature 165).
+    pub command_line: String,
     /// Key chord creating an empty file (feature 027).
     pub create_file: String,
     /// Key chord creating a new directory (feature 026).
@@ -653,6 +661,7 @@ impl Default for Keybindings {
         Self {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
+            command_line: "Alt+Shift+L".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),

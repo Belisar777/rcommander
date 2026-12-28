@@ -98,6 +98,86 @@ pub fn filter_input(event: KeyEvent) -> Option<FilterInput> {
     }
 }
 
+/// One keystroke while the integrated command line is being edited
+/// (features 165–168).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandLineInput {
+    /// Insert a printable character at the cursor.
+    Char(char),
+    /// Remove the character or byte before the cursor.
+    Backspace,
+    /// Remove the character or byte at the cursor.
+    Delete,
+    /// Move the cursor left.
+    Left,
+    /// Move the cursor right.
+    Right,
+    /// Move the cursor to the start of the line.
+    Home,
+    /// Move the cursor to the end of the line.
+    End,
+    /// Recall the previous command from command history.
+    HistoryPrevious,
+    /// Move forward in command history, restoring the draft at the end.
+    HistoryNext,
+    /// Complete the current path token.
+    Complete,
+    /// Execute the command line.
+    Confirm,
+    /// Discard the command line without executing it.
+    Cancel,
+}
+
+/// Converts a key press to a command-line edit when the command line owns the
+/// keyboard.
+///
+/// `Esc` and `Ctrl+C` cancel the input without executing anything. `Tab`
+/// completes paths, arrow up/down navigate command history, and printable
+/// characters without control modifiers edit the buffer. Other shortcuts are
+/// ignored so panel actions cannot fire behind the input line.
+#[must_use]
+pub fn command_line_input(event: KeyEvent) -> Option<CommandLineInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    if event.code == KeyCode::Char('c')
+        && event.modifiers.contains(KeyModifiers::CONTROL)
+        && !event
+            .modifiers
+            .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
+    {
+        return Some(CommandLineInput::Cancel);
+    }
+
+    match event.code {
+        KeyCode::Enter => Some(CommandLineInput::Confirm),
+        KeyCode::Esc => Some(CommandLineInput::Cancel),
+        KeyCode::Tab => Some(CommandLineInput::Complete),
+        KeyCode::Backspace => Some(CommandLineInput::Backspace),
+        KeyCode::Delete => Some(CommandLineInput::Delete),
+        KeyCode::Left => Some(CommandLineInput::Left),
+        KeyCode::Right => Some(CommandLineInput::Right),
+        KeyCode::Home => Some(CommandLineInput::Home),
+        KeyCode::End => Some(CommandLineInput::End),
+        KeyCode::Up => Some(CommandLineInput::HistoryPrevious),
+        KeyCode::Down => Some(CommandLineInput::HistoryNext),
+        KeyCode::Char(character)
+            if !character.is_control()
+                && !event.modifiers.intersects(
+                    KeyModifiers::CONTROL
+                        | KeyModifiers::ALT
+                        | KeyModifiers::SUPER
+                        | KeyModifiers::HYPER
+                        | KeyModifiers::META,
+                ) =>
+        {
+            Some(CommandLineInput::Char(character))
+        }
+        _ => None,
+    }
+}
+
 /// One keystroke while the command palette owns the keyboard (feature 003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteInput {
@@ -732,6 +812,50 @@ mod tests {
             row,
             modifiers: KeyModifiers::NONE,
         }
+    }
+
+    #[test]
+    fn command_line_input_maps_editing_history_completion_and_cancel() {
+        assert_eq!(
+            command_line_input(press(KeyCode::Char('a'), KeyModifiers::NONE)),
+            Some(CommandLineInput::Char('a'))
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Char(' '), KeyModifiers::NONE)),
+            Some(CommandLineInput::Char(' '))
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Up, KeyModifiers::NONE)),
+            Some(CommandLineInput::HistoryPrevious)
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Down, KeyModifiers::NONE)),
+            Some(CommandLineInput::HistoryNext)
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Tab, KeyModifiers::NONE)),
+            Some(CommandLineInput::Complete)
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Enter, KeyModifiers::NONE)),
+            Some(CommandLineInput::Confirm)
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(CommandLineInput::Cancel)
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Some(CommandLineInput::Cancel)
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Char('z'), KeyModifiers::CONTROL)),
+            None
+        );
+        assert_eq!(
+            command_line_input(press(KeyCode::Char('x'), KeyModifiers::ALT)),
+            None
+        );
     }
 
     #[test]

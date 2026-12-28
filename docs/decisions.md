@@ -2495,3 +2495,81 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   necommitne. Povinné kontroly znovu prošly (`cargo test --workspace`:
   988 testů, 0 selhalo, 7 ignorovaných; `cargo build --release` bez
   varování).
+
+## ADR-060 — Integrovaný příkazový řádek, historie a doplňování (E8-T02)
+
+- **Datum:** 2026-12-28
+- **Stav:** přijato
+- **Kontext:** E8-T02 (funkce 165–168) zavádí příkazový řádek na spodním
+  stavovém řádku, oddělenou historii příkazů a doplňování cest. Normální
+  příkaz se nesmí stát shellovou interpolací; cesty včetně non-UTF8 bajtů
+  musí zůstat přesné; shell musí být jen výslovná akce s read-only
+  varováním; `Esc` i `Ctrl+C` musí vstup zrušit bez spuštění.
+- **Rozhodnutí:**
+  - Nový čistý modul `crates/tui/src/command_line.rs` drží řádek jako raw
+    bajty (`Vec<u8>`) a nabízí editaci kurzoru, vkládání/mazání a `Tab`
+    doplňování. `CommandHistory` je omezená paměťová historie (kapacita
+    200, bez prázdných položek a po sobě jdoucích duplicit), zcela
+    oddělená od `DirectoryHistory` panelů; `Up`/`Down` procházejí pouze
+    historii příkazů a `Down` za nejnovějším obnoví rozdělaný text.
+  - `parse_command` vrací `ParsedCommand::Program { program, arguments }`
+    (program a argumenty jako `OsString`), nebo `ParsedCommand::Shell
+    { script }` jen pro výslovný úvodní `!`. Bílé znaky oddělují
+    argumenty; jednoduché uvozovky zachovají každý bajt, dvojité uvozovky
+    povolí `\` escape, zpětné lomítko mimo uvozovky escapuje další bajt.
+    Žádné proměnné, glóby, redirekce, roury ani substituty se
+    neinterpretují. Prázdný příkaz, neuzavřená uvozovka, visící escape,
+    NUL bajt a prázdný program jsou typované chyby, které ponechají řádek
+    otevřený s oznámením a nic nespustí.
+  - Doplňování `Tab` čte jen aktuální lokální adresář, pracuje nad raw
+    bajty (`OsString`/`Vec<u8>`), skryté položky nabídne jen pro prefix
+    začínající tečkou, společný prefix více kandidátů prodlouží, mezery
+    a metaznaky escapuje zpětným lomítkem, non-UTF8 bajty vloží beze
+    změny a nejednoznačnost/žádnou shodu ohlásí bez pádu.
+  - `Action::CommandLine` je výchozím keymapě s vazbou `Alt+Shift+L`
+    (50 výchozích vazeb), v paletě a v konfiguraci jako
+    `[keybindings].command_line`; konflikt řeší stávající validační
+    mechanismus. Stav `CommandLine` se vykresluje na spodním stavovém
+    řádku (`Command:` / `Shell (explicit):`) s kurzorem, nápovědou
+    a read-only varováním.
+  - Během editace vlastní řádek klávesnici: `Enter` ověří syntaxi a předá
+    `CommandRequest` event loopu; `Esc` i `Ctrl+C` vstup zruší bez
+    spuštění a bez historie. `Ctrl+C` je v tomto režimu vědomá výjimka
+    z globálního okamžitého ukončení; mimo editaci zůstává force-quit.
+  - `Launcher::run_command` spustí program + `OsString` argumenty přes
+    `std::process::Command` bez shellu, s volitelným pracovním adresářem
+    (aktuální adresář aktivního lokálního panelu) a validací programu,
+    argumentů (bez NUL) a cesty. `Launcher::run_shell_command` je vyhrazen
+    pro explicitní `!` a předá skript jako jediný argument `sh -c`
+    (testovatelný `sh` přes `with_shell_program` pod `#[cfg(test)]`).
+    Chybějící program, neplatný argument a nenulový exit jsou typované
+    chyby a zobrazí se jako oznámení.
+  - V read-only režimu `App` příkaz odmítne ještě před zařazením,
+    ponechá řádek uzavřený bez historie a zobrazí oznámení s
+    `READ-ONLY · external shells unrestricted`; event loop znovu ověří
+    požadavek. Vzdálený panel příkazový řádek odmítne. Běh řídí event
+    loop: uvolní terminál před programem/shellem a obnoví jej po návratu
+    i po chybě; výsledek se loguje jako `OperationKind::CommandLine` nebo
+    `OperationKind::Shell` (`Succeeded`/`Failed`/`Refused`) bez obsahu
+    souborů.
+  - Bez nové závislosti; `SPEC.md` beze změny, funkce 178/179 zůstávají
+    neimplementované, E8-T03 se nezačíná.
+- **Důsledky:** Normální příkaz nemůže nechtěně projít shellem a ztratit
+  hranice argumentů; shell je vždy viditelná explicitní volba s vlastním
+  označením a logem. Historie příkazů neovlivňuje navigační historii
+  adresářů. Externí programy a shell běží s oprávněními uživatele a aplikace
+  je nesandboxuje; read-only varování toto omezení přiznává.
+- **Ověření:** `crates/tui/src/command_line.rs` (parser, editace, historie,
+  doplňování, escaping, non-UTF8 a chyby), `crates/tui/src/input.rs`
+  (mapování kláves včetně `Esc`/`Ctrl+C`, šipek a `Tab`),
+  `crates/tui/src/app.rs` (editace, zrušení, odeslání bez shellu, oddělená
+  historie, doplnění s non-UTF8, neplatný příkaz, read-only/vzdálený/
+  shellové požadavky), `crates/tui/src/ui.rs` (vykreslení spodního řádku),
+  `crates/tui/src/lib.rs` (dispečink, logování, read-only odmítnutí),
+  `crates/app/src/launch.rs` (přesné argumenty, pracovní adresář, chyby,
+  explicitní shell), `crates/config` (vazba a konflikt). Povinné kontroly:
+  `cargo fmt --all -- --check`,
+  `cargo check --workspace --all-targets`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (1017 testů, 0 selhalo, 7 ignorovaných)
+  a `cargo build --release`.

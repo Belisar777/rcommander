@@ -14,8 +14,8 @@ odmítne s názvem obsazené akce.
 | `Enter` | otevření položky / vstup do adresáře / GIO otevření souboru |
 | `Backspace` | nadřazený adresář |
 | `Space` | označení nebo odznačení položky |
-| `Esc` | zavření dialogu/overlay nebo ukončení aplikace |
-| `Ctrl+C` | vždy okamžité ukončení |
+| `Esc` | zavření dialogu/overlay, zrušení příkazového řádku nebo ukončení aplikace |
+| `Ctrl+C` | při editaci příkazového řádku zruší vstup bez spuštění; jinak vždy okamžité ukončení |
 | `Alt+Left`/`Alt+Right` | historie adresářů vzad/vpřed |
 | `Alt+H` | skryté soubory |
 | `Alt+S` | cyklus řazení (název/velikost/datum/přípona) |
@@ -23,7 +23,44 @@ odmítne s názvem obsazené akce.
 | `Alt+B` | oblíbené adresáře |
 | `Alt+I` | informace o položce |
 | `Alt+C` | dialog konfigurace |
+| `Alt+Shift+L` | integrovaný příkazový řádek na spodním řádku |
 | `Ctrl+P` | příkazová paleta |
+
+### Integrovaný příkazový řádek (`Alt+Shift+L`)
+
+Příkaz se zadává na spodním stavovém řádku aktivního lokálního panelu;
+výchozí vazbu `command_line` lze změnit v `[keybindings]` a akce je
+dostupná i v paletě. Platí pouze pro lokální panely (vzdálený panel
+zobrazí odmítnutí). Během editace vlastní klávesnici řádek, takže akce
+panelů se nespouštějí:
+
+- `Enter`: ověří syntaxi a předá příkaz event loopu k synchronnímu spuštění
+  (terminál se před programem uvolní a po něm obnoví); pracovním adresářem
+  je aktuální adresář aktivního panelu.
+- `Esc` nebo `Ctrl+C`: zruší vstup bez spuštění a bez zápisu do historie;
+  `Ctrl+C` je v tomto režimu jediná výjimka z globálního okamžitého
+  ukončení.
+- `Up`/`Down`: procházejí historii příkazů (oddělenou od historie
+  adresářů), `Down` za nejnovějším příkazem obnoví rozdělaný text.
+- `Tab`: doplní aktuální token cesty v adresáři aktivního panelu; společný
+  prefix více kandidátů prodlouží, při nejednoznačnosti zobrazí oznámení.
+  Skryté položky se nabízejí jen při prefixu začínajícím tečkou; mezery a
+  metaznaky se escapují zpětným lomítkem a non-UTF8 bajty zůstanou beze
+  změny.
+- `Left`/`Right`/`Home`/`End`, `Backspace`/`Delete`: pohyb kurzoru
+  a editace včetně Unicode znaků a raw bajtů.
+
+Běžný příkaz (`program arg1 arg2`) se parsuje bez shellu: bílé znaky
+oddělují argumenty, jednoduché uvozovky zachovají každý bajt, dvojité
+uvozovky povolí escape zpětným lomítkem a zpětné lomítko mimo uvozovky
+zachová následující bajt. Žádné proměnné, glóby, redirekce ani substituce
+se neinterpretují. Explicitní shell je jen vědomý příkaz začínající `!`
+(např. `!echo hi | wc -c`), který se předá jako jediný argument `sh -c`;
+stavový řádek jej označí `Shell (explicit):`. V read-only režimu se příkaz
+odmítne s oznámením a varováním `READ-ONLY · external shells unrestricted`
+a nezapíše se do historie. Chyby syntaxe, chybějící program i nenulový
+exit zůstanou viditelné jako oznámení na stavovém řádku; neplatný příkaz
+ponechá řádek otevřený k opravě.
 
 ## Soubory a výběr
 

@@ -336,6 +336,10 @@ Vrstvy:
   volitelná a výpis adresáře je doplní `fs-local` v etapě 2;
 - `history.rs` — `DirectoryHistory` aktivního panelu (cesty `PathBuf`, zpět/vpřed,
   zkrácení dopředné historie při nové návštěvě);
+- `command_line.rs` — čistý raw-bajtový model integrovaného příkazového
+  řádku (`CommandLine`), oddělená `CommandHistory`, parser bez shellu
+  (`parse_command` na `ParsedCommand::Program`/`Shell` pro výslovný `!`)
+  a doplňování cest nad `OsString` bajty včetně non-UTF8 názvů;
 - `info.rs` — čistý view model `FileInfo` pro overlay informací o souboru;
 - `selection.rs` — čistý model dialogu pro masku a regex, kompilace vzoru
   a case-insensitive shoda; značky samotné drží `Panel` jako `PathBuf`;
@@ -652,7 +656,7 @@ předstírat hotové funkce.
   SFTP/SMB/keyring testy zůstávají `#[ignore]`, protože v prostředí chybí
   izolované služby.
 
-## Etapa 8 — vlastní akce, kontextové nabídky a asociace
+## Etapa 8 — vlastní akce, kontextové nabídky, asociace a příkazový řádek
 
 - **Konfigurace (funkce 159–161):** `Config` obsahuje `custom_actions`,
   `context_menus` a `associations`. `CustomAction` je stabilní `id`,
@@ -699,3 +703,36 @@ předstírat hotové funkce.
   I/O brány už necommitne cíl; `config.example.toml` dokumentuje prázdné
   výchozí sekce a příklady, žádná nová závislost nebyla přidána a funkce
   178/179 zůstávají neimplementované.
+- **Příkazový řádek, historie a doplňování (funkce 165–168, E8-T02):**
+  `crates/tui/src/command_line.rs` drží řádek jako raw bajty, takže
+  dokončení cesty ne-UTF8 název přenese beze změny až do `OsString`
+  argumentu. `parse_command` oddělí program a literální argumenty (bílé
+  znaky, jednoduché/dvojité uvozovky, zpětné lomítko) bez expanze proměnných,
+  globů, redirekcí nebo substitucí; `ParsedCommand::Shell` vzniká jen pro
+  výslovný úvodní `!`. `CommandLine` nabízí editaci kurzoru a `Tab`
+  doplňování v aktuálním lokálním adresáři (společný prefix, hlášení
+  nejednoznačnosti/žádné shody, escapování mezer a metaznaků, skryté
+  položky jen s tečkovým prefixem). `CommandHistory` je omezená paměťová
+  historie oddělená od `DirectoryHistory` panelů.
+  V `App` přibyl stav `Option<CommandLine>`, `CommandRequest` a akce
+  `CommandLine` s výchozí vazbou `Alt+Shift+L` (50 výchozích vazeb,
+  konfigurace `[keybindings].command_line` a položka palety). Během editace
+  vlastní řádek klávesnici, `Esc`/`Ctrl+C` vstup zruší bez spuštění
+  (`Ctrl+C` je vědomá výjimka z globálního force-quit jen v tomto režimu),
+  šipky procházejí historii příkazů, `Tab` doplňuje a `Enter` po validaci
+  zařadí požadavek do event loopu. Neplatná syntaxe ponechá řádek otevřený
+  s oznámením; vzdálený panel i read-only režim příkaz odmítnou (read-only
+  s varováním `READ-ONLY · external shells unrestricted` a bez historie).
+  `Launcher::run_command` spustí program + `OsString` argumenty přes
+  `std::process::Command` bez shellu v adresáři aktivního lokálního panelu;
+  `Launcher::run_shell_command` je vyhrazen jen pro `!` a předá skript jako
+  jediný argument `sh -c`. Event loop pro `run_pending_command` uvolní
+  terminál před spuštěním a obnoví jej po návratu, výsledek loguje jako
+  `OperationKind::CommandLine`/`Shell` (`Succeeded`/`Failed`/`Refused`)
+  bez obsahu souborů a chyby zobrazí na stavovém řádku. Stavový řádek
+  vykresluje `Command:`/`Shell (explicit):` s kurzorem a nápovědou.
+  Testy pokrývají parser, raw-bajtovou editaci, historii, doplňování
+  (včetně non-UTF8 a chyb), neplatný příkaz, neznámý program/nulový exit,
+  explicitní shell, read-only/vzdálené odmítnutí, logování a vykreslení;
+  bez nové závislosti, `SPEC.md` beze změny, funkce 178/179 nejsou
+  implementované a E8-T03 nezačíná automaticky.

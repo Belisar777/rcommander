@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 8 IN_PROGRESS (E8-T01 DONE), etapa 7 DONE (výhrady v etapě 2)
+## Stav: etapa 8 IN_PROGRESS (E8-T01, E8-T02 DONE), etapa 7 DONE (výhrady v etapě 2)
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -128,17 +128,26 @@ pozadí), přerušení přenosu ve frontě se zachováním původního cíle a
 responzivitu UI během blokovaného I/O; dokumentace popisuje stavy fronty,
 synchronizační plán, read-only hranice a známá omezení (ADR-058).
 
-Etapa 8 je **IN_PROGRESS** (2026-12-27): E8-T01 přinesla vlastní akce jako
+Etapa 8 je **IN_PROGRESS** (2026-12-28): E8-T01 přinesla vlastní akce jako
 program + argumenty bez shellu (`[custom_actions]`), vlastní položky
 akční/kontextové palety a kontextové nabídky (`[context_menus]`) se
 zachováním výchozích položek a explicitní asociace souborů
 (`[associations]`) s předností před výchozím `gio open`; přesné cesty
 včetně mezer, metaznaků a non-UTF8 bajtů se předávají jako argumenty a
-read-only/vzdálené panely vlastní akce odmítnou (ADR-059). E8-T02 až E8-T08
-zatím nejsou implementované a nezačínají bez dalšího pokynu uživatele.
+read-only/vzdálené panely vlastní akce odmítnou (ADR-059). E8-T02 přidala
+integrovaný příkazový řádek na spodním stavovém řádku (`Alt+Shift+L`,
+paleta i konfigurovatelná vazba `command_line`): `Esc`/`Ctrl+C` vstup
+zruší bez spuštění, šipky procházejí samostatnou historií příkazů,
+`Tab` doplňuje cesty včetně non-UTF8 bajtů a normální příkaz se vždy
+spouští jako program + argumenty bez shellu; explicitní shell je jen
+vědomý příkaz začínající `!`. V read-only režimu se příkazy odmítnou
+s varováním `READ-ONLY · external shells unrestricted`, běh řídí
+event loop s uvolněním/obnovením terminálu a logem `CommandLine`/`Shell`
+(ADR-060). E8-T03 až E8-T08 zatím nejsou implementované a nezačínají bez
+dalšího pokynu uživatele.
 
 Co zatím **není** implementované: zbývající úkoly Linux integrace (etapa 8
-— příkazový řádek, shell, skripty, Git status, sudo/polkit a relace;
+— shell, skripty, Git status, sudo/polkit a relace;
 funkce 178/179 jsou zakázané), stabilizace (etapa 9), ukládání změn
 z konfiguračního dialogu a uložených filtrů do souboru. Dále
 nejsou dokončeny E2-T11 (kopírování do
@@ -160,7 +169,7 @@ Co v projektu existuje:
   asociací a detekce konfliktů;
 - TUI v `rcommander-tui` (funkce 001–010, 012–013, 015–016, 020, 022–027,
   030, 032–036, 041–044, 046, 049, 051–057, 059–065, 070–075, 080–089,
-  140–142, 145, 159–161, 164, 180–181, 192–194, 090–093, 095–096, 099–103,
+  140–142, 145, 159–161, 164–168, 180–181, 192–194, 090–093, 095–096, 099–103,
   105–107, 108–110, 113, 120–124, 125–126, 128–129, 184–190, 197–198,
   047; schránka 037, 038, 040 je
   jen částečná — 039 je zakázaná) s testy vykreslení přes `TestBackend`
@@ -198,7 +207,7 @@ Co v projektu existuje:
 - dokumentace: `docs/architecture.md`, `docs/decisions.md`,
   `docs/keybindings.md`, `docs/security.md`, `TASKS.md`, `PROGRESS.md`,
   `config.example.toml` (včetně vlastních akcí, kontextových nabídek
-  a asociací z E8-T01);
+  a asociací z E8-T01 a vazby `command_line` z E8-T02);
 - CI workflow (fmt, check, clippy, test, release build).
 
 ## Požadavky
@@ -229,7 +238,7 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny výchozí testy v etapách 0–7 a E8-T01 běží offline a nepoužívají
+Všechny výchozí testy v etapách 0–7 a E8-T01/E8-T02 běží offline a nepoužívají
 skutečné uživatelské adresáře; mutující testy pracují v `tempfile` adresáři.
 Výjimkou
 jsou volitelné síťové integrační testy FTP/FTPS, SFTP (klíč i agent) a SMB
@@ -252,7 +261,8 @@ bez skutečného terminálu.
 
 Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
 Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové vazby
-`batch_rename` (`Ctrl+Shift+R`), `undo` (`Ctrl+Z`) a archivní akce
+`batch_rename` (`Ctrl+Shift+R`), `undo` (`Ctrl+Z`), `command_line`
+(`Alt+Shift+L`) a archivní akce
 `extract_archive` (`Ctrl+Shift+E`), `create_archive` (`Ctrl+Shift+A`),
 `add_to_archive` (`Alt+Shift+A`), `test_archive` (`Alt+Shift+T`) a přenosové
 akce `pause_transfer` (`Alt+Shift+S`), `resume_transfer` (`Alt+Shift+R`) a
@@ -274,6 +284,22 @@ výslovně přepíše výchozí asociaci pro zadanou příponu (`extension` bez
 tečky, `action`); bez záznamu zůstává výchozí systémové MIME otevření
 `gio open` (a stávající chování archivů). Příklady a prázdné výchozí
 sekce jsou v [`config.example.toml`](config.example.toml).
+
+Integrovaný příkazový řádek (funkce 165–168, E8-T02) se otevře výchozí
+zkratkou `Alt+Shift+L` nebo z palety a zobrazí se na spodním stavovém
+řádku. `Esc` a `Ctrl+C` během editace vstup zruší bez spuštění (mimo
+editaci `Ctrl+C` dál okamžitě ukončuje aplikaci); `Up`/`Down` procházejí
+historii příkazů oddělenou od historie adresářů, `Tab` doplňuje cestu
+v aktuálním lokálním adresáři včetně mezer, metaznaků a non-UTF8 bajtů.
+Běžný příkaz se parsuje na program a literální argumenty a spouští se bez
+shellu (`std::process::Command`); znaky jako `*`, `$HOME`, `;` nebo `|`
+nemají v normálním příkazu shellový význam. Explicitní shell je pouze
+vědomý příkaz začínající `!` (např. `!echo hi`), který se předá jako
+jediný skript `sh -c`. Pracovní adresář je aktuální adresář aktivního
+lokálního panelu; vzdálené panely příkazový řádek odmítnou. V read-only
+režimu se příkazy odmítnou s varováním
+`READ-ONLY · external shells unrestricted` a výsledek se loguje bez obsahu
+souborů či tajných údajů.
 
 Schéma je implementované v `crates/config` (etapa 1, úkoly E1-T01–E1-T03)
 včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnuty

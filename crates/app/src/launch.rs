@@ -72,6 +72,18 @@ pub enum LaunchError {
         /// Reason the argument was rejected.
         reason: &'static str,
     },
+    /// A command-line program failed runtime validation.
+    InvalidCommandProgram {
+        /// Program that was rejected.
+        program: OsString,
+        /// Reason the program was rejected.
+        reason: &'static str,
+    },
+    /// A command-line argument or shell script failed validation.
+    InvalidCommandArgument {
+        /// Reason the argument was rejected.
+        reason: &'static str,
+    },
     /// A custom action contains `{path}` more than once.
     CustomActionPlaceholderCount {
         /// Action id with too many placeholders.
@@ -142,6 +154,14 @@ impl fmt::Display for LaunchError {
                     "custom action '{action}' has an invalid argument: {reason}"
                 )
             }
+            Self::InvalidCommandProgram { program, reason } => write!(
+                formatter,
+                "command program '{}' is invalid: {reason}",
+                program.to_string_lossy()
+            ),
+            Self::InvalidCommandArgument { reason } => {
+                write!(formatter, "command argument is invalid: {reason}")
+            }
             Self::CustomActionPlaceholderCount { action, count } => write!(
                 formatter,
                 "custom action '{action}' must contain {PATH_PLACEHOLDER} at most once (found {count})"
@@ -178,6 +198,7 @@ impl std::error::Error for LaunchError {
 #[derive(Debug, Clone)]
 pub struct Launcher {
     gio: OsString,
+    shell: OsString,
     editor: Vec<String>,
     custom_actions: Vec<CustomAction>,
 }
@@ -202,9 +223,21 @@ impl Launcher {
     pub fn with_gio_program(program: impl Into<OsString>, editor: Vec<String>) -> Self {
         Self {
             gio: program.into(),
+            shell: "sh".into(),
             editor,
             custom_actions: Vec::new(),
         }
+    }
+
+    /// Replaces the shell program used for explicit `!` commands.
+    ///
+    /// Production uses `sh`; tests inject a fake shell script to verify the
+    /// exact `-c` and script arguments without involving a real shell.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_shell_program(mut self, program: impl Into<OsString>) -> Self {
+        self.shell = program.into();
+        self
     }
 
     /// Replaces the custom actions available to `run_custom_action`.
@@ -277,6 +310,68 @@ impl Launcher {
         let status = spawn_status(&mut command, &program)?;
         check_status(&program, status)
     }
+
+    /// Runs an integrated command-line program plus raw arguments.
+    ///
+    /// The program and every argument are passed directly to
+    /// `std::process::Command`; no shell parses or expands them. The optional
+    /// working directory is the active local panel directory.
+    pub fn run_command(
+        &self,
+        program: &OsStr,
+        arguments: &[OsString],
+        working_directory: Option<&Path>,
+    ) -> Result<(), LaunchError> {
+        validate_command_program(program)?;
+        for argument in arguments {
+            validate_command_argument(argument.as_os_str())?;
+        }
+        if let Some(directory) = working_directory {
+            validate_path(directory)?;
+        }
+
+        let mut command = Command::new(program);
+        command.args(arguments);
+        if let Some(directory) = working_directory {
+            command.current_dir(directory);
+        }
+        let status = spawn_status(&mut command, program)?;
+        check_status(program, status)
+    }
+
+    /// Runs an explicit shell command through `sh -c <script>`.
+    ///
+    /// This is only called after the user deliberately typed the leading `!`
+    /// marker on the integrated command line. The script is one argument and
+    /// is never spliced into another command string by this application.
+    pub fn run_shell_command(
+        &self,
+        script: &OsStr,
+        working_directory: Option<&Path>,
+    ) -> Result<(), LaunchError> {
+        let bytes = script.as_bytes();
+        if bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
+            return Err(LaunchError::InvalidCommandArgument {
+                reason: "shell command must not be empty",
+            });
+        }
+        if bytes.contains(&0) {
+            return Err(LaunchError::InvalidCommandArgument {
+                reason: "must not contain a NUL byte",
+            });
+        }
+        if let Some(directory) = working_directory {
+            validate_path(directory)?;
+        }
+
+        let mut command = Command::new(&self.shell);
+        command.arg("-c").arg(script);
+        if let Some(directory) = working_directory {
+            command.current_dir(directory);
+        }
+        let status = spawn_status(&mut command, &self.shell)?;
+        check_status(&self.shell, status)
+    }
 }
 
 impl FileLauncher for Launcher {
@@ -295,6 +390,55 @@ impl FileLauncher for Launcher {
     fn run_custom_action(&mut self, action_id: &str, path: &Path) -> Result<(), String> {
         Self::run_custom_action(self, action_id, path).map_err(|error| error.to_string())
     }
+
+    fn run_command(
+        &mut self,
+        program: &OsStr,
+        arguments: &[OsString],
+        working_directory: Option<&Path>,
+    ) -> Result<(), String> {
+        Self::run_command(self, program, arguments, working_directory)
+            .map_err(|error| error.to_string())
+    }
+
+    fn run_shell_command(
+        &mut self,
+        script: &OsStr,
+        working_directory: Option<&Path>,
+    ) -> Result<(), String> {
+        Self::run_shell_command(self, script, working_directory).map_err(|error| error.to_string())
+    }
+}
+
+/// Rejects an empty or control-bearing program name from the command line.
+fn validate_command_program(program: &OsStr) -> Result<(), LaunchError> {
+    let bytes = program.as_bytes();
+    if bytes.is_empty() || bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
+        return Err(LaunchError::InvalidCommandProgram {
+            program: program.to_os_string(),
+            reason: "must name a program",
+        });
+    }
+    if bytes
+        .iter()
+        .any(|byte| *byte == 0 || byte.is_ascii_control())
+    {
+        return Err(LaunchError::InvalidCommandProgram {
+            program: program.to_os_string(),
+            reason: "must not contain control characters",
+        });
+    }
+    Ok(())
+}
+
+/// Rejects NUL bytes, which Unix argv cannot carry.
+fn validate_command_argument(argument: &OsStr) -> Result<(), LaunchError> {
+    if argument.as_bytes().contains(&0) {
+        return Err(LaunchError::InvalidCommandArgument {
+            reason: "must not contain a NUL byte",
+        });
+    }
+    Ok(())
 }
 
 /// Rejects paths that must never reach an external program.
@@ -905,5 +1049,149 @@ args = ["{{path}}"]
             recorded,
             format!("{}\n", file.to_str().expect("utf8 temp path"))
         );
+    }
+
+    #[test]
+    fn command_line_program_passes_exact_bytes_and_working_directory_without_a_shell() {
+        let temp = TempDir::new().expect("temp dir");
+        let work = temp.path().join("work");
+        fs::create_dir(&work).expect("working directory");
+        let record = temp.path().join("args");
+        let pwd_record = temp.path().join("pwd");
+        let script = write_script(
+            temp.path(),
+            "record",
+            &format!(
+                "printf '%s\\0' \"$@\" > '{}'\npwd > '{}'",
+                record.to_string_lossy(),
+                pwd_record.to_string_lossy()
+            ),
+        );
+        let arguments = vec![
+            OsString::from("a b"),
+            OsString::from(";$(touch pwned)"),
+            OsString::from_vec(b"raw-\xff.txt".to_vec()),
+        ];
+        let launcher = Launcher::new(Vec::new());
+
+        launcher
+            .run_command(script.as_os_str(), &arguments, Some(&work))
+            .expect("command runs");
+
+        let mut expected = Vec::new();
+        for argument in &arguments {
+            expected.extend_from_slice(argument.as_bytes());
+            expected.push(0);
+        }
+        assert_eq!(fs::read(&record).expect("arguments recorded"), expected);
+        let pwd = fs::read_to_string(&pwd_record).expect("working directory recorded");
+        assert_eq!(
+            fs::canonicalize(pwd.trim()).expect("recorded directory exists"),
+            fs::canonicalize(&work).expect("work directory exists")
+        );
+        assert!(
+            !temp.path().join("pwned").exists() && !work.join("pwned").exists(),
+            "shell metacharacters must stay literal"
+        );
+    }
+
+    #[test]
+    fn command_line_program_reports_missing_program_and_nonzero_exit() {
+        let temp = TempDir::new().expect("temp dir");
+        let launcher = Launcher::new(Vec::new());
+        let missing = temp.path().join("does-not-exist");
+        let error = launcher
+            .run_command(missing.as_os_str(), &[], None)
+            .expect_err("missing program fails");
+        assert!(matches!(error, LaunchError::Spawn { .. }));
+
+        let failing = write_script(temp.path(), "failing", "exit 7");
+        let error = launcher
+            .run_command(failing.as_os_str(), &[], None)
+            .expect_err("non-zero exit fails");
+        assert!(matches!(error, LaunchError::NonZeroExit { .. }));
+        assert!(error.to_string().contains("exited with"));
+    }
+
+    #[test]
+    fn command_line_program_runtime_validation_rejects_bad_inputs() {
+        let launcher = Launcher::new(Vec::new());
+        for program in [
+            OsStr::from_bytes(b""),
+            OsStr::from_bytes(b"   "),
+            OsStr::from_bytes(b"to\x01ol"),
+        ] {
+            let error = launcher
+                .run_command(program, &[], None)
+                .expect_err("invalid program is refused");
+            assert!(matches!(error, LaunchError::InvalidCommandProgram { .. }));
+        }
+
+        let nul_argument = OsString::from_vec(b"bad\0argument".to_vec());
+        let error = launcher
+            .run_command(OsStr::new("echo"), &[nul_argument], None)
+            .expect_err("NUL argument is refused");
+        assert!(matches!(error, LaunchError::InvalidCommandArgument { .. }));
+
+        let error = launcher
+            .run_command(OsStr::new("echo"), &[], Some(Path::new("relative/dir")))
+            .expect_err("relative working directory is refused");
+        assert!(matches!(error, LaunchError::DangerousPath { .. }));
+    }
+
+    #[test]
+    fn explicit_shell_command_invokes_sh_dash_c_with_the_script_as_one_raw_argument() {
+        let temp = TempDir::new().expect("temp dir");
+        let record = temp.path().join("shell-args");
+        let fake_shell = write_script(
+            temp.path(),
+            "fakesh",
+            &format!("printf '%s\\0' \"$@\" > '{}'", record.to_string_lossy()),
+        );
+        let launcher = Launcher::new(Vec::new()).with_shell_program(&fake_shell);
+        let script = OsString::from_vec(b"printf '%s' 'raw-\xff' > out".to_vec());
+
+        launcher
+            .run_shell_command(&script, Some(temp.path()))
+            .expect("explicit shell command runs");
+
+        let mut expected = b"-c\0".to_vec();
+        expected.extend_from_slice(script.as_bytes());
+        expected.push(0);
+        assert_eq!(
+            fs::read(&record).expect("shell arguments recorded"),
+            expected
+        );
+        assert!(
+            !temp.path().join("out").exists(),
+            "fake shell does not execute"
+        );
+    }
+
+    #[test]
+    fn explicit_shell_command_validates_script_and_reports_nonzero_exit() {
+        let temp = TempDir::new().expect("temp dir");
+        let launcher = Launcher::new(Vec::new());
+        for script in [
+            OsStr::from_bytes(b""),
+            OsStr::from_bytes(b" \t\n"),
+            OsStr::from_bytes(b"echo\0bad"),
+        ] {
+            let error = launcher
+                .run_shell_command(script, None)
+                .expect_err("invalid shell script is refused");
+            assert!(matches!(error, LaunchError::InvalidCommandArgument { .. }));
+        }
+        let error = launcher
+            .run_shell_command(OsStr::new("true"), Some(Path::new("relative")))
+            .expect_err("relative working directory is refused");
+        assert!(matches!(error, LaunchError::DangerousPath { .. }));
+
+        let failing_shell = write_script(temp.path(), "failing-shell", "exit 9");
+        let launcher = Launcher::new(Vec::new()).with_shell_program(&failing_shell);
+        let error = launcher
+            .run_shell_command(OsStr::new("true"), None)
+            .expect_err("non-zero shell exit fails");
+        assert!(matches!(error, LaunchError::NonZeroExit { .. }));
     }
 }

@@ -391,6 +391,49 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   falešné skripty a `tempfile` adresáře, nikoli skutečné uživatelské
   soubory ani shell příkazové řádky.
 
+## Integrovaný příkazový řádek
+
+- **Bezpečný parser a raw bajty (funkce 165–168):** `command_line` drží
+  vstup jako `Vec<u8>` a `parse_command` vrací buď `ParsedCommand::Program`
+  (program + `Vec<OsString>` argumenty), nebo `ParsedCommand::Shell` pouze
+  pro výslovný úvodní `!`. Bílé znaky oddělují argumenty; jednoduché
+  uvozovky zachovají každý bajt, dvojité uvozovky povolí escape zpětným
+  lomítkem, zpětné lomítko mimo uvozovky escapuje další bajt. Žádné
+  proměnné, glóby, přesměrování, roury ani zpětná volání se v normálním
+  příkazu neinterpretují. Neplatná syntaxe (prázdný příkaz, neuzavřená
+  uvozovka, visící escape, NUL bajt, prázdný program) zůstane v editaci
+  s oznámením a nic nespustí.
+- **Spouštění bez shellu (funkce 165, 166):** `Launcher::run_command`
+  znovu ověří program (neprázdný, bez NUL/řídicích znaků), každý argument
+  (bez NUL) a volitelný pracovní adresář (`validate_path`), poté spustí
+  `std::process::Command` přímo s `OsString` argumenty. Mezery, uvozovky,
+  `;`, `$()` ani non-UTF8 bajty nemění hranice argumentů; pracovním
+  adresářem je aktuální adresář aktivního lokálního panelu. `!skript` je
+  jediná cesta k shellu: `Launcher::run_shell_command` ověří neprázdný
+  skript bez NUL a předá jej jako jediný argument `sh -c` (v testech
+  falešný shell). Event loop pro tento případ uvolní terminál, spustí
+  program nebo explicitní shell a po návratu (i chybě) terminál obnoví;
+  selhání programu nebo nenulový exit se zobrazí jako oznámení.
+- **Historie a doplňování (funkce 167, 168):** `CommandHistory` je
+  omezená paměťová historie (výchozí kapacita 200, bez prázdných položek
+  a po sobě jdoucích duplicit), zcela oddělená od `DirectoryHistory`
+  panelů. Doplňování `Tab` pouze čte adresář aktuálního lokálního panelu
+  a pracuje nad raw bajty: non-UTF8 názvy vloží beze změny, mezery
+  a metaznaky escapuje zpětným lomítkem, skryté položky nabídne jen pro
+  prefix s tečkou, chybějící adresář nebo nejednoznačnost ohlásí bez pádu.
+- **Read-only a log (funkce 198):** `App` odmítne příkaz už při potvrzení
+  v read-only režimu i na vzdáleném panelu, ponechá řádek uzavřený bez
+  historie a zobrazí oznámení s `READ-ONLY · external shells unrestricted`.
+  Event loop znovu kontroluje podstrčený/starý požadavek a odmítne ho.
+  Výsledek se loguje jako `OperationKind::CommandLine` nebo
+  `OperationKind::Shell` (`Succeeded`/`Failed`/`Refused`) bez obsahu
+  souborů nebo tajných údajů; neplatné požadavky se před spuštěním
+  odmítnou. Stejně jako u ostatních externích programů aplikace proces
+  nesandboxuje a varování připomíná, že shell mimo ni nelze omezit.
+- **Výjimka `Ctrl+C`:** během editace příkazového řádku `Ctrl+C` zruší
+  vstup bez spuštění a bez ukončení aplikace; mimo editaci zůstává
+  globální okamžité ukončení. `Esc` ruší vstup vždy.
+
 ## Log operací, read-only režim a externí shell
 
 - **Log operací (197):** `rcommander_core::oplog` vede typované záznamy
@@ -415,11 +458,13 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   chmod/chown, archivní extrakci/tvorbu/přidání, plánování i provádění
   synchronizace a přenosy; čtení, archivní test integrity a systémové
   otevření přes GIO (`Enter`) zůstávají dostupné. Externí editor, spuštění
-  programu a vlastní akce se odmítnou.
+  programu, vlastní akce a integrovaný příkazový řádek včetně explicitního
+  shellu se odmítnou.
 - **Varování pro externí shell:** Aplikace nemůže omezit shell ani programy
   spuštěné mimo ni. Stavový řádek proto v read-only režimu zobrazuje
-  `READ-ONLY · external shells unrestricted`; toto omezení je vědomé a není
-  vydáváno za sandbox operačního systému.
+  `READ-ONLY · external shells unrestricted` (i během editace příkazového
+  řádku); toto omezení je vědomé a není vydáváno za sandbox operačního
+  systému.
 
 ## Akceptační scénáře a limity etapy 7
 
@@ -449,12 +494,17 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
 
 ## Testy
 
-`crates/app/src/launch.rs` testuje s falešnými skripty `gio` a editoru
-v izolovaných dočasných adresářích: předané argumenty (včetně mezer a
-shellových metaznaků v cestě), nenulový exit kód, chybějící program, přesně
-jedno nahrazení `{path}`, non-UTF-8 cestu, odmítnutí spustitelného souboru
-pro GIO, odmítnutí relativní/NUL/prázdné cesty a ověření potvrzeného
-spuštění. Žádné skutečné uživatelské soubory se nepoužívají.
+`crates/app/src/launch.rs` testuje s falešnými skripty `gio`, editoru,
+příkazového řádku a explicitního shellu v izolovaných dočasných adresářích:
+předané argumenty (včetně mezer, shellových metaznaků a non-UTF8 bajtů),
+pracovní adresář, nenulový exit kód, chybějící program, přesně jedno
+nahrazení `{path}`, non-UTF-8 cestu, odmítnutí spustitelného souboru pro
+GIO, odmítnutí relativní/NUL/prázdné cesty a ověření potvrzeného spuštění.
+`crates/tui/src/command_line.rs` testuje parser, raw-bajtovou editaci,
+historii, doplňování a escaping; `app.rs`, `ui.rs` a `lib.rs` ověřují
+zadání, zrušení, neplatný příkaz, oddělenou historii, non-UTF8 doplnění,
+read-only/vzdálené odmítnutí, varování, vykreslení a logování. Žádné
+skutečné uživatelské soubory se nepoužívají.
 
 Archivy testuje `crates/archive` s deterministickými fixture v
 `tests/fixtures/archives/` (README popisuje obsah a regeneraci) a s dočasnými

@@ -18,6 +18,7 @@
 //! ADR-024.
 
 use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -43,6 +44,7 @@ pub mod archive_worker;
 pub mod batch_rename_dialog;
 pub mod clipboard;
 pub mod columns;
+pub mod command_line;
 pub mod config_dialog;
 pub mod confirm_dialog;
 pub mod copy_dialog;
@@ -69,16 +71,20 @@ pub mod ui;
 pub mod virtual_panel;
 
 pub use app::{
-    App, BatchRenameRequest, BatchUndoRequest, ConnectionRequest, CopyRequest, CreateRequest,
-    DeleteRequest, FavoriteDirectory, LinkConfirmation, LinkRequest, MoveRequest, OpenKind,
-    OpenRequest, PanelConnection, PermissionChange, PermissionRequest, READ_ONLY_WARNING,
-    RenameRequest, ShellOptions, TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
+    App, BatchRenameRequest, BatchUndoRequest, CommandRequest, CommandRequestKind,
+    ConnectionRequest, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory,
+    LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest, PanelConnection,
+    PermissionChange, PermissionRequest, READ_ONLY_WARNING, RenameRequest, ShellOptions,
+    TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
     ArchiveOutcome, ArchiveRequest, execute_archive_request, spawn_archive_request,
 };
 pub use batch_rename_dialog::{BatchRenameDialog, RuleKind};
+pub use command_line::{
+    CommandHistory, CommandLine, CommandParseError, CompletionOutcome, ParsedCommand, parse_command,
+};
 pub use config_dialog::{ChangeDirection, ConfigDialog, ConfigField, ConfigRow};
 pub use confirm_dialog::ConfirmDialog;
 pub use copy_dialog::CopyDialog;
@@ -87,8 +93,8 @@ pub use delete_dialog::{DeleteDialog, DeleteTarget};
 pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{
-    BatchRenameInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput, PermissionInput,
-    PointerEvent, PointerKind, SearchInput, VirtualPanelInput,
+    BatchRenameInput, CommandLineInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput,
+    PermissionInput, PointerEvent, PointerKind, SearchInput, VirtualPanelInput,
 };
 pub use link_dialog::{LinkDialog, LinkField, LinkKind};
 pub use palette::{Command, CommandItem, CommandPalette, ContextMenu};
@@ -154,6 +160,21 @@ pub trait FileLauncher {
     fn run_executable(&mut self, path: &std::path::Path) -> Result<(), String>;
     /// Runs a configured custom action as program plus arguments (feature 159).
     fn run_custom_action(&mut self, action_id: &str, path: &std::path::Path) -> Result<(), String>;
+    /// Runs a command-line program plus arguments without a shell
+    /// (features 165, 166).
+    fn run_command(
+        &mut self,
+        program: &OsStr,
+        arguments: &[OsString],
+        working_directory: Option<&std::path::Path>,
+    ) -> Result<(), String>;
+    /// Runs an explicit `!` shell command through the configured shell
+    /// (feature 165).
+    fn run_shell_command(
+        &mut self,
+        script: &OsStr,
+        working_directory: Option<&std::path::Path>,
+    ) -> Result<(), String>;
 }
 
 /// Runs the interactive interface until the user quits.
@@ -271,6 +292,7 @@ fn event_loop(
         run_pending_link(&mut app, &backends);
         run_pending_permission(&mut app, &backends);
         run_pending_open(&mut app, terminal, launcher)?;
+        run_pending_command(&mut app, terminal, launcher)?;
         load_pending_listings(&mut app, &backends);
         run_pending_transfers(&mut app, &transfer_queue);
         poll_transfer_queue_cancel(&mut app, &transfer_queue);
@@ -294,6 +316,13 @@ fn event_loop(
 
         match event::read()? {
             Event::Key(key) => {
+                if app.command_line_editing() {
+                    if let Some(input) = input::command_line_input(key) {
+                        app.handle_command_line_input(input);
+                    }
+                    continue;
+                }
+
                 if is_force_quit(&key) {
                     app.quit();
                     continue;
@@ -1435,6 +1464,109 @@ fn run_pending_open(
     Ok(())
 }
 
+/// Operation kind logged for a command-line request.
+fn command_request_operation(request: &CommandRequest) -> OperationKind {
+    match request.kind {
+        CommandRequestKind::Program { .. } => OperationKind::CommandLine,
+        CommandRequestKind::Shell { .. } => OperationKind::Shell,
+    }
+}
+
+/// Refuses a forged or stale command request while read-only mode is active.
+fn refuse_read_only_command(app: &mut App, request: &CommandRequest) -> bool {
+    if !app.is_read_only() {
+        return false;
+    }
+    OperationLogEntry::new(
+        command_request_operation(request),
+        OperationStatus::Refused,
+        Vec::new(),
+        Some("read-only mode"),
+    )
+    .emit();
+    app.set_notice(format!(
+        "Read-only mode: commands are disabled. {READ_ONLY_WARNING}"
+    ));
+    true
+}
+
+/// Logs a finished command-line request and shows any error in the status line.
+fn finish_command_request(app: &mut App, request: &CommandRequest, outcome: Result<(), String>) {
+    let operation = command_request_operation(request);
+    match outcome {
+        Ok(()) => {
+            OperationLogEntry::new(operation, OperationStatus::Succeeded, Vec::new(), None).emit();
+            app.clear_notice();
+        }
+        Err(error) => {
+            OperationLogEntry::new(
+                operation,
+                OperationStatus::Failed,
+                Vec::new(),
+                Some(error.as_str()),
+            )
+            .emit();
+            app.set_notice(error);
+        }
+    }
+}
+
+/// Runs a validated command request through the launcher.
+fn dispatch_command_request(
+    request: &CommandRequest,
+    launcher: &mut dyn FileLauncher,
+) -> Result<(), String> {
+    match &request.kind {
+        CommandRequestKind::Program { program, arguments } => {
+            launcher.run_command(program, arguments, request.working_directory.as_deref())
+        }
+        CommandRequestKind::Shell { script } => {
+            launcher.run_shell_command(script, request.working_directory.as_deref())
+        }
+    }
+}
+
+/// Executes a command request received from application state and reports it.
+///
+/// Read-only refusal, dispatch and typed operation logging live in this helper
+/// so they can be tested without a real terminal.
+#[cfg(test)]
+fn execute_command_request(
+    app: &mut App,
+    request: &CommandRequest,
+    launcher: &mut dyn FileLauncher,
+) {
+    if refuse_read_only_command(app, request) {
+        return;
+    }
+    let outcome = dispatch_command_request(request, launcher);
+    finish_command_request(app, request, outcome);
+}
+
+/// Executes a pending integrated command-line request.
+///
+/// The terminal is released around the program so interactive commands work,
+/// and restored afterwards. The command itself is run as program plus
+/// arguments, or as an explicit `sh -c` script for the leading `!` form.
+fn run_pending_command(
+    app: &mut App,
+    terminal: &mut DefaultTerminal,
+    launcher: &mut dyn FileLauncher,
+) -> Result<(), TuiError> {
+    let Some(request) = app.take_command_request() else {
+        return Ok(());
+    };
+    if refuse_read_only_command(app, &request) {
+        return Ok(());
+    }
+
+    ratatui::restore();
+    let outcome = dispatch_command_request(&request, launcher);
+    *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+    finish_command_request(app, &request, outcome);
+    Ok(())
+}
+
 /// Loads directories requested by the application state.
 ///
 /// Directory reads are local and short in stage 2. Long transfers belong to
@@ -1530,6 +1662,7 @@ pub(crate) fn lock_log_capture() -> std::sync::MutexGuard<'static, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::ffi::OsStringExt;
 
     #[test]
     fn control_c_is_a_force_quit() {
@@ -3775,6 +3908,9 @@ profiles = [
         calls: Vec<(&'static str, PathBuf)>,
         custom_calls: Vec<(String, PathBuf)>,
         custom_error: Option<String>,
+        command_calls: Vec<(OsString, Vec<OsString>, Option<PathBuf>)>,
+        shell_calls: Vec<(OsString, Option<PathBuf>)>,
+        command_error: Option<String>,
     }
 
     impl FileLauncher for RecordingLauncher {
@@ -3801,6 +3937,38 @@ profiles = [
             self.custom_calls
                 .push((action_id.to_owned(), path.to_path_buf()));
             match &self.custom_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(()),
+            }
+        }
+
+        fn run_command(
+            &mut self,
+            program: &OsStr,
+            arguments: &[OsString],
+            working_directory: Option<&std::path::Path>,
+        ) -> Result<(), String> {
+            self.command_calls.push((
+                program.to_os_string(),
+                arguments.to_vec(),
+                working_directory.map(std::path::Path::to_path_buf),
+            ));
+            match &self.command_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(()),
+            }
+        }
+
+        fn run_shell_command(
+            &mut self,
+            script: &OsStr,
+            working_directory: Option<&std::path::Path>,
+        ) -> Result<(), String> {
+            self.shell_calls.push((
+                script.to_os_string(),
+                working_directory.map(std::path::Path::to_path_buf),
+            ));
+            match &self.command_error {
                 Some(error) => Err(error.clone()),
                 None => Ok(()),
             }
@@ -4660,6 +4828,130 @@ profiles = [
         assert!(
             !logged.contains("TRANSFER_SECRET_BODY"),
             "log leaked file content: {logged}"
+        );
+    }
+
+    #[test]
+    fn command_requests_run_the_launcher_and_log_program_shell_and_error_outcomes() {
+        let _log_guard = lock_log_capture();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut app = app_listing(temp.path());
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut launcher = RecordingLauncher::default();
+        let raw = OsString::from_vec(b"arg-\xff".to_vec());
+
+        tracing::subscriber::with_default(subscriber, || {
+            let program = CommandRequest {
+                kind: CommandRequestKind::Program {
+                    program: OsString::from("printf"),
+                    arguments: vec![OsString::from("a b"), raw.clone()],
+                },
+                working_directory: Some(temp.path().to_path_buf()),
+            };
+            execute_command_request(&mut app, &program, &mut launcher);
+            assert_eq!(
+                launcher.command_calls,
+                vec![(
+                    OsString::from("printf"),
+                    vec![OsString::from("a b"), raw],
+                    Some(temp.path().to_path_buf())
+                )]
+            );
+            assert!(app.notice().is_none());
+
+            launcher.command_error = Some("program failed".to_owned());
+            let shell = CommandRequest {
+                kind: CommandRequestKind::Shell {
+                    script: OsString::from("echo hi"),
+                },
+                working_directory: Some(temp.path().to_path_buf()),
+            };
+            execute_command_request(&mut app, &shell, &mut launcher);
+            assert_eq!(
+                launcher.shell_calls,
+                vec![(OsString::from("echo hi"), Some(temp.path().to_path_buf()))]
+            );
+            assert_eq!(app.notice(), Some("program failed"));
+        });
+
+        let logged = log.contents();
+        assert!(
+            logged.lines().any(|line| {
+                line.contains("operation=\"command_line\"") && line.contains("status=\"succeeded\"")
+            }),
+            "missing successful command log: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| {
+                line.contains("operation=\"shell\"")
+                    && line.contains("status=\"failed\"")
+                    && line.contains("program failed")
+            }),
+            "missing failed shell log: {logged}"
+        );
+    }
+
+    #[test]
+    fn read_only_refuses_forged_command_requests_and_logs_them() {
+        let _log_guard = lock_log_capture();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut app = app_listing(temp.path());
+        app.set_read_only(true);
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut launcher = RecordingLauncher::default();
+
+        tracing::subscriber::with_default(subscriber, || {
+            let program = CommandRequest {
+                kind: CommandRequestKind::Program {
+                    program: OsString::from("echo"),
+                    arguments: vec![OsString::from("hi")],
+                },
+                working_directory: None,
+            };
+            execute_command_request(&mut app, &program, &mut launcher);
+            assert!(
+                app.notice()
+                    .is_some_and(|notice| notice.contains(READ_ONLY_WARNING))
+            );
+
+            let shell = CommandRequest {
+                kind: CommandRequestKind::Shell {
+                    script: OsString::from("echo hi"),
+                },
+                working_directory: None,
+            };
+            execute_command_request(&mut app, &shell, &mut launcher);
+            assert!(launcher.command_calls.is_empty());
+            assert!(launcher.shell_calls.is_empty());
+        });
+
+        let logged = log.contents();
+        assert_eq!(
+            logged.matches("status=\"refused\"").count(),
+            2,
+            "both refused requests must be logged: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| {
+                line.contains("operation=\"command_line\"") && line.contains("status=\"refused\"")
+            }),
+            "missing refused command log: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| {
+                line.contains("operation=\"shell\"") && line.contains("status=\"refused\"")
+            }),
+            "missing refused shell log: {logged}"
         );
     }
 }

@@ -65,6 +65,10 @@ pub enum OperationKind {
     Run,
     /// Running a configured custom action (features 159–161).
     CustomAction,
+    /// Running a program from the integrated command line (features 165, 166).
+    CommandLine,
+    /// Running an explicit shell command from the command line (feature 165).
+    Shell,
     /// Connecting to a remote profile.
     Connect,
 }
@@ -98,6 +102,8 @@ impl OperationKind {
             Self::Edit => "edit",
             Self::Run => "run",
             Self::CustomAction => "custom_action",
+            Self::CommandLine => "command_line",
+            Self::Shell => "shell",
             Self::Connect => "connect",
         }
     }

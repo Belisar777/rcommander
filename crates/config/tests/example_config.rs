@@ -51,6 +51,7 @@ fn example_config_parses_and_validates() {
         Keybindings {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
+            command_line: "Alt+Shift+L".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
@@ -117,6 +118,7 @@ fn example_config_never_uses_function_keys() {
 
     for chord in [
         &config.keybindings.command_palette,
+        &config.keybindings.command_line,
         &config.keybindings.create_file,
         &config.keybindings.create_directory,
         &config.keybindings.rename,
