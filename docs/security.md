@@ -448,6 +448,16 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
 - Read-only režim příkaz odmítne. Externí programy běží s oprávněními
   uživatele a aplikace je nesandboxuje.
 
+### Git status v panelu (funkce 177)
+
+- `git status --porcelain=v1` se spouští jako program + literální argumenty
+  na workeru; přesná cesta aktivního lokálního adresáře se předává jako
+  `OsString`. Výstup se pouze klasifikuje jako čistý/změněný a názvy souborů
+  se neparsují ani nezobrazují.
+- Kontrola nic nemění. Chybějící Git, adresář mimo repozitář a chyba příkazu
+  mají odlišné stručné stavy. Zastaralý výsledek pro předchozí adresář se
+  nevykreslí. Funkce 178 a 179 zůstávají nedostupné.
+
 ### Interaktivní shell a terminál (funkce 169–171, 173)
 
 - Výchozí shell, Bash, Zsh a terminál se spouštějí přes

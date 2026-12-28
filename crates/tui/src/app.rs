@@ -42,6 +42,7 @@ use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::{CreateDialog, CreateKind};
 use crate::delete_dialog::{DeleteDialog, DeleteTarget};
 use crate::geometry;
+use crate::git_status_worker::{GitStatusOutcome, GitStatusState};
 use crate::info::FileInfo;
 use crate::input::{
     BatchRenameInput, CommandLineInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput,
@@ -704,6 +705,7 @@ pub struct App {
     filter_editing: bool,
     command_line: Option<CommandLine>,
     command_line_with_selection: bool,
+    git_status: Option<GitStatusOutcome>,
     command_history: CommandHistory,
     pending_command: Option<CommandRequest>,
     pending_shell: Option<ShellRequest>,
@@ -807,6 +809,7 @@ impl App {
             filter_editing: false,
             command_line: None,
             command_line_with_selection: false,
+            git_status: None,
             command_history: CommandHistory::new(),
             pending_command: None,
             pending_shell: None,
@@ -923,6 +926,32 @@ impl App {
     #[must_use]
     pub fn active_panel_is_remote(&self) -> bool {
         self.panel_connections[self.active_panel.index()].is_some()
+    }
+
+    /// Active local directory for the background Git status check.
+    #[must_use]
+    pub fn git_status_directory(&self) -> Option<&Path> {
+        if self.active_panel_is_remote() {
+            return None;
+        }
+        self.panel(self.active_panel).current_directory()
+    }
+
+    /// Status for the active directory, ignoring results from an old location.
+    #[must_use]
+    pub fn git_status(&self) -> Option<GitStatusState> {
+        let directory = self.git_status_directory()?;
+        self.git_status
+            .as_ref()
+            .filter(|outcome| outcome.directory == directory)
+            .map(|outcome| outcome.state)
+    }
+
+    /// Applies a worker result only while its directory is still active.
+    pub fn apply_git_status(&mut self, outcome: GitStatusOutcome) {
+        if self.git_status_directory() == Some(outcome.directory.as_path()) {
+            self.git_status = Some(outcome);
+        }
     }
 
     fn panel_is_local_or_notice(&mut self, panel: PanelId, operation: &str) -> bool {
@@ -7061,6 +7090,28 @@ mod tests {
         app.start_both(Path::new(directory));
         let _initial = app.take_listing_requests();
         app
+    }
+
+    #[test]
+    fn git_status_is_only_applied_to_the_directory_that_is_still_active() {
+        let mut app = app_in_directory("/work");
+        app.apply_git_status(GitStatusOutcome {
+            directory: PathBuf::from("/old"),
+            state: GitStatusState::Changes,
+        });
+        assert_eq!(app.git_status(), None);
+
+        app.apply_git_status(GitStatusOutcome {
+            directory: PathBuf::from("/work"),
+            state: GitStatusState::Clean,
+        });
+        assert_eq!(app.git_status(), Some(GitStatusState::Clean));
+
+        app.set_active_panel(PanelId::Right);
+        assert_eq!(app.git_status(), Some(GitStatusState::Clean));
+        app.start_both(Path::new("/elsewhere"));
+        let _requests = app.take_listing_requests();
+        assert_eq!(app.git_status(), None);
     }
 
     fn type_text(app: &mut App, text: &str) {

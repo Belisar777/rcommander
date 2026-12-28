@@ -2611,6 +2611,27 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření v kódu:** Testy v `crates/tui/src/app.rs` pokrývají aktuální
   položku, vícenásobný výběr včetně non-UTF8, prázdný panel a odmítnutí
   shellu; UI test ověřuje popisek. `crates/app/src/launch.rs` ověřuje limit
-  argumentů. Povinné příkazy z `AGENTS.md` §6 v této relaci neběžely, protože
-  na Windows není dostupný `cargo` a projekt používá Unix API.
+  argumentů. Povinné příkazy z `AGENTS.md` §6 se spustí souhrnně s E8-T05
+  na Ubuntu, protože na tomto Windows počítači není dostupný `cargo` a
+  projekt používá Unix API.
+- **Závislosti:** Bez nových crate.
+
+## ADR-063 — Asynchronní Git status aktivního adresáře (E8-T05)
+
+- **Stav:** Implementace připravena; `BLOCKED` do společných kontrol E8-T04
+  a E8-T05 na Ubuntu (2026-12-28).
+- **Rozsah:** Funkce 177. Stav aktivního lokálního adresáře se zobrazuje
+  ve stavovém řádku; automaticky se kontroluje při změně adresáře a dále
+  každé tři sekundy. Git diff, commit, push a pull se nepřidávají.
+- **Bezpečnost a chování:** Spouští se jen read-only `git status
+  --porcelain=v1` přes `std::process::Command`; cesta je samostatný
+  `OsString` argument. Porcelain se pouze testuje na prázdný/neprázdný
+  výstup a názvy cest se nedekódují. Kontrola běží na worker threadu a
+  výsledek se aplikuje jen pro stále aktivní adresář. UI rozlišuje čistý
+  a změněný stav, chybějící program, adresář mimo repo a obecnou chybu.
+- **Ověření v kódu:** `crates/tui/src/git_status_worker.rs` používá falešné
+  Git skripty pro čistý/změněný stav, chybějící program, chybu, non-UTF8
+  argument a asynchronní kanál. `crates/tui/src/app.rs` ověřuje odmítnutí
+  zastaralého výsledku; `crates/tui/src/ui.rs` vykreslení. Povinné příkazy
+  z `AGENTS.md` §6 se spustí souhrnně pro E8-T04 a E8-T05 na Ubuntu.
 - **Závislosti:** Bez nových crate.

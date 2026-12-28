@@ -51,6 +51,7 @@ pub mod copy_dialog;
 pub mod create_dialog;
 pub mod delete_dialog;
 pub mod geometry;
+pub mod git_status_worker;
 pub mod history;
 pub mod info;
 pub mod input;
@@ -91,6 +92,7 @@ pub use copy_dialog::CopyDialog;
 pub use create_dialog::{CreateDialog, CreateKind};
 pub use delete_dialog::{DeleteDialog, DeleteTarget};
 pub use history::DirectoryHistory;
+pub use git_status_worker::{GitStatusOutcome, GitStatusState, check_git_status, spawn_git_status};
 pub use info::FileInfo;
 pub use input::{
     BatchRenameInput, CommandLineInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput,
@@ -268,6 +270,9 @@ fn event_loop(
     let mut sync_plan_results: Option<Receiver<std::result::Result<SyncPlan, String>>> = None;
     let mut sync_apply_results: Option<Receiver<SyncExecutionOutcome>> = None;
     let mut archive_results: Option<Receiver<ArchiveOutcome>> = None;
+    let mut git_status_results = None;
+    let mut git_status_requested = None;
+    let mut git_status_last_started = std::time::Instant::now();
     let transfer_queue = TransferQueue::with_concurrency(app.transfer_concurrency())?;
     let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
     let mut requested_directory_sizes: BTreeSet<PathBuf> = BTreeSet::new();
@@ -280,6 +285,12 @@ fn event_loop(
     loop {
         run_pending_connection(&mut app, &mut backends, &connector, &mut connection);
         poll_connection(&mut app, &mut backends, &mut connection);
+        update_git_status(
+            &mut app,
+            &mut git_status_results,
+            &mut git_status_requested,
+            &mut git_status_last_started,
+        );
         run_pending_archive(&mut app, &mut archive_results);
         poll_archive_results(&mut app, &mut archive_results);
         run_pending_search(&mut app, &mut search_results);
@@ -467,6 +478,62 @@ fn event_loop(
             }
             _ => {}
         }
+    }
+}
+
+/// Refreshes the active local directory's Git status without blocking input.
+fn update_git_status(
+    app: &mut App,
+    receiver: &mut Option<Receiver<GitStatusOutcome>>,
+    requested: &mut Option<PathBuf>,
+    last_started: &mut std::time::Instant,
+) {
+    let outcome = match receiver.as_ref() {
+        Some(results) => match results.try_recv() {
+            Ok(outcome) => Some(Ok(outcome)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(())),
+        },
+        None => None,
+    };
+
+    match outcome {
+        Some(Ok(outcome)) => {
+            *receiver = None;
+            app.apply_git_status(outcome);
+            *last_started = std::time::Instant::now();
+        }
+        Some(Err(())) => {
+            *receiver = None;
+            if let Some(directory) = requested.clone() {
+                app.apply_git_status(GitStatusOutcome {
+                    directory,
+                    state: GitStatusState::Failed,
+                });
+            }
+            *last_started = std::time::Instant::now();
+        }
+        None => {}
+    }
+
+    let Some(directory) = app.git_status_directory().map(PathBuf::from) else {
+        *requested = None;
+        return;
+    };
+    let location_changed = requested.as_ref() != Some(&directory);
+    let refresh_due = last_started.elapsed() >= Duration::from_secs(3);
+    if receiver.is_some() || (!location_changed && !refresh_due) {
+        return;
+    }
+
+    *requested = Some(directory.clone());
+    *last_started = std::time::Instant::now();
+    match crate::git_status_worker::spawn_git_status(directory.clone()) {
+        Ok(results) => *receiver = Some(results),
+        Err(_) => app.apply_git_status(GitStatusOutcome {
+            directory,
+            state: GitStatusState::Failed,
+        }),
     }
 }
 

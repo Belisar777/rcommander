@@ -1505,9 +1505,9 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
-jsou **Neimplementovat**. E8-T01 až E8-T03 jsou hotové. E8-T04 je
-implementované a čeká na povinné ověření na Ubuntu; E8-T05 až E8-T08 jsou
-`TODO`.
+jsou **Neimplementovat**. E8-T01 až E8-T03 jsou hotové. E8-T04 a E8-T05
+jsou implementované a čekají na společné povinné ověření na Ubuntu;
+E8-T06 až E8-T08 jsou `TODO`.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1626,7 +1626,8 @@ implementované a čeká na povinné ověření na Ubuntu; E8-T05 až E8-T08 jso
 - Závislosti: E8-T02, E2-T13.
 - Soubory: `crates/app/src/launch.rs`, `crates/tui/src/{app,ui}.rs`,
   `crates/config/src/{model,keymap}.rs`, `crates/config/tests/example_config.rs`,
-  `config.example.toml`, `crates/core/src/operation.rs`.
+  `config.example.toml`, `docs/{decisions,keybindings,security}.md`,
+  `README.md`, `TASKS.md`, `PROGRESS.md`.
 - Akceptace:
   - skript dostane přesné cesty jako argumenty, nikdy neinterpolované do
     shellového řetězce;
@@ -1639,10 +1640,9 @@ implementované a čeká na povinné ověření na Ubuntu; E8-T05 až E8-T08 jso
   Explicitní `!` shell je v této akci odmítnut, prázdný panel ohlásí důvod
   a launcher odmítá více než 1 024 argumentů před spuštěním. Testy pokrývají
   aktuální položku, víc označených cest včetně non-UTF8, prázdný panel,
-  odmítnutí shellu, keymapu, vykreslení a limit launcheru. Povinné cargo
-  kontroly po této změně ještě nebyly spuštěny; pracovní prostředí Windows
-  nemá Rust toolchain a projekt používá Unix API. Na Ubuntu spustit kontroly
-  z `AGENTS.md` §6; po úspěchu změnit stav na `DONE` a zapsat výsledky.
+  odmítnutí shellu, keymapu, vykreslení a limit launcheru. Povinné kontroly
+  se spustí souhrnně s E8-T05 na Ubuntu; po úspěchu změnit oba stavy na
+  `DONE` a zapsat výsledky.
   Bez nové závislosti.
 
 ### E8-T05 — Git status v panelu
@@ -1652,14 +1652,19 @@ implementované a čeká na povinné ověření na Ubuntu; E8-T05 až E8-T08 jso
   řádku, bez Git diff/commit/push/pull.
 - Závislosti: E1-T05, E1-T06.
 - Soubory: `crates/search/src/...` nebo `crates/core/src/...`,
-  `crates/tui/src/{panel,ui,app}.rs`.
+  `crates/tui/src/{app,ui,lib}.rs`, `crates/tui/src/git_status_worker.rs`,
+  `docs/{architecture,security,decisions}.md`, `README.md`.
 - Akceptace:
-  - při nepřítomnosti gitu/repa se zobrazí poctivé oznámení, ne pád;
-  - status respektuje non-UTF8 cesty a neblokuje UI (worker/kanál);
+  - stav se obnovuje asynchronně pro aktivní lokální adresář a zastaralý
+    výsledek se nevykreslí po změně adresáře;
+  - čistý/změněný stav, chybějící Git, adresář mimo repo a chyba Git mají
+    poctivý text; non-UTF8 cesta se předává jako argument bez ztráty;
   - funkce 178 a 179 nejsou dostupné;
-  - testy s falešným `git` skriptem pokryjí čistý/špinavý stav, chybu a
-    chybějící program.
-- Stav: **TODO**.
+  - fake Git testy pokrývají čistý/špinavý stav, chybu, chybějící program,
+    non-UTF8 cestu a worker.
+- Stav: **BLOCKED** (2026-12-28). Implementace je připravena; povinné
+  kontroly E8-T04 a E8-T05 se spustí souhrnně na Ubuntu po dokončení obou
+  úkolů. Poté aktualizovat oba stavy podle výsledku.
 
 ### E8-T06 — Práce s root právy přes sudo/polkit
 

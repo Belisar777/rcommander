@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 8 IN_PROGRESS (E8-T01, E8-T02 DONE), etapa 7 DONE (výhrady v etapě 2)
+## Stav: etapa 8 IN_PROGRESS (E8-T01–T03 DONE; E8-T04–T05 čekají na společnou kontrolu), etapa 7 DONE (výhrady v etapě 2)
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -146,8 +146,9 @@ event loop s uvolněním/obnovením terminálu a logem `CommandLine`/`Shell`
 (ADR-060). E8-T03 přidává nakonfigurované akce pro výchozí shell, Bash, Zsh
 a terminál v adresáři aktivního panelu (ADR-061); povinné kontroly na Ubuntu
 prošly. E8-T04 přidává akci pro spuštění příkazu s označenými soubory jako
-samostatnými argumenty; čeká na povinné ověření na Ubuntu. E8-T05 až E8-T08
-zůstávají nedokončené.
+samostatnými argumenty, E8-T05 zobrazuje asynchronní Git status aktivního
+lokálního adresáře. Povinné kontroly obou úkolů čekají na společné ověření
+na Ubuntu. E8-T06 až E8-T08 zůstávají nedokončené.
 
 Co zatím **není** implementované: zbývající úkoly Linux integrace (etapa 8
 — skripty, Git status, sudo/polkit a relace; funkce 178/179 jsou zakázané),

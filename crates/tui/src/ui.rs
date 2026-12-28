@@ -25,6 +25,7 @@ use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::CreateDialog;
 use crate::delete_dialog::DeleteDialog;
 use crate::geometry;
+use crate::git_status_worker::{GitStatusOutcome, GitStatusState};
 use crate::link_dialog::{LinkDialog, LinkField, LinkKind};
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
@@ -1669,6 +1670,14 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
 
     if panel.marked_count() > 0 {
         spans.push(Span::raw(format!(" · {} marked", panel.marked_count())));
+    }
+
+    if app.git_status_directory().is_some() {
+        let label = app
+            .git_status()
+            .map(GitStatusState::label)
+            .unwrap_or("git checking");
+        spans.push(Span::raw(format!(" · {label}")));
     }
 
     if app.show_hidden() {
@@ -3649,5 +3658,22 @@ profiles = [
 
         let status = row_text(&draw(&app, Theme::new(true)), STATUS_ROW);
         assert!(status.contains("Command + files:"), "{status}");
+    }
+
+    #[test]
+    fn status_line_shows_active_directory_git_status() {
+        let mut app = App::new();
+        app.start_both(std::path::Path::new("/work"));
+        let _requests = app.take_listing_requests();
+
+        let checking = row_text(&draw_sized(&app, Theme::new(true), 120, HEIGHT), STATUS_ROW);
+        assert!(checking.contains("git checking"), "{checking}");
+
+        app.apply_git_status(GitStatusOutcome {
+            directory: "/work".into(),
+            state: GitStatusState::Changes,
+        });
+        let status = row_text(&draw_sized(&app, Theme::new(true), 120, HEIGHT), STATUS_ROW);
+        assert!(status.contains("git changes"), "{status}");
     }
 }

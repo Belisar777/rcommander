@@ -736,3 +736,19 @@ předstírat hotové funkce.
   explicitní shell, read-only/vzdálené odmítnutí, logování a vykreslení;
   bez nové závislosti, `SPEC.md` beze změny, funkce 178/179 nejsou
   implementované a E8-T03 nezačíná automaticky.
+
+- **Předání výběru externímu příkazu (funkce 174–176, E8-T04):** akce
+  `RunCommandWithSelection` otevře příkazový řádek a připojí označené cesty
+  na konec argumentů jako `OsString`; bez označení použije aktuální položku.
+  Explicitní shell `!` je v této akci odmítnut, prázdný panel ohlásí důvod a
+  launcher omezuje příkaz na 1 024 argumentů. Akce je v paletě a má vazbu
+  `Alt+Shift+F`. Testy pokrývají přesné argumenty včetně non-UTF8 názvu,
+  odmítnutí shellu/prázdného panelu, vykreslení a limit. Povinné kontroly
+  čekají souhrnně s E8-T05 na Ubuntu (ADR-062).
+- **Git status (funkce 177, E8-T05):** event loop průběžně obnovuje stav
+  aktivního lokálního adresáře přes `git status --porcelain=v1` na workeru.
+  Cesta jde jako samostatný argument a výsledek se aplikuje jen pokud
+  adresář zůstává aktivní. Stavový řádek rozlišuje čistý, změněný, chybějící
+  Git, adresář mimo repo a chybu; vzdálený panel kontrolu nemá. Testy fake
+  Git skriptů ověřují stavy, worker a non-UTF8 cestu. Bez nové závislosti;
+  funkce 178/179 nejsou dostupné (ADR-063).
