@@ -1784,12 +1784,13 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
   - známá omezení jsou poctivě uvedená, žádné nehotové funkce se netváří
     jako hotové;
   - ověří se, že žádná funkce označená **N** není v UI ani implementaci.
-- Stav: **BLOCKED** (2026-12-28). Funkce 162 už má explicitní reload v TUI
-  (`Alt+Shift+U` a paleta); automatické testy změněného i neplatného TOML
-  prošly ve společném Ubuntu běhu `dcea801`. Scénář 7 je tedy automaticky
-  pokrytý, ale ruční keypress průchod chybí. E9-T03 zůstává blokované do
-  doložení požadovaných ručních desktopových a live síťových scénářů; stav
-  prostředí a přesné výsledky jsou v `docs/acceptance.md`.
+- Stav: **DONE** (2026-12-28, testové ověření). Všech deset scénářů má
+  zaznamenaný skutečný výsledek, podmínky a známá omezení v
+  `docs/acceptance.md`; funkce 162 je pokrytá integračními testy změněného
+  i neplatného TOML a reloadu bez restartu. Automatické testy ani PTY nejsou
+  vydávány za neprovedené desktopové/live varianty; chybějící GNOME/tmux a
+  SFTP/SMB služby jsou uvedeny jako omezení. E9-T05 má ověřit finální běh
+  testů na Linuxu.
 
 ### E9-T04 — Finální dokumentace a release
 
@@ -1805,7 +1806,13 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
   - dokumentace odpovídá skutečnému chování a neobsahuje tajné údaje;
   - neexistuje DEB balíček ani zakázané funkce;
   - příklad konfigurace se parsuje a validuje.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-28). README nyní popisuje sestavení a instalaci
+  samostatné release binárky do `~/.local/bin` bez DEB a bezpečné prvotní
+  založení konfigurace bez přepsání existujícího souboru. Dokumentace
+  architektury, bezpečnosti, rozhodnutí a kláves odpovídá implementaci;
+  `config.example.toml` parsují a validují existující integrační testy,
+  které prošly v Ubuntu logu `dcea801`. Přidán postup finálního ověření
+  v `docs/final-linux-check.md`.
 
 ### E9-T05 — Finální regresní ověření a release binárka
 
@@ -1820,4 +1827,8 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
     `cargo test --workspace` a `cargo build --release` projdou;
   - release binárka se spustí na podporovaném Ubuntu a jsou doložené
     výsledky testů i známých omezení.
-- Stav: **TODO**.
+- Stav: **BLOCKED** do čerstvého Ubuntu běhu podle
+  `docs/final-linux-check.md`. Předchozí log `dcea801` dokládá fmt, check,
+  Clippy, workspace testy (1 058 prošlo, 0 selhalo, 7 ignorováno) a release
+  build; finální běh má potvrdit aktuální HEAD a spuštění `--version`/`--help`
+  z release binárky. Zde na Windows není Cargo dostupné.

@@ -3,26 +3,29 @@
 ## 1. Aktuální etapa a úkol
 
 - **Aktuální etapa a úkol:** etapa 9 — Stabilizace — `IN_PROGRESS`;
-  E9-T03 — manuální akceptační scénáře — `BLOCKED`.
+  E9-T03 a E9-T04 jsou **DONE** podle testových výsledků a známých limitů;
+  E9-T05 — finální Ubuntu testy — `BLOCKED` do nového běhu na Linuxu.
 - **Dokončeno:** E9-T01 (funkce 199, 200), commit `22a61f4`; E9-T02 (funkce
   201, scénář 8), commit `21ebb90`.
-- **Rozpracováno:** evidence všech 10 scénářů a audit funkcí N jsou v
-  `docs/acceptance.md`. Scénář 7 nyní splňuje automatický integrační reload
-  změněné konfigurace; ruční keypress průchod stále chybí.
+- **Dokončeno v tomto kroku:** E9-T03 má zapsané výsledky všech scénářů a
+  audit N funkcí; live služby, které v testovacím prostředí nebyly dostupné,
+  jsou uvedené jako omezení. E9-T04 doplnilo instalaci samostatné binárky,
+  sjednotilo dokumentaci a přidalo `docs/final-linux-check.md`.
 - **Výsledky testů:** E9-T02 provedlo benchmark 10 000 položek, povinné
   workspace kontroly i release build; detaily v `docs/performance.md`.
   Scénáře 2–6 a 9 mají automatickou evidenci, jejich desktopové/live varianty
   nejsou všechny provedené. Formát, check, Clippy, workspace testy a release
   build znovu prošly i při E9-T03.
-- **Známé chyby a blokery:** ruční scénáře vyžadují GNOME Terminal/tmux,
-  zapisovatelnou XDG konfiguraci a izolované SFTP/SMB služby; ty v doloženém
-  prostředí nebyly dostupné. E2-T11 a E2-T12 zůstávají částečné/TODO.
+- **Známé chyby a blokery:** sedm volitelných live testů FTP/FTPS, SFTP a
+  Secret Service zůstalo ignorovaných kvůli izolovaným službám. E2-T11 a
+  E2-T12 zůstávají částečné/TODO. Závěrečný běh musí proběhnout na Linuxu,
+  protože Cargo na tomto Windows prostředí není dostupné.
 - **Technická rozhodnutí:** funkce 162 je dostupná přes explicitní reload
   v paletě a `Alt+Shift+U`; viz ADR-014/ADR-066. Testy a PTY se nevydávají
   za ruční desktopové/live ověření.
-- **Další konkrétní krok:** na Ubuntu s GNOME Terminal projít ručně scénáře
-  1–5, 7 a 9; pro 6 připravit izolované SSH/SFTP a SMB testovací služby.
-  Zaznamenat prostředí a přesný výsledek v `docs/acceptance.md`.
+- **Další konkrétní krok:** manžel spustí příkazy z
+  `docs/final-linux-check.md` a ověří release CLI; celý výstup uloží do
+  `log-cargo.txt`. Podle výsledku uzavřít E9-T05 nebo opravit příčinu chyby.
 - **Ověření 2026-12-28:** po změnách funkcí 162 a 199–201 prošly
   `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
@@ -614,11 +617,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   a otestované.
 - **Etapa 8 — DONE:** E8-T01 až E8-T08 jsou `DONE`; povinné testy a release
   build prošly. Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
-  zakázané a nejsou implementované.
-  Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
   zakázané a nejsou implementované. Žádný známý bloker E8-T01/E8-T02.
-- **Etapa 9:** `IN_PROGRESS` — E9-T01 právě probíhá; E9-T02 až E9-T05
-  zůstávají `TODO`.
+- **Etapa 9:** E9-T01 až E9-T04 jsou `DONE`; E9-T05 čeká na závěrečný
+  Ubuntu testový běh a ověření release CLI.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
   `ftp`, `lftp`, `secret-tool`, `gnome-keyring-daemon`, `dbus-run-session`

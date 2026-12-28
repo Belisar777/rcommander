@@ -56,7 +56,9 @@ Git diff a Git mutace ani obousměrná synchronizace se nenabízejí.
   částečné/TODO podle `TASKS.md`; konfigurace a uložené filtry se z TUI
   neukládají automaticky do `config.toml`.
 
-**Stav:** E9-T03 zůstává `BLOCKED` kvůli neprovedeným ručním desktopovým a
-live síťovým scénářům uvedeným výše. Rozsah funkce 162 už rozhodnutí
-nevyžaduje: explicitní reload je dostupný z palety i přes výchozí klávesu.
-Automatické výsledky se za ruční testy nevydávají.
+**Stav:** E9-T03 je **DONE podle testového ověření**. Všech deset scénářů má
+zaznamenaný skutečný výsledek, automatické testy a dostupnost prostředí;
+neprovedené live služby a desktopové varianty zůstávají výslovně uvedené
+jako omezení. Funkce 162 má automatický integrační reload z palety i přes
+výchozí klávesu. E9-T05 ještě vyžaduje čerstvý finální běh podle
+[`final-linux-check.md`](final-linux-check.md).

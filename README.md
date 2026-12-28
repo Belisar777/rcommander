@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 8 DONE (E8-T01–T08), etapa 9 TODO (výhrady v etapě 2 zůstávají)
+## Stav: etapa 8 DONE (E8-T01–T08), etapa 9 IN_PROGRESS (E9-T01–T04 DONE; E9-T05 čeká na závěrečný Ubuntu běh)
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -235,6 +235,37 @@ Interaktivní režim vyžaduje terminál. Pokud je výstup přesměrovaný nebo
 piped, binárka místo TUI vypíše oznámení a skončí s kódem 0, aby se nerozbily
 skripty.
 
+### Instalace samostatné release binárky
+
+Z kořene repozitáře sestav release binárku a nainstaluj ji do uživatelského
+`~/.local/bin`:
+
+```bash
+cargo build --release
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/rcommander "$HOME/.local/bin/rcommander"
+```
+
+Pokud `~/.local/bin` není v `PATH`, přidej jej do konfigurace svého shellu
+nebo spouštěj `~/.local/bin/rcommander` celou cestou. Volitelný příklad
+konfigurace lze zkopírovat jen při prvním nastavení; existující konfiguraci
+nepřepisuj:
+
+```bash
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/rcommander"
+case "${XDG_CONFIG_HOME:-$HOME/.config}" in
+  /*) ;;
+  *) config_dir="$HOME/.config/rcommander" ;;
+esac
+mkdir -p "$config_dir"
+if [ ! -e "$config_dir/config.toml" ]; then
+  install -m 600 config.example.toml "$config_dir/config.toml"
+fi
+```
+
+Projekt nevytváří DEB balíček. Release binárku lze také spustit přímo z
+`target/release/rcommander` bez kopírování.
+
 ## Testy
 
 ```bash
@@ -245,8 +276,8 @@ cargo test --workspace
 cargo build --release
 ```
 
-Všechny výchozí testy v etapách 0–7 a E8-T01/E8-T02 běží offline a nepoužívají
-skutečné uživatelské adresáře; mutující testy pracují v `tempfile` adresáři.
+Výchozí workspace testy běží offline a nepoužívají skutečné uživatelské
+adresáře; mutující testy pracují v `tempfile` adresáři.
 Výjimkou
 jsou volitelné síťové integrační testy FTP/FTPS, SFTP (klíč i agent) a SMB
 a skutečný keyring roundtrip, které jsou ve výchozím stavu `#[ignore]`
@@ -332,6 +363,8 @@ nesleduje. Dialog konfigurace (`Alt+C`, funkce 164) mění jen běžící relaci
 - [`docs/keybindings.md`](docs/keybindings.md) — výchozí klávesy a dialogy;
 - [`docs/security.md`](docs/security.md) — bezpečnost externích programů,
   archivů a vzdálených backendů;
+- [`docs/final-linux-check.md`](docs/final-linux-check.md) — příkazy
+  závěrečného Ubuntu testu a kontrola release CLI;
 - [`TASKS.md`](TASKS.md) — etapy, úkoly a stav;
 - [`PROGRESS.md`](PROGRESS.md) — aktuální stav a výsledky testů.
 

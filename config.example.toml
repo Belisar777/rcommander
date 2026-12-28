@@ -5,6 +5,9 @@
 # Poznámka k etapě 1: schéma, načtení z XDG cesty i bezpečný reload odpovídají
 # implementaci v crates/config (E1-T01, E1-T02). Binárka tento soubor načítá
 # při startu; chybný obsah ohlásí na stderr a použije výchozí hodnoty.
+# Za běhu lze upravený soubor načíst akcí Reload configuration v paletě
+# nebo výchozí klávesou Alt+Shift+U; při chybě zůstane aktivní poslední platný
+# config. TUI soubor automaticky nesleduje.
 # Neznámé klíče jsou odmítnuty s chybou.
 #
 # Zásady:
