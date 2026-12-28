@@ -2593,3 +2593,24 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   hlásí 1 028 prošlých, 0 selhalo a 7 ignorovaných. Kompletní výstup je
   v `log-cargo.txt`.
 - **Závislosti:** Bez nových crate.
+
+## ADR-062 — Předání výběru externímu příkazu (E8-T04)
+
+- **Stav:** Implementace připravena; `BLOCKED` do povinných kontrol na Ubuntu
+  (2026-12-28).
+- **Rozsah:** Funkce 174–176. Akce `RunCommandWithSelection` je dostupná
+  z palety a má výchozí vazbu `Alt+Shift+F`. Otevře příkazový řádek a předá
+  označené cesty jako samostatné argumenty; pokud nic označeno není, předá
+  aktuální položku. Argumenty příkazu předcházejí cestám výběru.
+- **Bezpečnost:** Program se spouští přímo přes `std::process::Command`.
+  Cesty zůstávají `OsString`, takže mezery, metaznaky a non-UTF8 názvy
+  nepřecházejí přes shell ani interpolaci. Explicitní `!` shell je v této
+  akci odmítnut. Prázdný panel je odmítnut s oznámením a launcher omezuje
+  příkaz na 1 024 argumentů před spuštěním. Read-only režim zachovává
+  existující odmítnutí externích příkazů.
+- **Ověření v kódu:** Testy v `crates/tui/src/app.rs` pokrývají aktuální
+  položku, vícenásobný výběr včetně non-UTF8, prázdný panel a odmítnutí
+  shellu; UI test ověřuje popisek. `crates/app/src/launch.rs` ověřuje limit
+  argumentů. Povinné příkazy z `AGENTS.md` §6 v této relaci neběžely, protože
+  na Windows není dostupný `cargo` a projekt používá Unix API.
+- **Závislosti:** Bez nových crate.

@@ -112,7 +112,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 46] = [
+        let entries: [(&str, &str, &str, Action); 47] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -124,6 +124,12 @@ impl Config {
                 &bindings.command_line,
                 &defaults.command_line,
                 Action::CommandLine,
+            ),
+            (
+                "keybindings.run_command_with_selection",
+                &bindings.run_command_with_selection,
+                &defaults.run_command_with_selection,
+                Action::RunCommandWithSelection,
             ),
             (
                 "keybindings.shell",
@@ -587,6 +593,8 @@ pub struct Keybindings {
     pub command_palette: String,
     /// Key chord opening the integrated command line (feature 165).
     pub command_line: String,
+    /// Key chord running a command with marked or current paths (features 174–176).
+    pub run_command_with_selection: String,
     /// Key chord switching to the configured shell (feature 169).
     pub shell: String,
     /// Key chord opening Bash (feature 170).
@@ -689,6 +697,7 @@ impl Default for Keybindings {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
             command_line: "Alt+Shift+L".to_owned(),
+            run_command_with_selection: "Alt+Shift+F".to_owned(),
             shell: "Alt+Shift+H".to_owned(),
             bash: "Alt+Shift+B".to_owned(),
             zsh: "Alt+Shift+Z".to_owned(),
@@ -1773,6 +1782,10 @@ mod tests {
         assert_eq!(config.panels.sort_by, SortKey::Name);
         assert_eq!(config.panels.columns, vec![Column::Name]);
         assert_eq!(config.keybindings.profile, KeyProfile::Default);
+        assert_eq!(
+            config.keybindings.run_command_with_selection,
+            "Alt+Shift+F"
+        );
         assert_eq!(config.keybindings.cycle_sort, "Alt+S");
         assert_eq!(config.keybindings.quick_filter, "Ctrl+F");
         assert_eq!(config.keybindings.history_back, "Alt+Left");
@@ -1789,6 +1802,11 @@ mod tests {
         assert_eq!(config.keybindings.select_by_mask, "Alt+M");
         assert_eq!(config.keybindings.select_by_regex, "Alt+R");
         assert_eq!(config.keybindings.invert_selection, "Alt+V");
+        let keymap = config.keymap().expect("default keymap is valid");
+        assert!(keymap.bindings().iter().any(|binding| {
+            binding.chord.to_string() == "Alt+Shift+F"
+                && binding.action == Action::RunCommandWithSelection
+        }));
         assert_eq!(config.keybindings.config_dialog, "Alt+C");
         assert_eq!(config.keybindings.search, "Ctrl+S");
         assert_eq!(config.keybindings.quick_preview, "Alt+Q");

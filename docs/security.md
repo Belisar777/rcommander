@@ -436,6 +436,18 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
 
 ## Log operací, read-only režim a externí shell
 
+### Příkaz nad výběrem (funkce 174–176)
+
+- Program/interpreter a jeho argumenty se spouštějí přímo přes
+  `std::process::Command`; cesty se připojují jako samostatné `OsString`
+  argumenty. Mezery, shellové metaznaky i non-UTF8 bajty zůstávají přesné.
+- Použijí se označené položky, nebo aktuální položka, pokud žádná značka
+  není. Prázdný panel akci odmítne s oznámením. Limit je 1 024 argumentů;
+  vyšší počet se odmítne ještě před spuštěním. Explicitní `!` shell je v této
+  akci zakázán, aby se cesty nikdy nevkládaly do shellového řetězce.
+- Read-only režim příkaz odmítne. Externí programy běží s oprávněními
+  uživatele a aplikace je nesandboxuje.
+
 ### Interaktivní shell a terminál (funkce 169–171, 173)
 
 - Výchozí shell, Bash, Zsh a terminál se spouštějí přes

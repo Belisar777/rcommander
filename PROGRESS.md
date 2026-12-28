@@ -5,8 +5,8 @@
 - **Etapa:** 8 — Linux integrace (dle `SPEC.md` kapitoly 8) —
   **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE** a
   otestované (funkce 159–161 a 165–168). E8-T03 (169–171, 173) je nyní
-  **DONE** po úspěšných povinných kontrolách na Ubuntu; E8-T04 až E8-T08
-  zůstávají `TODO`.
+  **DONE** po úspěšných povinných kontrolách na Ubuntu. E8-T04 je
+  implementované a `BLOCKED` do ověření; E8-T05 až E8-T08 zůstávají `TODO`.
   Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
   (`#[ignore]`).
@@ -18,12 +18,13 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný úkol:** žádný.
-- **Další krok:** E8-T04 — Spouštění skriptů a předání výběru (funkce
-  174–176), až po výslovném pokynu uživatele. E8-T05 až E8-T08 zůstávají
+- **Rozpracovaný úkol:** E8-T04 — příkaz nad označenými soubory; implementace
+  a testy jsou připravené, povinné kontroly čekají na Ubuntu.
+- **Další krok:** spustit kontroly z `AGENTS.md` §6 pro E8-T04, zaznamenat
+  výsledek a při úspěchu označit úkol `DONE`. E8-T05 až E8-T08 zůstávají
   `TODO`.
-- **Režim schvalování:** uživatel výslovně schválil práci na E8-T03.
-  Další úkoly etapy 8 se bez výslovného pokynu nezačínají.
+- **Režim schvalování:** uživatel výslovně schválil E8-T04 příkazem
+  „Pracuj dál“. Další úkoly etapy 8 se bez výslovného pokynu nezačínají.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
   se skutečným stavem kódu; 2026-12-28 byly aktualizovány po dokončení
   E8-T02 (`TASKS.md` etapa 8 `IN_PROGRESS` / E8-T02 `DONE`, `README.md`,
@@ -34,6 +35,10 @@
   `dc4db86`). Povinné kontroly na Ubuntu prošly; 1 028 testů prošlo,
   0 selhalo, 7 bylo ignorováno. Falešné programy i PTY obnova TUI jsou
   mezi provedenými testy.
+- **E8-T04:** doplněna akce pro spuštění příkazu s výběrem, bezpečné přidání
+  cest jako argumentů, limit 1 024 argumentů a testy. V této relaci nebyly
+  spuštěny cargo kontroly; uživatelský pracovní diff `log-cargo.txt` nebyl
+  součástí změn E8-T04.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -519,8 +524,8 @@
   doplnění (non-UTF8, chybová cesta), neplatný příkaz, falešné programy,
   explicitní shell, read-only logování a vykreslení; celkem 1017 testů
   (7 ignorovaných). Žádná nová závislost; ADR-060.
-- **E8-T03** — implementace existuje; `BLOCKED` do Ubuntu ověření.
-  E8-T04 až E8-T08 zůstávají `TODO`.
+- **E8-T03** je `DONE`; E8-T04 (funkce 174–176) je implementované, ale
+  `BLOCKED` do Ubuntu ověření. E8-T05 až E8-T08 zůstávají `TODO`.
 
 ### Etapa 9 — Stabilizace (TODO)
 
@@ -528,8 +533,8 @@
 
 ## 3. Rozpracováno
 
-- E8-T03 je po Ubuntu kontrolách `DONE` (funkce 169–171, 173). Další je
-  E8-T04, který se nezačíná bez výslovného pokynu.
+- E8-T03 je `DONE` (169–171, 173). E8-T04 (174–176) je implementované,
+  ale `BLOCKED` do Ubuntu ověření.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -541,6 +546,7 @@
 - E8-T03: Ubuntu log `log-cargo.txt`; `cargo fmt`, `cargo check`, `cargo
   clippy`, `cargo test` a `cargo build --release` prošly. Testy: 1 028
   prošlých, 0 selhalo, 7 ignorovaných.
+- E8-T04: povinné příkazy po změně nebyly spuštěny; čekají na Ubuntu.
 
 Prostředí: Ubuntu (toolchain verze v `log-cargo.txt` neuvedena). Datum:
 2026-12-28, po dokončení E8-T03.
@@ -748,5 +754,6 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   včetně release buildu prošly, dokumentace je aktualizovaná (ADR-060).
 - E8-T03 je **DONE** (funkce 169–171, 173): shell/terminál, testy a
   dokumentace; povinné kontroly prošly (1 028 testů, 0 selhalo, 7
-  ignorovaných; ADR-061, `log-cargo.txt`). **Další konkrétní krok:** E8-T04
-  (funkce 174–176) až po výslovném pokynu uživatele.
+  ignorovaných; ADR-061, `log-cargo.txt`). **Další konkrétní krok:** na
+  Ubuntu spustit povinné kontroly E8-T04 (funkce 174–176), opravit případné
+  chyby a po úspěchu zaznamenat výsledek; tento Windows počítač nemá `cargo`.

@@ -1505,9 +1505,9 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
-jsou **Neimplementovat**. E8-T01 a E8-T02 jsou hotové. E8-T03 má
-implementaci v commitu `9c331e4`, ale čeká na běh akceptačních testů na
-Ubuntu; E8-T04 až E8-T08 zůstávají `TODO`.
+jsou **Neimplementovat**. E8-T01 až E8-T03 jsou hotové. E8-T04 je
+implementované a čeká na povinné ověření na Ubuntu; E8-T05 až E8-T08 jsou
+`TODO`.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1625,14 +1625,25 @@ Ubuntu; E8-T04 až E8-T08 zůstávají `TODO`.
   předáním výběru a více souborů jako samostatných argumentů.
 - Závislosti: E8-T02, E2-T13.
 - Soubory: `crates/app/src/launch.rs`, `crates/tui/src/{app,ui}.rs`,
-  `crates/core/src/operation.rs`.
+  `crates/config/src/{model,keymap}.rs`, `crates/config/tests/example_config.rs`,
+  `config.example.toml`, `crates/core/src/operation.rs`.
 - Akceptace:
   - skript dostane přesné cesty jako argumenty, nikdy neinterpolované do
     shellového řetězce;
   - prázdný výběr i příliš mnoho argumentů mají srozumitelné chování;
   - testy pokryjí jeden/více souborů, mezery a metaznaky v názvech,
     non-UTF8 cesty a chybu programu.
-- Stav: **TODO**.
+- Stav: **BLOCKED** (2026-12-28). Akce `RunCommandWithSelection`
+  (`Alt+Shift+F`, paleta) otevře command line a předá označené cesty jako
+  samostatné `OsString` argumenty; bez značek použije aktuální položku.
+  Explicitní `!` shell je v této akci odmítnut, prázdný panel ohlásí důvod
+  a launcher odmítá více než 1 024 argumentů před spuštěním. Testy pokrývají
+  aktuální položku, víc označených cest včetně non-UTF8, prázdný panel,
+  odmítnutí shellu, keymapu, vykreslení a limit launcheru. Povinné cargo
+  kontroly po této změně ještě nebyly spuštěny; pracovní prostředí Windows
+  nemá Rust toolchain a projekt používá Unix API. Na Ubuntu spustit kontroly
+  z `AGENTS.md` §6; po úspěchu změnit stav na `DONE` a zapsat výsledky.
+  Bez nové závislosti.
 
 ### E8-T05 — Git status v panelu
 

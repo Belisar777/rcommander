@@ -42,6 +42,9 @@ command_palette = "Ctrl+P"
 # Integrovaný příkazový řádek (Alt+Shift+L). Normální příkaz se spouští jako
 # program + argumenty bez shellu; explicitní shell je pouze příkaz začínající `!`.
 command_line = "Alt+Shift+L"
+# Příkaz nad označenými soubory (nebo aktuální položkou, pokud nic není
+# označeno). Cesty se předávají jako samostatné argumenty bez shellu.
+run_command_with_selection = "Alt+Shift+F"
 # Interaktivní shell v aktuálním adresáři (Alt+Shift+H), Bash (Alt+Shift+B),
 # Zsh (Alt+Shift+Z) a terminál v aktuálním adresáři (Alt+T). Cesta se předává
 # jako pracovní adresář procesu, nikdy se neinterpoluje do shellového řetězce.

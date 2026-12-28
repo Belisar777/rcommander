@@ -703,6 +703,7 @@ pub struct App {
     keymap: Keymap,
     filter_editing: bool,
     command_line: Option<CommandLine>,
+    command_line_with_selection: bool,
     command_history: CommandHistory,
     pending_command: Option<CommandRequest>,
     pending_shell: Option<ShellRequest>,
@@ -805,6 +806,7 @@ impl App {
             keymap: options.keymap,
             filter_editing: false,
             command_line: None,
+            command_line_with_selection: false,
             command_history: CommandHistory::new(),
             pending_command: None,
             pending_shell: None,
@@ -854,6 +856,13 @@ impl App {
     #[must_use]
     pub fn command_line_editing(&self) -> bool {
         self.command_line.is_some()
+    }
+
+    /// True when the current command will receive marked or current paths
+    /// (features 174–176).
+    #[must_use]
+    pub fn command_line_with_selection(&self) -> bool {
+        self.command_line_with_selection
     }
 
     /// Command history, kept separate from each panel's directory history.
@@ -2077,7 +2086,8 @@ impl App {
             Action::InvertSelection => self.invert_selection(),
             Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
-            Action::CommandLine => self.start_command_line(),
+            Action::CommandLine => self.start_command_line(false),
+            Action::RunCommandWithSelection => self.start_command_line(true),
             Action::Shell => self.start_shell(ShellKind::Default),
             Action::Bash => self.start_shell(ShellKind::Bash),
             Action::Zsh => self.start_shell(ShellKind::Zsh),
@@ -3817,18 +3827,38 @@ impl App {
     }
 
     /// Opens the integrated command line on a local active panel.
-    fn start_command_line(&mut self) {
+    fn start_command_line(&mut self, with_selection: bool) {
         if self.active_panel_is_remote() {
             self.set_notice("Command line is only available on local panels.");
             return;
         }
+        if with_selection && self.command_selection_paths().is_empty() {
+            self.set_notice("There is no current or marked entry to pass to the command.");
+            return;
+        }
         self.command_line = Some(CommandLine::new());
+        self.command_line_with_selection = with_selection;
         self.notice = None;
     }
 
     fn cancel_command_line(&mut self) {
         self.command_line = None;
+        self.command_line_with_selection = false;
         self.notice = None;
+    }
+
+    /// Returns marked paths, falling back to the current entry when nothing
+    /// is marked. Paths stay lossless for non-UTF-8 names.
+    fn command_selection_paths(&self) -> Vec<PathBuf> {
+        let panel = self.panel(self.active_panel);
+        let marked: Vec<PathBuf> = panel.marked_paths().map(Path::to_path_buf).collect();
+        if !marked.is_empty() {
+            return marked;
+        }
+        panel
+            .current_entry(self.show_hidden)
+            .map(|entry| vec![entry.path.clone()])
+            .unwrap_or_default()
     }
 
     /// Queues an interactive shell or terminal in the active local directory
@@ -3979,12 +4009,32 @@ impl App {
                 return;
             }
         };
-        let kind = match parsed {
+        let mut kind = match parsed {
             ParsedCommand::Program { program, arguments } => {
                 CommandRequestKind::Program { program, arguments }
             }
             ParsedCommand::Shell { script } => CommandRequestKind::Shell { script },
         };
+        if self.command_line_with_selection {
+            let paths = self.command_selection_paths();
+            if paths.is_empty() {
+                self.command_line = None;
+                self.command_line_with_selection = false;
+                self.set_notice("There is no current or marked entry to pass to the command.");
+                return;
+            }
+            match &mut kind {
+                CommandRequestKind::Program { arguments, .. } => {
+                    arguments.extend(paths.into_iter().map(PathBuf::into_os_string));
+                }
+                CommandRequestKind::Shell { .. } => {
+                    self.set_notice(
+                        "Commands with a selection must use program arguments; leading ! is not supported.",
+                    );
+                    return;
+                }
+            }
+        }
         let operation = match &kind {
             CommandRequestKind::Program { .. } => OperationKind::CommandLine,
             CommandRequestKind::Shell { .. } => OperationKind::Shell,
@@ -3999,6 +4049,7 @@ impl App {
             )
             .emit();
             self.command_line = None;
+            self.command_line_with_selection = false;
             self.set_notice(format!(
                 "Read-only mode: commands are disabled. {READ_ONLY_WARNING}"
             ));
@@ -4007,6 +4058,7 @@ impl App {
 
         if self.active_panel_is_remote() {
             self.command_line = None;
+            self.command_line_with_selection = false;
             self.set_notice("Command line is only available on local panels.");
             return;
         }
@@ -4017,6 +4069,7 @@ impl App {
             .map(Path::to_path_buf);
         self.command_history.record(&input);
         self.command_line = None;
+        self.command_line_with_selection = false;
         self.notice = None;
         self.pending_command = Some(CommandRequest {
             kind,
@@ -9952,6 +10005,88 @@ action = "file-tool"
             "command history must stay separate from directory history"
         );
         assert!(app.notice().is_none());
+    }
+
+    #[test]
+    fn command_with_selection_passes_current_path_when_nothing_is_marked() {
+        let mut app = app_in_directory("/work dir");
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "one;$(touch pwned)",
+            EntryKind::Regular,
+            "/work dir/one;$(touch pwned)",
+        )]);
+
+        app.handle_action(Action::RunCommandWithSelection);
+        assert!(app.command_line_with_selection());
+        type_command_line(&mut app, "processor --input");
+        app.handle_command_line_input(CommandLineInput::Confirm);
+
+        let request = app.take_command_request().expect("command request");
+        let CommandRequestKind::Program { program, arguments } = request.kind else {
+            panic!("expected program request");
+        };
+        assert_eq!(program, OsString::from("processor"));
+        assert_eq!(
+            arguments,
+            vec![
+                OsString::from("--input"),
+                OsString::from("/work dir/one;$(touch pwned)"),
+            ]
+        );
+        assert!(!app.command_line_with_selection());
+    }
+
+    #[test]
+    fn command_with_selection_passes_only_marked_paths_including_non_utf8() {
+        let mut app = app_in_directory("/work");
+        let raw_path = PathBuf::from(OsString::from_vec(b"/work/raw-\xff.bin".to_vec()));
+        let mut raw = PanelEntry::new("raw", EntryKind::Regular);
+        raw.path = raw_path.clone();
+        app.panel_mut(PanelId::Left).set_entries(vec![
+            listing_entry("first", EntryKind::Regular, "/work/first"),
+            listing_entry("unmarked", EntryKind::Regular, "/work/unmarked"),
+            raw,
+        ]);
+        app.panel_mut(PanelId::Left).set_cursor(0, true);
+        app.panel_mut(PanelId::Left).toggle_mark(true);
+        app.panel_mut(PanelId::Left).set_cursor(2, true);
+        app.panel_mut(PanelId::Left).toggle_mark(true);
+
+        app.handle_action(Action::RunCommandWithSelection);
+        type_command_line(&mut app, "processor");
+        app.handle_command_line_input(CommandLineInput::Confirm);
+
+        let request = app.take_command_request().expect("command request");
+        let CommandRequestKind::Program { arguments, .. } = request.kind else {
+            panic!("expected program request");
+        };
+        assert_eq!(arguments, vec![
+            OsString::from("/work/first"),
+            raw_path.into_os_string(),
+        ]);
+    }
+
+    #[test]
+    fn command_with_selection_refuses_empty_panels_and_explicit_shells() {
+        let mut empty = app_in_directory("/empty");
+        empty.handle_action(Action::RunCommandWithSelection);
+        assert!(!empty.command_line_editing());
+        assert_eq!(
+            empty.notice(),
+            Some("There is no current or marked entry to pass to the command.")
+        );
+
+        let mut app = app_in_directory("/work");
+        app.panel_mut(PanelId::Left)
+            .set_entries(vec![listing_entry("one", EntryKind::Regular, "/work/one")]);
+        app.handle_action(Action::RunCommandWithSelection);
+        type_command_line(&mut app, "!printf selected");
+        app.handle_command_line_input(CommandLineInput::Confirm);
+
+        assert!(app.command_line_editing());
+        assert!(app.take_command_request().is_none());
+        assert!(app.command_history().is_empty());
+        assert!(app.notice().is_some_and(|notice| notice.contains("leading !")));
     }
 
     #[test]

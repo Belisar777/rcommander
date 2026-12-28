@@ -52,6 +52,7 @@ fn example_config_parses_and_validates() {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
             command_line: "Alt+Shift+L".to_owned(),
+            run_command_with_selection: "Alt+Shift+F".to_owned(),
             shell: "Alt+Shift+H".to_owned(),
             bash: "Alt+Shift+B".to_owned(),
             zsh: "Alt+Shift+Z".to_owned(),

@@ -1611,6 +1611,8 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
             .find(|byte| !byte.is_ascii_whitespace());
         let label = if trimmed == Some(b'!') {
             " Shell (explicit): "
+        } else if app.command_line_with_selection() {
+            " Command + files: "
         } else {
             " Command: "
         };
@@ -3638,5 +3640,14 @@ profiles = [
         let buffer = draw_sized(&app, Theme::new(true), 160, 24);
         let status = row_text(&buffer, STATUS_ROW);
         assert!(status.contains(READ_ONLY_WARNING), "{status}");
+    }
+
+    #[test]
+    fn status_line_labels_commands_that_receive_selected_files() {
+        let mut app = app_with(&["file.txt"]);
+        app.handle_action(Action::RunCommandWithSelection);
+
+        let status = row_text(&draw(&app, Theme::new(true)), STATUS_ROW);
+        assert!(status.contains("Command + files:"), "{status}");
     }
 }

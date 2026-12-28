@@ -145,7 +145,9 @@ s varováním `READ-ONLY · external shells unrestricted`, běh řídí
 event loop s uvolněním/obnovením terminálu a logem `CommandLine`/`Shell`
 (ADR-060). E8-T03 přidává nakonfigurované akce pro výchozí shell, Bash, Zsh
 a terminál v adresáři aktivního panelu (ADR-061); povinné kontroly na Ubuntu
-prošly. E8-T04 až E8-T08 zůstávají nedokončené.
+prošly. E8-T04 přidává akci pro spuštění příkazu s označenými soubory jako
+samostatnými argumenty; čeká na povinné ověření na Ubuntu. E8-T05 až E8-T08
+zůstávají nedokončené.
 
 Co zatím **není** implementované: zbývající úkoly Linux integrace (etapa 8
 — skripty, Git status, sudo/polkit a relace; funkce 178/179 jsou zakázané),

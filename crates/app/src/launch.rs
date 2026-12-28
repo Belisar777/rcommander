@@ -23,6 +23,8 @@ use rcommander_tui::{FileLauncher, ShellKind};
 
 /// Program used for the system MIME association.
 const GIO_PROGRAM: &str = "gio";
+/// Bound the number of arguments handed to one external command.
+const MAX_COMMAND_ARGUMENTS: usize = 1024;
 
 /// Why an external program could not be launched.
 #[derive(Debug)]
@@ -83,6 +85,11 @@ pub enum LaunchError {
     InvalidCommandArgument {
         /// Reason the argument was rejected.
         reason: &'static str,
+    },
+    /// A command was asked to receive too many arguments.
+    TooManyCommandArguments {
+        /// Maximum accepted number of arguments.
+        max: usize,
     },
     /// A configured interactive shell or terminal command failed validation.
     InvalidShellCommand {
@@ -169,6 +176,10 @@ impl fmt::Display for LaunchError {
             Self::InvalidCommandArgument { reason } => {
                 write!(formatter, "command argument is invalid: {reason}")
             }
+            Self::TooManyCommandArguments { max } => write!(
+                formatter,
+                "command has too many arguments; the limit is {max}"
+            ),
             Self::InvalidShellCommand { command, reason } => {
                 write!(formatter, "external {command} command is invalid: {reason}")
             }
@@ -346,6 +357,11 @@ impl Launcher {
         working_directory: Option<&Path>,
     ) -> Result<(), LaunchError> {
         validate_command_program(program)?;
+        if arguments.len() > MAX_COMMAND_ARGUMENTS {
+            return Err(LaunchError::TooManyCommandArguments {
+                max: MAX_COMMAND_ARGUMENTS,
+            });
+        }
         for argument in arguments {
             validate_command_argument(argument.as_os_str())?;
         }
@@ -1269,6 +1285,24 @@ args = ["{{path}}"]
             !temp.path().join("pwned").exists() && !work.join("pwned").exists(),
             "shell metacharacters must stay literal"
         );
+    }
+
+    #[test]
+    fn command_line_program_rejects_too_many_arguments_before_spawning() {
+        let launcher = Launcher::new(Vec::new());
+        let arguments = vec![OsString::from("file"); MAX_COMMAND_ARGUMENTS + 1];
+
+        let error = launcher
+            .run_command(OsStr::new("missing-program"), &arguments, None)
+            .expect_err("oversized selection is refused before spawning");
+
+        assert!(matches!(
+            error,
+            LaunchError::TooManyCommandArguments {
+                max: MAX_COMMAND_ARGUMENTS
+            }
+        ));
+        assert!(error.to_string().contains("too many arguments"));
     }
 
     #[test]

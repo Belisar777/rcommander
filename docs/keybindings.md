@@ -25,6 +25,17 @@ odmítne s názvem obsazené akce.
 | `Alt+C` | dialog konfigurace |
 | `Alt+Shift+L` | integrovaný příkazový řádek na spodním řádku |
 | `Ctrl+P` | příkazová paleta |
+| `Alt+Shift+F` | spustit příkaz s označenými soubory jako argumenty |
+
+### Příkaz nad výběrem (`Alt+Shift+F`)
+
+Akce otevře spodní příkazový řádek označený `Command + files:`. Zadej
+program a jeho běžné argumenty; označené cesty se připojí na konec jako
+samostatné argumenty. Když není nic označeno, předá se aktuální položka.
+Skript lze spustit jako program se shebangem nebo přes interpreter, například
+`bash ./process.sh`; shellové rozšíření neprobíhá. Explicitní forma `!` se
+v tomto režimu odmítne. Akce je dostupná také z palety a vazbu lze změnit
+v `[keybindings].run_command_with_selection`.
 
 ### Externí shell a terminál
 

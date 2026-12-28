@@ -329,6 +329,9 @@ pub enum Action {
     CommandPalette,
     /// Open the integrated command line (feature 165).
     CommandLine,
+    /// Run a command line program with the selected paths as arguments
+    /// (features 174–176).
+    RunCommandWithSelection,
     /// Switch to the configured interactive shell in the active directory
     /// (feature 169).
     Shell,
@@ -423,6 +426,7 @@ impl fmt::Display for Action {
             Self::ConfigDialog => "configuration",
             Self::CommandPalette => "command palette",
             Self::CommandLine => "command line",
+            Self::RunCommandWithSelection => "run command with selection",
             Self::Shell => "open shell",
             Self::Bash => "open Bash",
             Self::Zsh => "open Zsh",
