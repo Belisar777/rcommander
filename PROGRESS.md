@@ -3,26 +3,28 @@
 ## 1. Aktuální etapa a úkol
 
 - **Aktuální etapa a úkol:** etapa 9 — Stabilizace — `IN_PROGRESS`;
-  E9-T02 — výkon a responzivita — `DONE`.
+  E9-T03 — manuální akceptační scénáře — `BLOCKED`.
 - **Dokončeno:** E9-T01 (funkce 199, 200), commit `22a61f4`; E9-T02 (funkce
-  201, scénář 8), benchmark a výsledky v `docs/performance.md`.
-- **Výsledky:** benchmark 10 000 položek prošel: listing 25.885 ms, konstrukce
-  `App` 0.024 ms, kopie 351.902 ms, výpočet velikosti 40.472 ms; render loop
-  během workerů běžel 351.684 ms a provedl 234 průchodů, RSS 10 148 KiB.
-  Release `--version`: pod 0.01 s, maximum RSS 4 876 KiB (nejde o interaktivní
-  start TUI).
-- **Kontroly:** `cargo fmt --all -- --check`,
-  `cargo check --workspace --all-targets`,
-  `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, `cargo build --release` a benchmark prošly.
-- **Známé chyby a blokery:** bez otevřených blockerů; měření je jeden běh
-  závislý na cache, disku a zatížení stroje.
-- **Technická rozhodnutí:** benchmark používá existující lokální backend,
-  directory-size worker a Ratatui `TestBackend`; nepřidává měřicí závislost.
-- **Další konkrétní krok:** E9-T03 — manuální akceptační scénáře a známá
-  omezení; začít po pokynu uživatele.
-- **Prostředí měření:** Linux 7.0.0-48-generic, x86_64, Intel Core Ultra 7 155H,
-  31.8 GiB RAM. Reprodukční příkaz je v `docs/performance.md`.
+  201, scénář 8), commit `21ebb90`.
+- **Rozpracováno:** zaznamenány výsledky všech 10 scénářů a audit funkcí N
+  v `docs/acceptance.md`. První PTY ověření release TUI potvrdilo oba panely,
+  otevření palety přes `Ctrl+P` a přepnutí aktivního panelu přes `Tab`.
+- **Výsledky testů:** E9-T02 provedlo benchmark 10 000 položek, povinné
+  workspace kontroly i release build; detaily v `docs/performance.md`.
+  Scénáře 2–6 a 9 mají automatickou evidenci, jejich desktopové/live varianty
+  nejsou všechny provedené. Formát, check, Clippy, workspace testy a release
+  build znovu prošly i při E9-T03.
+- **Známé chyby a blokery:** scénář 7 specifikuje běhový TOML reload v TUI,
+  ale aplikace má pouze explicitní `ConfigStore::reload()` API. Domovský config
+  tohoto prostředí je read-only a nejsou dostupné GNOME Terminal, tmux, sshd
+  ani smbd. E2-T11 a E2-T12 zůstávají částečné/TODO.
+- **Technická rozhodnutí:** chování funkce 162 nebylo změněno bez rozhodnutí;
+  automatické testy se nevydávají za ruční desktopové/live ověření.
+- **Další konkrétní krok:** vyřešit rozpor scénáře 7/funkce 162 a zajistit
+  vhodné GNOME/tmux + izolované SFTP/SMB testovací prostředí pro chybějící
+  ruční scénáře.
+- **Evidence:** matice scénářů, výsledky a limity jsou v
+  `docs/acceptance.md`; `SPEC.md` zůstává jediným zdrojem pravdy.
 
 ## 2. Dokončeno
 

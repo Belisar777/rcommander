@@ -1784,7 +1784,7 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
   - známá omezení jsou poctivě uvedená, žádné nehotové funkce se netváří
     jako hotové;
   - ověří se, že žádná funkce označená **N** není v UI ani implementaci.
-- Stav: **TODO**.
+- Stav: **BLOCKED**.
 
 ### E9-T04 — Finální dokumentace a release
 
