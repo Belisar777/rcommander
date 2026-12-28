@@ -1506,9 +1506,8 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
 jsou **Neimplementovat**. E8-T01 až E8-T03 jsou hotové. E8-T04 a E8-T05
-jsou implementované a čekají na společné povinné ověření na Ubuntu;
-E8-T06 je implementovaný v omezeném rozsahu a čeká na společné ověření;
-E8-T07 a E8-T08 jsou `TODO`.
+jsou implementované a společně ověřené. E8-T06 je implementovaný v omezeném
+rozsahu a společně ověřený; E8-T07 a E8-T08 jsou `TODO`.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1635,18 +1634,16 @@ E8-T07 a E8-T08 jsou `TODO`.
   - prázdný výběr i příliš mnoho argumentů mají srozumitelné chování;
   - testy pokryjí jeden/více souborů, mezery a metaznaky v názvech,
     non-UTF8 cesty a chybu programu.
-- Stav: **BLOCKED** (2026-12-28). Akce `RunCommandWithSelection`
+- Stav: **DONE** (2026-12-28). Akce `RunCommandWithSelection`
   (`Alt+Shift+F`, paleta) otevře command line a předá označené cesty jako
   samostatné `OsString` argumenty; bez značek použije aktuální položku.
   Explicitní `!` shell je v této akci odmítnut, prázdný panel ohlásí důvod
   a launcher odmítá více než 1 024 argumentů před spuštěním. Testy pokrývají
   aktuální položku, víc označených cest včetně non-UTF8, prázdný panel,
   odmítnutí shellu, keymapu, vykreslení a limit launcheru. V logu z
-  2026-12-28 `cargo fmt --check` našel formátovací rozdíly a check/Clippy/test
-  selhaly na dvou typech `&TempDir` místo `&Path` v testech T06. Release build
-  sám prošel, ale neověřil testy. Po opravě zopakovat společný běh T04–T06 a
-  teprve potom měnit stavy na `DONE`. Označené cesty se předávají stabilně v pořadí
-  položek panelu.
+  2026-12-28 byly nalezeny formátovací rozdíly; po spuštění rustfmt a
+  zopakování povinných kontrol všechny kontroly prošly. Označené cesty se
+  předávají stabilně v pořadí položek panelu.
   Bez nové závislosti.
 
 ### E8-T05 — Git status v panelu
@@ -1666,10 +1663,9 @@ E8-T07 a E8-T08 jsou `TODO`.
   - funkce 178 a 179 nejsou dostupné;
   - fake Git testy pokrývají čistý/špinavý stav, chybu, chybějící program,
     non-UTF8 cestu a worker.
-- Stav: **BLOCKED** (2026-12-28). Starší log před `b53a01c` měl neúspěšný
-  test `reports_clean_and_changed_worktrees` (492 prošlé, 1 selhalo). Nový
-  společný běh T04–T06 se zastavil při kompilaci testů T06 kvůli dvěma
-  nesprávným typům v testech; Git status test tedy znovu nedoběhl.
+- Stav: **DONE** (2026-12-28). Read-only Git status aktivního lokálního
+  adresáře, ochrana zastaralých výsledků a falešné Git testy prošly při
+  společném ověření povinnými příkazy.
 
 ### E8-T06 — Práce s root právy přes sudo/polkit
 
@@ -1689,13 +1685,11 @@ E8-T07 a E8-T08 jsou `TODO`.
     po uvolnění terminálu, bez shellu a bez změny cíle;
   - falešné sudo testy ověří argumenty včetně non-UTF8 cesty, zamítnutí,
     chybějící program a bezpečné předání metaznaků.
-- Stav: **BLOCKED** (2026-12-28) do společné kontroly T04–T06 na Ubuntu.
+- Stav: **DONE** (2026-12-28) po společné kontrole T04–T06 na Ubuntu.
   Implementováno je pouze uživatelem schválené minimum pro funkce 182–183;
   neznamená to eskalaci kopírování, mazání ani dalších zápisů. Bez nové
-  závislosti; ADR-064. Log `log-cargo.txt` odhalil dvě volání test helperů
-  s `&TempDir` místo `temp.path()`; formátování také vyžaduje `cargo fmt`.
-  Tyto opravy jsou připravené v pracovním stromu; všechny kontroly je nutné
-  zopakovat.
+  závislosti; ADR-064. Povinné fmt/check/clippy/test/release kontroly
+  po opravě formátování prošly.
 
 ### E8-T07 — Pracovní relace a obnovení poslední relace
 

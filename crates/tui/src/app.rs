@@ -1758,7 +1758,8 @@ impl App {
         request: PermissionRequest,
         reason: &str,
     ) -> bool {
-        if self.read_only || self.running_as_root || self.panel_connection(request.panel).is_some() {
+        if self.read_only || self.running_as_root || self.panel_connection(request.panel).is_some()
+        {
             return false;
         }
 

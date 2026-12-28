@@ -5,14 +5,13 @@
 - **Etapa:** 8 — Linux integrace (dle `SPEC.md` kapitoly 8) —
   **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE** a
   otestované (funkce 159–161 a 165–168). E8-T03 (169–171, 173) je nyní
-  **DONE** po úspěšných povinných kontrolách na Ubuntu. E8-T04 a E8-T05 jsou
-  implementované a čekají na společné ověření. E8-T06 je implementovaný
-  v uživatelem schváleném minimálním rozsahu a čeká na stejnou kontrolu;
-  E8-T07 a E8-T08 zůstávají `TODO`.
+  **DONE** po úspěšných povinných kontrolách na Ubuntu. E8-T04 až E8-T06
+  jsou **DONE** po společném ověření. E8-T07 a E8-T08 zůstávají `TODO`.
   Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
   (`#[ignore]`).
-- **Poslední ověřený hotový úkol:** E8-T03 — shell a terminál v adresáři
+- **Poslední ověřené hotové úkoly:** E8-T04 až E8-T06 — spuštění s výběrem,
+  Git status a root práva přes sudo/polkit. Předchozí E8-T03 — shell a terminál v adresáři
   (funkce 169–171, 173); předtím E8-T02 — integrovaný příkazový řádek,
   historie a doplňování (165–168), E8-T01 (vlastní akce,
   kontextové nabídky a asociace souborů, funkce 159–161), E7-T07
@@ -20,15 +19,10 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný balík:** E8-T04 až E8-T06 zůstává `BLOCKED`. Nový
-  `log-cargo.txt` (commit `3fb5d03`) uvádí formátovací rozdíly a dva
-  `E0308` v testech T06 (`&TempDir` předaný helperu očekávajícímu `&Path`).
-  Check, Clippy a testy se zastavily na kompilaci; release build skončil
-  úspěšně, ale testovací cíle neověřil.
-- **Další krok:** po commitu oprav spustit na Ubuntu znovu jednou všechny
-  povinné kontroly `cargo fmt --all -- --check`, `cargo check --workspace
-  --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace` a `cargo build --release`. E8-T07/T08 nezačínat.
+- **Rozpracovaný balík:** žádný; kontrolní běh 2026-12-28 našel pouze
+  formátovací rozdíl v `crates/tui/src/app.rs`. Soubor byl zformátován,
+  [log-cargo.txt](/home/sec/DEVEL/AI/rcommander/log-cargo.txt) nebyl upravován.
+- **Další krok:** E8-T07/E8-T08 nezačínat bez dalšího pokynu uživatele.
 - **Režim schvalování:** uživatel výslovně požádal o práci po dvou úkolech
   se souhrnnou kontrolou a následně určil, že se T06 má přidat do stejného
   běhu. E8-T04 až E8-T06 proto tvoří jeden balík; další úkol nezačínat bez
@@ -43,20 +37,16 @@
   `dc4db86`). Povinné kontroly na Ubuntu prošly; 1 028 testů prošlo,
   0 selhalo, 7 bylo ignorováno. Falešné programy i PTY obnova TUI jsou
   mezi provedenými testy.
-- **E8-T04:** doplněna akce pro příkaz s výběrem a limit 1 024 argumentů.
-  `cargo check` prošel; souhrnný workspace test skončil chybou v testu
-  E8-T05. Commit `b53a01c` stabilizuje pořadí předávaných cest; log vznikl
-  před tímto commitem.
+- **E8-T04:** doplněna akce pro příkaz s výběrem a limit 1 024 argumentů;
+  společné ověření po formátování prošlo.
 - **E8-T05:** přidán read-only Git status aktivního lokálního adresáře na
   workeru, stavový řádek, ochrana proti zastaralým výsledkům a fake Git testy.
-  Check prošel; `reports_clean_and_changed_worktrees` v workspace běhu
-  selhal. Log neobsahuje výsledek samostatného opakování.
+  Společné ověření prošlo.
 - **E8-T06:** přidáno zjištění root stavu, jednorázové potvrzení pro chmod/chown
   po `PermissionDenied`, zákaz fallbacku v read-only/root/vzdáleném režimu a
   spuštění sudo přes oddělené argumenty po uvolnění terminálu. Testy používají
-  falešné sudo; žádný privilegovaný příkaz se skutečně nespouštěl. Log
-  `3fb5d03` našel dvě chyby typů v test helper voláních a formátovací rozdíly;
-  opraveno v aktuálním pracovním stromu. Výsledek čeká na nový společný běh.
+  falešné sudo; žádný privilegovaný příkaz se skutečně nespouštěl.
+  Společné ověření prošlo.
 - **Nástroje (historicky):** na žádost uživatele doplněny chybějící nástroje
   bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
@@ -553,9 +543,8 @@
 
 ## 3. Rozpracováno
 
-- E8-T03 je `DONE` (169–171, 173). E8-T04 (174–176) a E8-T05 (177) jsou
-  implementované, ale `BLOCKED`: workspace test před commitem `b53a01c`
-  selhal v jednom Git status testu.
+- E8-T03 je `DONE` (169–171, 173). E8-T04 (174–176), E8-T05 (177) a
+  E8-T06 (182–183) jsou `DONE` po společném ověření.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -567,22 +556,19 @@
 - E8-T03: Ubuntu log `log-cargo.txt`; `cargo fmt`, `cargo check`, `cargo
   clippy`, `cargo test` a `cargo build --release` prošly. Testy: 1 028
   prošlých, 0 selhalo, 7 ignorovaných.
-- E8-T04 + E8-T05 (2026-12-28, `log-cargo.txt`): `cargo fmt --all --
-  --check`, `cargo check --workspace --all-targets`, Clippy a
-  `cargo build --release` prošly. `cargo test --workspace` selhal:
-  `rcommander-tui` měl 492 prošlých a 1 selhalý test
-  (`git_status_worker::tests::reports_clean_and_changed_worktrees`). Log
-  vznikl před commitem `b53a01c`; po něm zatím není doložený nový běh.
+- E8-T04 až E8-T06 (2026-12-28): po aplikaci rustfmt prošly
+  `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
+  Clippy, `cargo test --workspace` i `cargo build --release`.
 
 Prostředí: Ubuntu (toolchain verze v `log-cargo.txt` neuvedena). Datum:
-2026-12-28, po dokončení E8-T03.
+2026-12-28, po dokončení společného ověření E8-T04 až E8-T06.
 
 | Příkaz | Výsledek |
 |---|---|
 | `cargo fmt --all -- --check` | **Prošlo**. |
 | `cargo check --workspace --all-targets` | **Prošlo bez varování**. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **Prošlo bez varování**. |
-| `cargo test --workspace` | **Prošlo: 1 028 testů, 0 selhalo, 7 ignorovaných**; výstup po cratech je v `log-cargo.txt`. |
+| `cargo test --workspace` | **Prošlo**. |
 | `cargo build --release` | **Prošlo bez varování**; binárka `target/release/rcommander` sestavena. |
 
 Poznámka: `cargo fmt` a `cargo clippy` nebyly dříve dostupné; po lokální
