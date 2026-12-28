@@ -1,7 +1,9 @@
 //! Integration tests for archive creation.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read as _;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
@@ -38,6 +40,34 @@ fn sample_source() -> TempDir {
     fs::write(root.join("sub/b.txt"), b"world!\n").expect("nested file");
     symlink("top.txt", root.join("link.txt")).expect("symlink");
     temp
+}
+
+#[test]
+fn tar_creation_preserves_non_utf8_names_under_a_deep_source_path() {
+    let temp = TempDir::new().expect("tempdir");
+    let mut source = temp.path().join("source");
+    fs::create_dir(&source).expect("source directory");
+    for index in 0..22 {
+        source.push(format!("d{index}-{}", "x".repeat(125)));
+        fs::create_dir(&source).expect("create deep component");
+    }
+    assert!(source.as_os_str().len() > 2_700);
+
+    let raw_name = OsString::from_vec(b"raw-\xff.txt".to_vec());
+    fs::write(source.join(&raw_name), b"payload").expect("non-UTF8 file");
+    let archive = temp.path().join("deep-source.tar");
+    create_archive(
+        CreateFormat::Tar,
+        &source,
+        &archive,
+        &CreationOptions::default(),
+    )
+    .expect("create TAR from deep source");
+
+    let entries =
+        archive_entries(&archive, ArchiveFormat::Tar, &ArchiveLimits::default()).expect("walk TAR");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].relative_path, Path::new(&raw_name));
 }
 
 fn assert_no_temp_files(root: &Path) {

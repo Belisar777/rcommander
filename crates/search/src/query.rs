@@ -477,24 +477,41 @@ impl CompiledQuery {
             return Ok(Evaluation::NoMatch);
         }
 
-        let display = name.to_string_lossy();
-        let lower = display.to_lowercase();
+        // A lossy conversion can turn a real non-UTF8 byte into U+FFFD and
+        // produce a false name/regex match. Keep the OsStr for all path
+        // decisions; Unicode text filters only apply to valid UTF-8 names.
+        let name_text = name.to_str();
+        let has_name_filter = self.name_lower.is_some()
+            || self.mask_lower.is_some()
+            || self.extension_lower.is_some()
+            || (self.regex_target == RegexTarget::Name && self.regex.is_some());
+        if has_name_filter && name_text.is_none() {
+            return Ok(Evaluation::NoMatch);
+        }
+        let lower = name_text.map(str::to_lowercase);
 
         if let Some(name_filter) = &self.name_lower
-            && !lower.contains(name_filter)
+            && !lower
+                .as_deref()
+                .is_some_and(|name| name.contains(name_filter))
         {
             return Ok(Evaluation::NoMatch);
         }
 
         if let Some(mask) = &self.mask_lower
-            && !mask_matches(mask, &lower)
+            && !lower
+                .as_deref()
+                .is_some_and(|name| mask_matches(mask, name))
         {
             return Ok(Evaluation::NoMatch);
         }
 
         if let Some(extension) = &self.extension_lower {
             let suffix = format!(".{extension}");
-            if lower.len() <= suffix.len() || !lower.ends_with(&suffix) {
+            if !lower
+                .as_deref()
+                .is_some_and(|name| name.len() > suffix.len() && name.ends_with(&suffix))
+            {
                 return Ok(Evaluation::NoMatch);
             }
         }
@@ -519,7 +536,7 @@ impl CompiledQuery {
 
         if self.regex_target == RegexTarget::Name
             && let Some(regex) = &self.regex
-            && !regex.is_match(&display)
+            && !name_text.is_some_and(|name| regex.is_match(name))
         {
             return Ok(Evaluation::NoMatch);
         }
@@ -1197,17 +1214,56 @@ mod tests {
     }
 
     #[test]
-    fn non_utf8_names_are_preserved_and_searchable_by_mask() {
+    fn non_utf8_names_are_preserved_without_lossy_name_filter_matches() {
         let temp = TempDir::new().expect("tempdir");
         let raw_name = OsString::from_vec(vec![b'b', b'a', b'd', 0xff, b'.', b't', b'x', b't']);
         let path = temp.path().join(&raw_name);
-        fs::write(&path, b"x").expect("write non-utf8");
+        fs::write(&path, b"needle").expect("write non-utf8");
 
-        let options = SearchOptions::new(temp.path()).query(SearchQuery::new().with_mask("*.TXT"));
-        let report = search(&options).expect("search");
+        let report = search(&SearchOptions::new(temp.path())).expect("unfiltered search");
         assert_eq!(report.results.len(), 1);
         assert_eq!(report.results[0].name, raw_name);
         assert_eq!(report.results[0].path, path);
+
+        for query in [
+            SearchQuery::new().with_name("�"),
+            SearchQuery::new().with_mask("*.TXT"),
+            SearchQuery::new().with_extension("txt"),
+            SearchQuery::new().with_regex("�", RegexTarget::Name),
+        ] {
+            let report = search(&SearchOptions::new(temp.path()).query(query))
+                .expect("invalid UTF-8 name must not break search");
+            assert!(report.results.is_empty());
+        }
+
+        let content_report = search(
+            &SearchOptions::new(temp.path()).query(SearchQuery::new().with_content("needle")),
+        )
+        .expect("content search through non-UTF8 path");
+        assert_eq!(content_report.results.len(), 1);
+        assert_eq!(content_report.results[0].path, path);
+    }
+
+    #[test]
+    fn recursive_search_preserves_a_deep_path() {
+        let temp = TempDir::new().expect("tempdir");
+        let mut directory = temp.path().to_path_buf();
+        for index in 0..22 {
+            directory.push(format!("d{index}-{}", "x".repeat(125)));
+            fs::create_dir(&directory).expect("create deep component");
+        }
+        let path = directory.join("needle.txt");
+        fs::write(&path, b"payload").expect("deep file");
+        assert!(path.as_os_str().len() > 2_700);
+
+        let report = search(&SearchOptions::new(temp.path()).recursive(true))
+            .expect("recursive search through deep path");
+        let result = report
+            .results
+            .iter()
+            .find(|result| result.path == path)
+            .expect("deep file result");
+        assert_eq!(result.name, OsString::from("needle.txt"));
     }
 
     #[test]

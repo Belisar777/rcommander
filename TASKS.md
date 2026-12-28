@@ -1738,7 +1738,7 @@ jsou **Neimplementovat**. E8-T01 až E8-T08 jsou hotové; etapa 8 je ověřená.
   `cargo test --workspace` a `cargo build --release` prošly. Sedm volitelných
   integračních testů zůstalo ignorovaných kvůli potřebným izolovaným službám.
 
-## Etapa 9 — Stabilizace (TODO)
+## Etapa 9 — Stabilizace (IN_PROGRESS)
 
 Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
 (`SPEC.md` §3.10, §7, §8, §9 a §10).
@@ -1755,7 +1755,7 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
     převod jen pro zobrazení;
   - testy pokryjí dlouhé cesty, ne-UTF8 názvy v lokálním backendu, archivech,
     přejmenování, vyhledávání, relacích a CLI argumentech.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E9-T02 — Výkon a responzivita
 

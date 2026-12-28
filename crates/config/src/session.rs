@@ -305,4 +305,23 @@ mod tests {
             ))
         );
     }
+
+    #[test]
+    fn stores_and_restores_long_panel_paths_without_normalizing_them() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mut left = PathBuf::from("/tmp");
+        for index in 0..22 {
+            left.push(format!("d{index}-{}", "x".repeat(125)));
+        }
+        let right = left.join("right");
+        assert!(right.as_os_str().len() > 2_700);
+
+        let store = SessionStore::new(temp.path().join("session.toml"));
+        let expected = SessionPaths { left, right };
+        store.save(&expected).expect("save long session paths");
+        assert_eq!(
+            store.load().expect("load long session paths"),
+            Some(expected)
+        );
+    }
 }

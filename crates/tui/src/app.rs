@@ -2492,7 +2492,9 @@ impl App {
         let show_hidden = self.show_hidden;
         let count = self
             .active_panel_mut()
-            .mark_matching(show_hidden, |name| matcher.is_match(name));
+            .mark_matching_os(show_hidden, |name| {
+                name.to_str().is_some_and(|text| matcher.is_match(text))
+            });
         self.selection_dialog = None;
         self.notice = Some(if count == 0 {
             "No visible entry matches.".to_owned()

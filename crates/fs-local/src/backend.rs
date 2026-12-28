@@ -488,6 +488,29 @@ mod tests {
     }
 
     #[test]
+    fn deep_paths_survive_listing_and_rename() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut directory = temp.path().to_path_buf();
+        for index in 0..24 {
+            directory.push(format!("d{index}-{}", "x".repeat(125)));
+            fs::create_dir(&directory).expect("create deep component");
+        }
+        let source = directory.join("before.txt");
+        fs::write(&source, b"payload").expect("deep file");
+        assert!(source.as_os_str().len() > 3_000);
+
+        let listed = backend().list(&directory).expect("list deep directory");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, source);
+
+        let renamed = backend()
+            .rename(&source, OsStr::new("after.txt"), false)
+            .expect("rename deep file");
+        assert_eq!(renamed, directory.join("after.txt"));
+        assert_eq!(fs::read(renamed).expect("read renamed file"), b"payload");
+    }
+
+    #[test]
     fn stat_reads_a_single_entry_and_keeps_the_link_target() {
         let temp = tempfile::tempdir().expect("temp dir");
         fs::write(temp.path().join("file.txt"), b"abc").expect("file");

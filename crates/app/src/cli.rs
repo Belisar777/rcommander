@@ -151,6 +151,18 @@ mod tests {
     }
 
     #[test]
+    fn long_non_utf8_argument_is_preserved_in_the_cli_error() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let mut bytes = vec![b'x'; 3_500];
+        bytes.push(0xff);
+        let argument = OsString::from_vec(bytes);
+        let error = parse(vec![OsString::from("rcommander"), argument.clone()])
+            .expect_err("unknown long path-like argument must be rejected");
+        assert_eq!(error.argument, argument);
+    }
+
+    #[test]
     fn version_text_contains_the_crate_version() {
         assert_eq!(
             version_text(),

@@ -9,6 +9,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -199,16 +200,10 @@ impl PanelEntry {
     /// Dotfiles such as `.profile` have no extension, matching `ls` behaviour.
     #[must_use]
     pub fn extension(&self) -> Option<&str> {
-        if self.name == "." || self.name == ".." {
-            return None;
-        }
-
-        let (stem, extension) = self.name.rsplit_once('.')?;
-        if stem.is_empty() || extension.is_empty() {
-            None
-        } else {
-            Some(extension)
-        }
+        self.path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| !extension.is_empty())
     }
 }
 
@@ -387,7 +382,7 @@ impl Panel {
             .entries
             .iter()
             .filter(|entry| show_hidden || !entry.is_hidden())
-            .filter(|entry| filter.is_empty() || entry.name.to_lowercase().contains(&filter))
+            .filter(|entry| filter.is_empty() || path_name_matches(&entry.path, &filter))
             .collect();
 
         visible.sort_by(|left, right| self.compare(left, right));
@@ -418,7 +413,7 @@ impl Panel {
         self.entries
             .iter()
             .filter(|entry| show_hidden || !entry.is_hidden())
-            .filter(|entry| filter.is_empty() || entry.name.to_lowercase().contains(&filter))
+            .filter(|entry| filter.is_empty() || path_name_matches(&entry.path, &filter))
             .count()
     }
 
@@ -439,7 +434,7 @@ impl Panel {
     pub fn set_sort_key(&mut self, sort_key: SortKey, show_hidden: bool) {
         let current = self
             .current_entry(show_hidden)
-            .map(|entry| entry.name.clone());
+            .map(|entry| entry.path.clone());
         self.sort_key = sort_key;
         self.restore_cursor(current, show_hidden);
     }
@@ -449,7 +444,7 @@ impl Panel {
     pub fn set_filter(&mut self, filter: impl Into<String>, show_hidden: bool) {
         let current = self
             .current_entry(show_hidden)
-            .map(|entry| entry.name.clone());
+            .map(|entry| entry.path.clone());
         self.filter = filter.into();
         self.restore_cursor(current, show_hidden);
     }
@@ -558,10 +553,22 @@ impl Panel {
     /// Hidden and filtered-out entries are not touched. Returns the number of
     /// matching visible entries, including ones that were already marked.
     pub fn mark_matching(&mut self, show_hidden: bool, predicate: impl Fn(&str) -> bool) -> usize {
+        self.mark_matching_os(show_hidden, |name| name.to_str().is_some_and(&predicate))
+    }
+
+    /// Marks visible entries whose exact OS name matches `predicate`.
+    ///
+    /// Text predicates should explicitly use [`OsStr::to_str`], which refuses
+    /// non-UTF8 names instead of matching a lossy display replacement.
+    pub fn mark_matching_os(
+        &mut self,
+        show_hidden: bool,
+        predicate: impl Fn(&OsStr) -> bool,
+    ) -> usize {
         let paths: Vec<PathBuf> = self
             .visible_entries(show_hidden)
             .into_iter()
-            .filter(|entry| predicate(&entry.name))
+            .filter(|entry| entry.path.file_name().is_some_and(&predicate))
             .map(|entry| entry.path.clone())
             .collect();
         let count = paths.len();
@@ -603,7 +610,7 @@ impl Panel {
         self.adjust_scroll(len);
     }
 
-    fn restore_cursor(&mut self, previous: Option<String>, show_hidden: bool) {
+    fn restore_cursor(&mut self, previous: Option<PathBuf>, show_hidden: bool) {
         self.reconcile(show_hidden);
 
         let Some(name) = previous else {
@@ -613,7 +620,7 @@ impl Panel {
         if let Some(index) = self
             .visible_entries(show_hidden)
             .iter()
-            .position(|entry| entry.name == name)
+            .position(|entry| entry.path == name)
         {
             self.cursor = index;
         } else {
@@ -673,6 +680,12 @@ impl Panel {
     }
 }
 
+fn path_name_matches(path: &Path, filter: &str) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_lowercase().contains(filter))
+}
+
 fn compare_optional<T: Ord>(left: Option<T>, right: Option<T>) -> Ordering {
     match (left, right) {
         (Some(left), Some(right)) => left.cmp(&right),
@@ -690,10 +703,17 @@ fn compare_extensions(left: &PanelEntry, right: &PanelEntry) -> Ordering {
 }
 
 fn compare_names(left: &PanelEntry, right: &PanelEntry) -> Ordering {
-    left.name
-        .to_lowercase()
-        .cmp(&right.name.to_lowercase())
-        .then_with(|| left.name.cmp(&right.name))
+    let (Some(left_name), Some(right_name)) = (left.path.file_name(), right.path.file_name())
+    else {
+        return left.path.cmp(&right.path);
+    };
+    match (left_name.to_str(), right_name.to_str()) {
+        (Some(left_text), Some(right_text)) => left_text
+            .to_lowercase()
+            .cmp(&right_text.to_lowercase())
+            .then_with(|| left_name.cmp(right_name)),
+        _ => left_name.cmp(right_name),
+    }
 }
 
 /// Names that the later archive stage opens instead of passing to GIO.
@@ -1069,6 +1089,56 @@ mod tests {
         panel.clear_filter(false);
         assert_eq!(panel.visible_len(false), 3);
         assert_eq!(panel.filter(), "");
+    }
+
+    #[test]
+    fn quick_filter_does_not_match_lossy_replacement_for_non_utf8_name() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let name = OsString::from_vec(b"bad-\xff.txt".to_vec());
+        let path = PathBuf::from("/tmp").join(&name);
+        let file_entry = FileEntry::new(name, path, None);
+        let mut panel = Panel::new();
+        let panel_entry = PanelEntry::from_file_entry(&file_entry);
+        assert_eq!(panel_entry.extension(), Some("txt"));
+        panel.set_entries(vec![panel_entry]);
+        assert_eq!(panel.visible_len(false), 1);
+
+        panel.set_filter("�", false);
+        assert_eq!(panel.visible_len(false), 0);
+        assert!(panel.visible_entries(false).is_empty());
+
+        panel.clear_filter(false);
+        assert_eq!(panel.mark_matching(false, |_| true), 0);
+        assert_eq!(panel.marked_count(), 0);
+    }
+
+    #[test]
+    fn name_sort_orders_non_utf8_names_by_exact_os_bytes() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let first = OsString::from_vec(b"same-\xfe".to_vec());
+        let second = OsString::from_vec(b"same-\xff".to_vec());
+        let expected_first = PathBuf::from("/tmp").join(&first);
+        let expected_second = PathBuf::from("/tmp").join(&second);
+        let entries = [first.clone(), second.clone()].map(|name| {
+            let path = PathBuf::from("/tmp").join(&name);
+            PanelEntry::from_file_entry(&FileEntry::new(name, path, None))
+        });
+        let mut panel = Panel::new();
+        panel.set_entries(entries.into());
+
+        let paths: Vec<&Path> = panel
+            .visible_entries(false)
+            .iter()
+            .map(|entry| entry.path.as_path())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![expected_first.as_path(), expected_second.as_path()]
+        );
     }
 
     #[test]

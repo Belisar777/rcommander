@@ -2,68 +2,27 @@
 
 ## 1. Aktuální etapa a úkol
 
-- **Etapa:** 8 — Linux integrace (dle `SPEC.md` kapitoly 8) —
-  **DONE** (2026-12-28). E8-T01 až E8-T08 jsou dokončené a
-  otestované (funkce 159–161, 165–171, 173–177, 182–183, 195–196).
-  E8-T03 (169–171, 173) je **DONE** po úspěšných kontrolách na Ubuntu.
-  E8-T04 až E8-T06 jsou **DONE** po společném ověření. E8-T07 (195–196) je
-  **DONE** po
-  kompletní sadě kontrol (commit `b35619e`). E8-T08 dokončilo regresní
-  kontrolu dokumentace a celého workspace.
-  Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
-  v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
-  (`#[ignore]`).
-- **Poslední ověřené hotové úkoly:** E8-T08 — regresní kontrola a dokumentace
-  etapy 8; předchozí E8-T07 — pracovní relace; E8-T04 až E8-T06 — spuštění
-  s výběrem, Git status a root práva přes sudo/polkit. Předchozí E8-T03 —
-  shell a terminál v adresáři
-  (funkce 169–171, 173); předtím E8-T02 — integrovaný příkazový řádek,
-  historie a doplňování (165–168), E8-T01 (vlastní akce,
-  kontextové nabídky a asociace souborů, funkce 159–161), E7-T07
-  (akceptační scénáře, dokumentace a regrese etapy 7, funkce 047, 125–126,
-  184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
-  197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
-  E6-T07, etapa 5 a etapa 4.
-- **Rozpracováno:** nic v etapě 8.
-- **Další krok:** etapa 9 nezačínat bez schválení uživatele.
-- **Režim schvalování:** uživatel výslovně požádal o práci po dvou úkolech
-  se souhrnnou kontrolou a následně určil, že se T06 má přidat do stejného
-  běhu. E8-T04 až E8-T06 proto tvoří jeden balík; další úkol nezačínat bez
-  pokynu.
-- **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
-  se skutečným stavem kódu; 2026-12-28 byly aktualizovány po dokončení
-  E8-T02 (`TASKS.md` etapa 8 `IN_PROGRESS` / E8-T02 `DONE`, `README.md`,
-  `docs/architecture.md`, `docs/keybindings.md`, `docs/security.md`,
-  `docs/decisions.md` ADR-060). `SPEC.md` zůstává jediný zdroj pravdy
-  a rozsah je celý produkt bez zužování.
-- **E8-T03 ověřeno:** kompletní výstup je v `log-cargo.txt` (commit
-  `dc4db86`). Povinné kontroly na Ubuntu prošly; 1 028 testů prošlo,
-  0 selhalo, 7 bylo ignorováno. Falešné programy i PTY obnova TUI jsou
-  mezi provedenými testy.
-- **E8-T04:** doplněna akce pro příkaz s výběrem a limit 1 024 argumentů;
-  společné ověření po formátování prošlo.
-- **E8-T05:** přidán read-only Git status aktivního lokálního adresáře na
-  workeru, stavový řádek, ochrana proti zastaralým výsledkům a fake Git testy.
-  Společné ověření prošlo.
-- **E8-T06:** přidáno zjištění root stavu, jednorázové potvrzení pro chmod/chown
-  po `PermissionDenied`, zákaz fallbacku v read-only/root/vzdáleném režimu a
-  spuštění sudo přes oddělené argumenty po uvolnění terminálu. Testy používají
-  falešné sudo; žádný privilegovaný příkaz se skutečně nespouštěl.
-  Společné ověření prošlo.
-- **E8-T07:** poslední dvojice cest panelů se ukládá do samostatného
-  `session.toml`; raw bajty cest a oprávnění `0600` zachovávají bezpečnost.
-  Commit `b35619e`.
-- **E8-T08:** audit potvrdil stávající testy vlastních akcí, příkazového řádku,
-  explicitního shellu, spuštění s výběrem, Git statusu, sudo a relací.
-  Dokumentace je srovnaná se skutečným chováním. Povinné kontroly prošly;
-  sedm izolovaných live integračních testů zůstalo ignorovaných.
-- **Nástroje (historicky):** na žádost uživatele doplněny chybějící nástroje
-  bez rootu
-  (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
-  `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
-  10.3.0, `7z`/`7za`/`7zr`/`7zz` 26.00, `unrar` 7.2.4 a `unrar-free` 0.3.3.
-  V `log-cargo.txt` `cargo fmt`, Clippy a release build prošly; workspace
-  test selhal v jednom testu. Výstup vznikl před commitem `b53a01c`.
+- **Aktuální etapa a úkol:** etapa 9 — Stabilizace — `IN_PROGRESS`;
+  E9-T01 — Unicode, non-UTF8 a dlouhé cesty — `DONE`.
+- **Dokončeno:** E9-T01 (funkce 199, 200). Odstraněno lossy porovnávání
+  názvů při hledání a v rychlém filtru/řazení panelu; non-UTF8 názvy zůstávají
+  přesné v cestách. Přidány regresní testy pro lokální listing/přejmenování,
+  TAR, hledání, CLI argumenty a ukládání relace s dlouhými cestami. Přejmenování
+  a archivní batch rename již non-UTF8 názvy zpracovávaly bezpečně.
+- **Výsledky posledních testů:** `cargo fmt --all -- --check`,
+  `cargo check --workspace --all-targets` a
+  `cargo clippy --workspace --all-targets -- -D warnings` prošly.
+  `cargo test --workspace` prošel po povolení sandboxového Unix socketu;
+  v omezeném sandboxu předtím selhaly dva testy (`chown` a mezifsový přesun).
+  `cargo build --release` prošel.
+- **Známé chyby a blokery:** bez otevřených blockerů pro E9-T01.
+- **Technická rozhodnutí:** textové filtry porovnávají pouze platné UTF-8 názvy;
+  raw názvy zůstávají dostupné operacím přes `PathBuf`/`OsString`. Lossy převody
+  jsou ponechány jen pro zobrazení a diagnostiku.
+- **Další konkrétní krok:** E9-T02 — měření výkonu a responzivity; nezačínat
+  bez dalšího pokynu.
+- **Dokumentační stav:** `TASKS.md` a tento soubor zachycují stav po E9-T01;
+  `SPEC.md` zůstává jediným zdrojem pravdy.
 
 ## 2. Dokončeno
 
@@ -545,7 +504,7 @@
   (7 ignorovaných). Žádná nová závislost; ADR-060.
 - **E8-T03 až E8-T08** jsou `DONE`; povinné kontroly etapy 8 prošly.
 
-### Etapa 9 — Stabilizace (TODO)
+### Etapa 9 — Stabilizace (IN_PROGRESS)
 
 - Nezačato. Chybí stabilizace, výkonové ověření a finální dokumentace.
 
@@ -650,7 +609,8 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   zakázané a nejsou implementované.
   Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
   zakázané a nejsou implementované. Žádný známý bloker E8-T01/E8-T02.
-- **Etapa 9:** `TODO` — neimplementováno; žádné falešné `DONE`.
+- **Etapa 9:** `IN_PROGRESS` — E9-T01 právě probíhá; E9-T02 až E9-T05
+  zůstávají `TODO`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
   `gzip`, `xz`, `gio`, `ssh`, `ssh-keygen`, `ssh-agent`, `ssh-add`, `sftp`,
   `ftp`, `lftp`, `secret-tool`, `gnome-keyring-daemon`, `dbus-run-session`
@@ -782,4 +742,4 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   dokumentace, plné workspace
   testy a release build prošly. Sedm live testů pro externí izolované služby
   zůstalo ignorovaných.
-- **Další konkrétní krok:** etapa 8 je `DONE`; etapu 9 nezačínat automaticky.
+- **Další konkrétní krok:** dokončit E9-T01; potom se zastavit před E9-T02.
