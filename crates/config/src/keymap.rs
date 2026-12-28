@@ -329,6 +329,15 @@ pub enum Action {
     CommandPalette,
     /// Open the integrated command line (feature 165).
     CommandLine,
+    /// Switch to the configured interactive shell in the active directory
+    /// (feature 169).
+    Shell,
+    /// Open Bash in the active directory (feature 170).
+    Bash,
+    /// Open Zsh in the active directory (feature 171).
+    Zsh,
+    /// Open a terminal emulator in the active directory (feature 173).
+    OpenTerminal,
     /// Create an empty file (feature 027).
     CreateFile,
     /// Create a new directory (feature 026).
@@ -414,6 +423,10 @@ impl fmt::Display for Action {
             Self::ConfigDialog => "configuration",
             Self::CommandPalette => "command palette",
             Self::CommandLine => "command line",
+            Self::Shell => "open shell",
+            Self::Bash => "open Bash",
+            Self::Zsh => "open Zsh",
+            Self::OpenTerminal => "open terminal in directory",
             Self::CreateFile => "create file",
             Self::CreateDirectory => "create directory",
             Self::Rename => "rename",
@@ -637,6 +650,43 @@ impl Keymap {
                     Key::Char('l'),
                 ),
                 action: Action::CommandLine,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('h'),
+                ),
+                action: Action::Shell,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('b'),
+                ),
+                action: Action::Bash,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('z'),
+                ),
+                action: Action::Zsh,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::ALT, Key::Char('t')),
+                action: Action::OpenTerminal,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('n')),
@@ -1170,6 +1220,16 @@ mod tests {
             Some(Action::CommandLine)
         );
         assert_eq!(
+            keymap.action_for(&chord("Alt+Shift+H")),
+            Some(Action::Shell)
+        );
+        assert_eq!(keymap.action_for(&chord("Alt+Shift+B")), Some(Action::Bash));
+        assert_eq!(keymap.action_for(&chord("Alt+Shift+Z")), Some(Action::Zsh));
+        assert_eq!(
+            keymap.action_for(&chord("Alt+T")),
+            Some(Action::OpenTerminal)
+        );
+        assert_eq!(
             keymap.action_for(&chord("Alt+H")),
             Some(Action::ToggleHidden)
         );
@@ -1296,7 +1356,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 50);
+        assert_eq!(keymap.bindings().len(), 54);
     }
 
     #[test]

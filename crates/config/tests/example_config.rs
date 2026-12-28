@@ -52,6 +52,10 @@ fn example_config_parses_and_validates() {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
             command_line: "Alt+Shift+L".to_owned(),
+            shell: "Alt+Shift+H".to_owned(),
+            bash: "Alt+Shift+B".to_owned(),
+            zsh: "Alt+Shift+Z".to_owned(),
+            terminal: "Alt+T".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
@@ -98,6 +102,10 @@ fn example_config_parses_and_validates() {
         config.external,
         External {
             editor: vec!["nano".to_owned(), "{path}".to_owned()],
+            shell: None,
+            bash: vec!["bash".to_owned()],
+            zsh: vec!["zsh".to_owned()],
+            terminal: vec!["x-terminal-emulator".to_owned()],
         }
     );
     assert_eq!(config.custom_actions, CustomActions::default());
@@ -119,6 +127,10 @@ fn example_config_never_uses_function_keys() {
     for chord in [
         &config.keybindings.command_palette,
         &config.keybindings.command_line,
+        &config.keybindings.shell,
+        &config.keybindings.bash,
+        &config.keybindings.zsh,
+        &config.keybindings.terminal,
         &config.keybindings.create_file,
         &config.keybindings.create_directory,
         &config.keybindings.rename,

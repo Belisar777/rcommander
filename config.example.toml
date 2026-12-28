@@ -42,6 +42,13 @@ command_palette = "Ctrl+P"
 # Integrovaný příkazový řádek (Alt+Shift+L). Normální příkaz se spouští jako
 # program + argumenty bez shellu; explicitní shell je pouze příkaz začínající `!`.
 command_line = "Alt+Shift+L"
+# Interaktivní shell v aktuálním adresáři (Alt+Shift+H), Bash (Alt+Shift+B),
+# Zsh (Alt+Shift+Z) a terminál v aktuálním adresáři (Alt+T). Cesta se předává
+# jako pracovní adresář procesu, nikdy se neinterpoluje do shellového řetězce.
+shell = "Alt+Shift+H"
+bash = "Alt+Shift+B"
+zsh = "Alt+Shift+Z"
+terminal = "Alt+T"
 # Příklad další vazby; konflikt s jinou akcí nebo nedoručitelná zkratka
 # (F1–F10 mimo profil mc) je chyba s vysvětlením, ne tichý pád.
 create_file = "Ctrl+N"
@@ -120,6 +127,15 @@ synchronize_directories = "Alt+Y"
 [external]
 # Externí editor pro explicitní akci Upravit (program + argumenty).
 editor = ["nano", "{path}"]
+# Interaktivní shell (funkce 169). Když je klíč vynechaný, použije se $SHELL
+# a při jeho absenci /bin/sh. Argumenty jsou literální, cesta se předává jen
+# jako pracovní adresář procesu.
+# shell = ["bash", "-l"]
+# Explicitní Bash (funkce 170), Zsh (funkce 171) a terminál v adresáři
+# (funkce 173). Všechny hodnoty jsou program + pole argumentů bez shellu.
+bash = ["bash"]
+zsh = ["zsh"]
+terminal = ["x-terminal-emulator"]
 
 [custom_actions]
 # Vlastní akce (funkce 159): program + pole argumentů, nikdy neošetřený

@@ -307,6 +307,61 @@ pub struct CommandRequest {
     pub working_directory: Option<PathBuf>,
 }
 
+/// Interactive program requested by a shell or terminal action
+/// (features 169–173).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShellKind {
+    /// User shell from `[external].shell`, `$SHELL` or `/bin/sh` (feature 169).
+    Default,
+    /// Configured Bash command (feature 170).
+    Bash,
+    /// Configured Zsh command (feature 171).
+    Zsh,
+    /// Configured terminal emulator in the active directory (feature 173).
+    Terminal,
+}
+
+impl ShellKind {
+    /// Stable lowercase label used in logs and documentation.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Default => "shell",
+            Self::Bash => "bash",
+            Self::Zsh => "zsh",
+            Self::Terminal => "terminal",
+        }
+    }
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Default => "Shell",
+            Self::Bash => "Bash",
+            Self::Zsh => "Zsh",
+            Self::Terminal => "Terminal",
+        }
+    }
+
+    const fn action_description(self) -> &'static str {
+        match self {
+            Self::Default => "opening a shell",
+            Self::Bash => "opening Bash",
+            Self::Zsh => "opening Zsh",
+            Self::Terminal => "opening a terminal",
+        }
+    }
+}
+
+/// A shell or terminal launch waiting for the event loop to release the
+/// terminal and start the configured program (features 169–173).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellRequest {
+    /// Which interactive program to start.
+    pub kind: ShellKind,
+    /// Exact active local panel directory as the child working directory.
+    pub working_directory: PathBuf,
+}
+
 /// A pending explicit execution with its confirmation dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunConfirmation {
@@ -650,6 +705,7 @@ pub struct App {
     command_line: Option<CommandLine>,
     command_history: CommandHistory,
     pending_command: Option<CommandRequest>,
+    pending_shell: Option<ShellRequest>,
     quitting: bool,
     read_only: bool,
     notice: Option<String>,
@@ -751,6 +807,7 @@ impl App {
             command_line: None,
             command_history: CommandHistory::new(),
             pending_command: None,
+            pending_shell: None,
             quitting: false,
             read_only: options.read_only,
             notice: None,
@@ -809,6 +866,12 @@ impl App {
     #[must_use]
     pub fn take_command_request(&mut self) -> Option<CommandRequest> {
         self.pending_command.take()
+    }
+
+    /// Takes the pending shell or terminal request for the event loop.
+    #[must_use]
+    pub fn take_shell_request(&mut self) -> Option<ShellRequest> {
+        self.pending_shell.take()
     }
 
     /// Configured favorite directories (feature 013).
@@ -2015,6 +2078,10 @@ impl App {
             Action::ConfigDialog => self.open_config_dialog(),
             Action::CommandPalette => self.open_palette(),
             Action::CommandLine => self.start_command_line(),
+            Action::Shell => self.start_shell(ShellKind::Default),
+            Action::Bash => self.start_shell(ShellKind::Bash),
+            Action::Zsh => self.start_shell(ShellKind::Zsh),
+            Action::OpenTerminal => self.start_shell(ShellKind::Terminal),
             Action::Open => self.open_current(),
             Action::ExtractArchive => self.start_extract_archive(),
             Action::CreateArchive => self.start_create_archive(),
@@ -3761,6 +3828,49 @@ impl App {
 
     fn cancel_command_line(&mut self) {
         self.command_line = None;
+        self.notice = None;
+    }
+
+    /// Queues an interactive shell or terminal in the active local directory
+    /// (features 169–173). Read-only mode refuses the action with the
+    /// external-shell warning; remote panels never start local shells.
+    fn start_shell(&mut self, kind: ShellKind) {
+        if self.read_only {
+            OperationLogEntry::new(
+                OperationKind::Shell,
+                OperationStatus::Refused,
+                Vec::new(),
+                Some("read-only mode"),
+            )
+            .emit();
+            self.set_notice(format!(
+                "Read-only mode: {} is disabled. {READ_ONLY_WARNING}",
+                kind.action_description()
+            ));
+            return;
+        }
+        if self.active_panel_is_remote() {
+            self.set_notice(format!(
+                "{} is only available on local panels.",
+                kind.title()
+            ));
+            return;
+        }
+        let Some(directory) = self
+            .panel(self.active_panel)
+            .current_directory()
+            .map(Path::to_path_buf)
+        else {
+            self.set_notice(format!(
+                "The active panel has no directory for {}.",
+                kind.label()
+            ));
+            return;
+        };
+        self.pending_shell = Some(ShellRequest {
+            kind,
+            working_directory: directory,
+        });
         self.notice = None;
     }
 
@@ -9939,6 +10049,71 @@ action = "file-tool"
             "notice: {:?}",
             app.notice()
         );
+    }
+
+    #[test]
+    fn shell_actions_queue_local_directory_and_refuse_read_only_and_remote_panels() {
+        let mut app = app_in_directory("/dir");
+        for (action, kind) in [
+            (Action::Shell, ShellKind::Default),
+            (Action::Bash, ShellKind::Bash),
+            (Action::Zsh, ShellKind::Zsh),
+            (Action::OpenTerminal, ShellKind::Terminal),
+        ] {
+            app.handle_action(action);
+            assert_eq!(
+                app.take_shell_request(),
+                Some(ShellRequest {
+                    kind,
+                    working_directory: PathBuf::from("/dir"),
+                }),
+                "action {action:?}"
+            );
+            assert!(app.notice().is_none());
+        }
+
+        app.set_read_only(true);
+        for (action, operation) in [
+            (Action::Shell, "opening a shell"),
+            (Action::Bash, "opening Bash"),
+            (Action::Zsh, "opening Zsh"),
+            (Action::OpenTerminal, "opening a terminal"),
+        ] {
+            app.notice = None;
+            app.handle_action(action);
+            let notice = app.notice().expect("read-only notice");
+            assert!(
+                notice.contains("Read-only mode:")
+                    && notice.contains(operation)
+                    && notice.contains(READ_ONLY_WARNING),
+                "action {action:?} notice: {notice:?}"
+            );
+            assert!(app.take_shell_request().is_none());
+        }
+
+        app.set_read_only(false);
+        let mut remote = app_in_directory("/dir");
+        remote.panel_connections[PanelId::Left.index()] = Some(PanelConnection {
+            profile_name: "nas".to_owned(),
+            label: "nas".to_owned(),
+        });
+        for action in [
+            Action::Shell,
+            Action::Bash,
+            Action::Zsh,
+            Action::OpenTerminal,
+        ] {
+            remote.notice = None;
+            remote.handle_action(action);
+            assert!(
+                remote
+                    .notice()
+                    .is_some_and(|notice| notice.contains("only available on local panels")),
+                "action {action:?} notice: {:?}",
+                remote.notice()
+            );
+            assert!(remote.take_shell_request().is_none());
+        }
     }
 
     #[test]

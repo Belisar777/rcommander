@@ -112,7 +112,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 42] = [
+        let entries: [(&str, &str, &str, Action); 46] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -124,6 +124,25 @@ impl Config {
                 &bindings.command_line,
                 &defaults.command_line,
                 Action::CommandLine,
+            ),
+            (
+                "keybindings.shell",
+                &bindings.shell,
+                &defaults.shell,
+                Action::Shell,
+            ),
+            (
+                "keybindings.bash",
+                &bindings.bash,
+                &defaults.bash,
+                Action::Bash,
+            ),
+            ("keybindings.zsh", &bindings.zsh, &defaults.zsh, Action::Zsh),
+            (
+                "keybindings.terminal",
+                &bindings.terminal,
+                &defaults.terminal,
+                Action::OpenTerminal,
             ),
             (
                 "keybindings.create_file",
@@ -568,6 +587,14 @@ pub struct Keybindings {
     pub command_palette: String,
     /// Key chord opening the integrated command line (feature 165).
     pub command_line: String,
+    /// Key chord switching to the configured shell (feature 169).
+    pub shell: String,
+    /// Key chord opening Bash (feature 170).
+    pub bash: String,
+    /// Key chord opening Zsh (feature 171).
+    pub zsh: String,
+    /// Key chord opening a terminal in the active directory (feature 173).
+    pub terminal: String,
     /// Key chord creating an empty file (feature 027).
     pub create_file: String,
     /// Key chord creating a new directory (feature 026).
@@ -662,6 +689,10 @@ impl Default for Keybindings {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
             command_line: "Alt+Shift+L".to_owned(),
+            shell: "Alt+Shift+H".to_owned(),
+            bash: "Alt+Shift+B".to_owned(),
+            zsh: "Alt+Shift+Z".to_owned(),
+            terminal: "Alt+T".to_owned(),
             create_file: "Ctrl+N".to_owned(),
             create_directory: "Alt+N".to_owned(),
             rename: "Ctrl+R".to_owned(),
@@ -716,19 +747,33 @@ pub enum KeyProfile {
     Mc,
 }
 
-/// External programs used only by explicit user actions (feature 157).
+/// External programs used only by explicit user actions (features 157,
+/// 169–173).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct External {
     /// Editor invoked as program plus arguments; `{path}` is replaced by the
     /// selected file and is never interpreted by a shell.
     pub editor: Vec<String>,
+    /// Optional interactive shell command (program plus arguments). When
+    /// omitted, the user's `$SHELL` is used, falling back to `/bin/sh`.
+    pub shell: Option<Vec<String>>,
+    /// Command used by the explicit Bash action.
+    pub bash: Vec<String>,
+    /// Command used by the explicit Zsh action.
+    pub zsh: Vec<String>,
+    /// Terminal emulator started in the active panel directory.
+    pub terminal: Vec<String>,
 }
 
 impl Default for External {
     fn default() -> Self {
         Self {
             editor: vec!["nano".to_owned(), PATH_PLACEHOLDER.to_owned()],
+            shell: None,
+            bash: vec!["bash".to_owned()],
+            zsh: vec!["zsh".to_owned()],
+            terminal: vec!["x-terminal-emulator".to_owned()],
         }
     }
 }
@@ -775,8 +820,65 @@ impl External {
             ));
         }
 
+        if let Some(shell) = &self.shell {
+            validate_external_command("external.shell", shell)?;
+        }
+        validate_external_command("external.bash", &self.bash)?;
+        validate_external_command("external.zsh", &self.zsh)?;
+        validate_external_command("external.terminal", &self.terminal)?;
+        let placeholders: usize = self
+            .terminal
+            .iter()
+            .skip(1)
+            .map(|argument| argument.matches(PATH_PLACEHOLDER).count())
+            .sum();
+        if placeholders > 1 {
+            return Err(ConfigError::invalid(
+                "external.terminal",
+                format!("must contain {PATH_PLACEHOLDER} at most once"),
+            ));
+        }
+
         Ok(())
     }
+}
+
+/// Validates a configured program plus literal argument vector.
+fn validate_external_command(field: &str, command: &[String]) -> Result<(), ConfigError> {
+    let Some(program) = command.first() else {
+        return Err(ConfigError::invalid(
+            field,
+            "must not be empty; expected a program and optional arguments",
+        ));
+    };
+    if program.trim().is_empty() {
+        return Err(ConfigError::invalid(
+            format!("{field}[0]"),
+            "must name a program",
+        ));
+    }
+    if program
+        .chars()
+        .any(|character| character == '\0' || character.is_control())
+    {
+        return Err(ConfigError::invalid(
+            format!("{field}[0]"),
+            "must not contain control characters",
+        ));
+    }
+    if program.contains(PATH_PLACEHOLDER) {
+        return Err(ConfigError::invalid(
+            format!("{field}[0]"),
+            format!("must not contain the {PATH_PLACEHOLDER} placeholder"),
+        ));
+    }
+    if command.iter().any(|argument| argument.contains('\0')) {
+        return Err(ConfigError::invalid(
+            field,
+            "arguments must not contain NUL characters",
+        ));
+    }
+    Ok(())
 }
 
 /// User-defined external actions (feature 159).
@@ -1699,6 +1801,13 @@ mod tests {
             config.external.editor,
             vec!["nano".to_owned(), "{path}".to_owned()]
         );
+        assert_eq!(config.external.shell, None);
+        assert_eq!(config.external.bash, vec!["bash".to_owned()]);
+        assert_eq!(config.external.zsh, vec!["zsh".to_owned()]);
+        assert_eq!(
+            config.external.terminal,
+            vec!["x-terminal-emulator".to_owned()]
+        );
         config.validate().expect("defaults must be valid");
     }
 
@@ -1744,6 +1853,10 @@ mod tests {
 
             [external]
             editor = ["micro", "{path}"]
+            shell = ["/bin/zsh", "-l"]
+            bash = ["/usr/bin/bash", "--noprofile"]
+            zsh = ["zsh", "-i"]
+            terminal = ["x-terminal-emulator", "--working-directory"]
 
             [favorites]
             entries = [
@@ -1765,6 +1878,22 @@ mod tests {
         );
         assert_eq!(config.keybindings.profile, KeyProfile::Mc);
         assert_eq!(config.external.editor, vec!["micro", "{path}"]);
+        assert_eq!(
+            config.external.shell,
+            Some(vec!["/bin/zsh".to_owned(), "-l".to_owned()])
+        );
+        assert_eq!(
+            config.external.bash,
+            vec!["/usr/bin/bash".to_owned(), "--noprofile".to_owned()]
+        );
+        assert_eq!(config.external.zsh, vec!["zsh".to_owned(), "-i".to_owned()]);
+        assert_eq!(
+            config.external.terminal,
+            vec![
+                "x-terminal-emulator".to_owned(),
+                "--working-directory".to_owned()
+            ]
+        );
         assert_eq!(
             config.favorites.entries,
             vec![
@@ -1936,6 +2065,39 @@ mod tests {
         let message = parse_error("[external]\neditor = [\"mi\\u0000cro\", \"{path}\"]\n");
 
         assert!(message.contains("NUL"), "message: {message}");
+    }
+
+    #[test]
+    fn external_shell_commands_are_validated() {
+        for (field, snippet) in [
+            ("external.shell", "[external]\nshell = []\n"),
+            ("external.shell[0]", "[external]\nshell = [\" \"]\n"),
+            (
+                "external.shell[0]",
+                "[external]\nshell = [\"ba\\u0000sh\"]\n",
+            ),
+            ("external.bash", "[external]\nbash = []\n"),
+            ("external.zsh", "[external]\nzsh = []\n"),
+            ("external.terminal", "[external]\nterminal = []\n"),
+            (
+                "external.terminal",
+                "[external]\nterminal = [\"term\", \"bad\\u0000arg\"]\n",
+            ),
+            (
+                "external.terminal[0]",
+                "[external]\nterminal = [\"{path}\"]\n",
+            ),
+            (
+                "external.terminal",
+                "[external]\nterminal = [\"term\", \"{path}\", \"{path}\"]\n",
+            ),
+        ] {
+            let message = parse_error(snippet);
+            assert!(
+                message.contains(field),
+                "field {field} missing in message: {message}"
+            );
+        }
     }
 
     #[test]

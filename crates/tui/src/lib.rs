@@ -74,8 +74,8 @@ pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, CommandRequest, CommandRequestKind,
     ConnectionRequest, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory,
     LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest, PanelConnection,
-    PermissionChange, PermissionRequest, READ_ONLY_WARNING, RenameRequest, ShellOptions,
-    TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
+    PermissionChange, PermissionRequest, READ_ONLY_WARNING, RenameRequest, ShellKind, ShellOptions,
+    ShellRequest, TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
@@ -174,6 +174,13 @@ pub trait FileLauncher {
         &mut self,
         script: &OsStr,
         working_directory: Option<&std::path::Path>,
+    ) -> Result<(), String>;
+    /// Starts an interactive shell or terminal emulator in the exact local
+    /// working directory (features 169–173).
+    fn launch_shell(
+        &mut self,
+        kind: ShellKind,
+        working_directory: &std::path::Path,
     ) -> Result<(), String>;
 }
 
@@ -293,6 +300,7 @@ fn event_loop(
         run_pending_permission(&mut app, &backends);
         run_pending_open(&mut app, terminal, launcher)?;
         run_pending_command(&mut app, terminal, launcher)?;
+        run_pending_shell(&mut app, terminal, launcher)?;
         load_pending_listings(&mut app, &backends);
         run_pending_transfers(&mut app, &transfer_queue);
         poll_transfer_queue_cancel(&mut app, &transfer_queue);
@@ -1443,21 +1451,19 @@ fn run_pending_open(
             return Ok(());
         }
         OpenKind::Editor => {
-            ratatui::restore();
-            let outcome = launcher.open_editor(&request.path);
-            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+            let outcome =
+                run_with_released_terminal(terminal, || launcher.open_editor(&request.path))?;
             finish_open_request(app, &request, outcome);
         }
         OpenKind::Run => {
-            ratatui::restore();
-            let outcome = launcher.run_executable(&request.path);
-            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+            let outcome =
+                run_with_released_terminal(terminal, || launcher.run_executable(&request.path))?;
             finish_open_request(app, &request, outcome);
         }
         OpenKind::Custom => {
-            ratatui::restore();
-            run_custom_action_request(app, &request, launcher);
-            *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+            run_with_released_terminal(terminal, || {
+                run_custom_action_request(app, &request, launcher);
+            })?;
         }
     }
 
@@ -1560,10 +1566,124 @@ fn run_pending_command(
         return Ok(());
     }
 
-    ratatui::restore();
-    let outcome = dispatch_command_request(&request, launcher);
-    *terminal = ratatui::try_init().map_err(TuiError::Initialize)?;
+    let outcome =
+        run_with_released_terminal(terminal, || dispatch_command_request(&request, launcher))?;
     finish_command_request(app, &request, outcome);
+    Ok(())
+}
+
+/// Releases the full-screen TUI, runs `action`, and restores the TUI terminal
+/// even when the action reports an error.
+///
+/// The action itself returns a value rather than `Result`, so a missing
+/// program or non-zero exit never skips terminal re-initialization. If
+/// re-initialization fails, the terminal is restored once more before the
+/// error is returned.
+fn run_with_released_terminal<T>(
+    terminal: &mut DefaultTerminal,
+    action: impl FnOnce() -> T,
+) -> Result<T, TuiError> {
+    ratatui::restore();
+    let outcome = action();
+    match ratatui::try_init() {
+        Ok(restored) => {
+            *terminal = restored;
+            Ok(outcome)
+        }
+        Err(error) => {
+            ratatui::restore();
+            Err(TuiError::Initialize(error))
+        }
+    }
+}
+
+/// Refuses a forged or stale shell request while read-only mode is active.
+fn refuse_read_only_shell(app: &mut App, request: &ShellRequest) -> bool {
+    if !app.is_read_only() {
+        return false;
+    }
+    OperationLogEntry::new(
+        OperationKind::Shell,
+        OperationStatus::Refused,
+        vec![request.working_directory.clone()],
+        Some("read-only mode"),
+    )
+    .emit();
+    app.set_notice(format!(
+        "Read-only mode: {} is disabled. {READ_ONLY_WARNING}",
+        shell_operation_label(request.kind)
+    ));
+    true
+}
+
+const fn shell_operation_label(kind: ShellKind) -> &'static str {
+    match kind {
+        ShellKind::Default => "opening a shell",
+        ShellKind::Bash => "opening Bash",
+        ShellKind::Zsh => "opening Zsh",
+        ShellKind::Terminal => "opening a terminal",
+    }
+}
+
+/// Logs a finished shell or terminal request and updates the status notice.
+fn finish_shell_request(app: &mut App, request: &ShellRequest, outcome: Result<(), String>) {
+    let paths = vec![request.working_directory.clone()];
+    match outcome {
+        Ok(()) => {
+            OperationLogEntry::new(
+                OperationKind::Shell,
+                OperationStatus::Succeeded,
+                paths,
+                Some(request.kind.label()),
+            )
+            .emit();
+            app.clear_notice();
+        }
+        Err(error) => {
+            OperationLogEntry::new(
+                OperationKind::Shell,
+                OperationStatus::Failed,
+                paths,
+                Some(error.as_str()),
+            )
+            .emit();
+            app.set_notice(error);
+        }
+    }
+}
+
+/// Runs a shell request received from application state and reports it.
+#[cfg(test)]
+fn execute_shell_request(app: &mut App, request: &ShellRequest, launcher: &mut dyn FileLauncher) {
+    if refuse_read_only_shell(app, request) {
+        return;
+    }
+    let outcome = launcher.launch_shell(request.kind, &request.working_directory);
+    finish_shell_request(app, request, outcome);
+}
+
+/// Executes a pending shell or terminal request.
+///
+/// The terminal is released before the configured program starts so an
+/// interactive shell or terminal emulator owns the keyboard and display. It
+/// is restored after return even when the program is missing or exits with a
+/// non-zero status; that error is shown as a notice in the restored TUI.
+fn run_pending_shell(
+    app: &mut App,
+    terminal: &mut DefaultTerminal,
+    launcher: &mut dyn FileLauncher,
+) -> Result<(), TuiError> {
+    let Some(request) = app.take_shell_request() else {
+        return Ok(());
+    };
+    if refuse_read_only_shell(app, &request) {
+        return Ok(());
+    }
+
+    let outcome = run_with_released_terminal(terminal, || {
+        launcher.launch_shell(request.kind, &request.working_directory)
+    })?;
+    finish_shell_request(app, &request, outcome);
     Ok(())
 }
 
@@ -3911,6 +4031,8 @@ profiles = [
         command_calls: Vec<(OsString, Vec<OsString>, Option<PathBuf>)>,
         shell_calls: Vec<(OsString, Option<PathBuf>)>,
         command_error: Option<String>,
+        interactive_shell_calls: Vec<(ShellKind, PathBuf)>,
+        interactive_shell_error: Option<String>,
     }
 
     impl FileLauncher for RecordingLauncher {
@@ -3969,6 +4091,19 @@ profiles = [
                 working_directory.map(std::path::Path::to_path_buf),
             ));
             match &self.command_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(()),
+            }
+        }
+
+        fn launch_shell(
+            &mut self,
+            kind: ShellKind,
+            working_directory: &std::path::Path,
+        ) -> Result<(), String> {
+            self.interactive_shell_calls
+                .push((kind, working_directory.to_path_buf()));
+            match &self.interactive_shell_error {
                 Some(error) => Err(error.clone()),
                 None => Ok(()),
             }
@@ -4953,5 +5088,258 @@ profiles = [
             }),
             "missing refused shell log: {logged}"
         );
+    }
+    #[test]
+    fn shell_requests_launch_log_and_report_errors_and_read_only_refusal() {
+        let _log_guard = lock_log_capture();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut app = app_listing(temp.path());
+        let log = CapturedOperationLog::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        let mut launcher = RecordingLauncher::default();
+
+        tracing::subscriber::with_default(subscriber, || {
+            let shell = ShellRequest {
+                kind: ShellKind::Default,
+                working_directory: temp.path().to_path_buf(),
+            };
+            execute_shell_request(&mut app, &shell, &mut launcher);
+            assert_eq!(
+                launcher.interactive_shell_calls,
+                vec![(ShellKind::Default, temp.path().to_path_buf())]
+            );
+            assert!(app.notice().is_none());
+
+            launcher.interactive_shell_error =
+                Some("cannot start 'bash': No such file or directory".to_owned());
+            let bash = ShellRequest {
+                kind: ShellKind::Bash,
+                working_directory: temp.path().to_path_buf(),
+            };
+            execute_shell_request(&mut app, &bash, &mut launcher);
+            assert_eq!(
+                app.notice(),
+                Some("cannot start 'bash': No such file or directory")
+            );
+            assert_eq!(
+                launcher.interactive_shell_calls.len(),
+                2,
+                "the failing request still reached the launcher"
+            );
+
+            app.set_read_only(true);
+            let terminal = ShellRequest {
+                kind: ShellKind::Terminal,
+                working_directory: temp.path().to_path_buf(),
+            };
+            execute_shell_request(&mut app, &terminal, &mut launcher);
+            assert_eq!(
+                launcher.interactive_shell_calls.len(),
+                2,
+                "read-only must refuse before launching"
+            );
+            let notice = app.notice().expect("read-only notice");
+            assert!(notice.contains("Read-only mode"), "notice: {notice}");
+            assert!(notice.contains(READ_ONLY_WARNING), "notice: {notice}");
+        });
+
+        let logged = log.contents();
+        assert!(
+            logged.lines().any(|line| {
+                line.contains("operation=\"shell\"") && line.contains("status=\"succeeded\"")
+            }),
+            "missing successful shell log: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| {
+                line.contains("operation=\"shell\"")
+                    && line.contains("status=\"failed\"")
+                    && line.contains("cannot start 'bash'")
+            }),
+            "missing failed shell log: {logged}"
+        );
+        assert!(
+            logged.lines().any(|line| {
+                line.contains("operation=\"shell\"") && line.contains("status=\"refused\"")
+            }),
+            "missing refused shell log: {logged}"
+        );
+    }
+
+    #[test]
+    fn pty_shell_launch_releases_and_restores_terminal_on_success_and_error() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::process::{Command, Stdio};
+
+        let master = rustix::pty::openpt(
+            rustix::pty::OpenptFlags::RDWR
+                | rustix::pty::OpenptFlags::NOCTTY
+                | rustix::pty::OpenptFlags::CLOEXEC,
+        )
+        .expect("open pty master");
+        rustix::pty::grantpt(&master).expect("grant pty");
+        rustix::pty::unlockpt(&master).expect("unlock pty");
+        let slave_name = rustix::pty::ptsname(&master, Vec::new()).expect("pty slave name");
+        let slave_path = PathBuf::from(OsStr::from_bytes(slave_name.as_bytes()));
+        let slave = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&slave_path)
+            .expect("open pty slave");
+        rustix::termios::tcsetwinsize(
+            &slave,
+            rustix::termios::Winsize {
+                ws_row: 24,
+                ws_col: 80,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .expect("set pty size");
+
+        let work = tempfile::tempdir().expect("temp dir");
+        let child_stdin = slave.try_clone().expect("clone slave for stdin");
+        let child_stdout = slave.try_clone().expect("clone slave for stdout");
+        let child = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("--nocapture")
+            .arg("--exact")
+            .arg("pty_shell_launch_restores_terminal_helper")
+            .env("RCOMMANDER_PTY_SHELL_HELPER", "1")
+            .env("RCOMMANDER_PTY_SHELL_WORKDIR", work.path())
+            .stdin(Stdio::from(child_stdin))
+            .stdout(Stdio::from(child_stdout))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn pty helper");
+        drop(slave);
+        let output = child.wait_with_output().expect("wait for pty helper");
+        assert!(
+            output.status.success(),
+            "pty helper failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn pty_shell_launch_restores_terminal_helper() {
+        if std::env::var_os("RCOMMANDER_PTY_SHELL_HELPER").is_none() {
+            return;
+        }
+        use rustix::termios::{LocalModes, tcgetattr};
+
+        let work = PathBuf::from(
+            std::env::var_os("RCOMMANDER_PTY_SHELL_WORKDIR").expect("helper work directory"),
+        );
+        let initial = tcgetattr(std::io::stdin()).expect("initial pty termios");
+        assert!(initial.local_modes.contains(LocalModes::ICANON));
+        assert!(initial.local_modes.contains(LocalModes::ECHO));
+
+        let mut app = app_listing(&work);
+        let mut terminal = ratatui::try_init().expect("initialize pty TUI");
+        let raw = tcgetattr(std::io::stdin()).expect("raw pty termios");
+        assert!(!raw.local_modes.contains(LocalModes::ICANON));
+        assert!(!raw.local_modes.contains(LocalModes::ECHO));
+
+        struct ProbeLauncher {
+            calls: Vec<(ShellKind, PathBuf)>,
+            fail: bool,
+        }
+
+        impl FileLauncher for ProbeLauncher {
+            fn open_system(&mut self, _: &std::path::Path) -> Result<(), String> {
+                Err("unexpected open".to_owned())
+            }
+
+            fn open_editor(&mut self, _: &std::path::Path) -> Result<(), String> {
+                Err("unexpected edit".to_owned())
+            }
+
+            fn run_executable(&mut self, _: &std::path::Path) -> Result<(), String> {
+                Err("unexpected run".to_owned())
+            }
+
+            fn run_custom_action(&mut self, _: &str, _: &std::path::Path) -> Result<(), String> {
+                Err("unexpected custom action".to_owned())
+            }
+
+            fn run_command(
+                &mut self,
+                _: &OsStr,
+                _: &[OsString],
+                _: Option<&std::path::Path>,
+            ) -> Result<(), String> {
+                Err("unexpected command".to_owned())
+            }
+
+            fn run_shell_command(
+                &mut self,
+                _: &OsStr,
+                _: Option<&std::path::Path>,
+            ) -> Result<(), String> {
+                Err("unexpected shell command".to_owned())
+            }
+
+            fn launch_shell(
+                &mut self,
+                kind: ShellKind,
+                working_directory: &std::path::Path,
+            ) -> Result<(), String> {
+                let released = tcgetattr(std::io::stdin()).expect("released pty termios");
+                assert!(
+                    released.local_modes.contains(LocalModes::ICANON)
+                        && released.local_modes.contains(LocalModes::ECHO),
+                    "terminal must be restored before the external program runs"
+                );
+                self.calls.push((kind, working_directory.to_path_buf()));
+                if self.fail {
+                    Err("cannot start 'missing-terminal': No such file or directory".to_owned())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let mut probe = ProbeLauncher {
+            calls: Vec::new(),
+            fail: false,
+        };
+        app.handle_action(rcommander_config::Action::Shell);
+        run_pending_shell(&mut app, &mut terminal, &mut probe).expect("successful shell request");
+        assert_eq!(
+            probe.calls,
+            vec![(ShellKind::Default, work.clone())],
+            "shell receives the exact active directory"
+        );
+        assert!(app.notice().is_none());
+        let after_success = tcgetattr(std::io::stdin()).expect("restored raw termios");
+        assert!(!after_success.local_modes.contains(LocalModes::ICANON));
+        assert!(!after_success.local_modes.contains(LocalModes::ECHO));
+
+        probe.fail = true;
+        app.handle_action(rcommander_config::Action::OpenTerminal);
+        run_pending_shell(&mut app, &mut terminal, &mut probe).expect("failing shell request");
+        assert_eq!(
+            probe.calls,
+            vec![
+                (ShellKind::Default, work.clone()),
+                (ShellKind::Terminal, work.clone())
+            ]
+        );
+        assert_eq!(
+            app.notice(),
+            Some("cannot start 'missing-terminal': No such file or directory")
+        );
+        let after_failure = tcgetattr(std::io::stdin()).expect("raw termios after failure");
+        assert!(!after_failure.local_modes.contains(LocalModes::ICANON));
+        assert!(!after_failure.local_modes.contains(LocalModes::ECHO));
+
+        ratatui::restore();
+        let final_mode = tcgetattr(std::io::stdin()).expect("final pty termios");
+        assert!(final_mode.local_modes.contains(LocalModes::ICANON));
+        assert!(final_mode.local_modes.contains(LocalModes::ECHO));
     }
 }

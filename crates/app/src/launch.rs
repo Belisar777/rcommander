@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use rcommander_config::{Config, CustomAction, PATH_PLACEHOLDER};
-use rcommander_tui::FileLauncher;
+use rcommander_tui::{FileLauncher, ShellKind};
 
 /// Program used for the system MIME association.
 const GIO_PROGRAM: &str = "gio";
@@ -82,6 +82,13 @@ pub enum LaunchError {
     /// A command-line argument or shell script failed validation.
     InvalidCommandArgument {
         /// Reason the argument was rejected.
+        reason: &'static str,
+    },
+    /// A configured interactive shell or terminal command failed validation.
+    InvalidShellCommand {
+        /// Configured command name (`shell`, `bash`, `zsh` or `terminal`).
+        command: &'static str,
+        /// Reason the command was rejected.
         reason: &'static str,
     },
     /// A custom action contains `{path}` more than once.
@@ -162,6 +169,9 @@ impl fmt::Display for LaunchError {
             Self::InvalidCommandArgument { reason } => {
                 write!(formatter, "command argument is invalid: {reason}")
             }
+            Self::InvalidShellCommand { command, reason } => {
+                write!(formatter, "external {command} command is invalid: {reason}")
+            }
             Self::CustomActionPlaceholderCount { action, count } => write!(
                 formatter,
                 "custom action '{action}' must contain {PATH_PLACEHOLDER} at most once (found {count})"
@@ -194,11 +204,15 @@ impl std::error::Error for LaunchError {
     }
 }
 
-/// Launcher configured from the external editor setting.
+/// Launcher configured from the external program settings.
 #[derive(Debug, Clone)]
 pub struct Launcher {
     gio: OsString,
     shell: OsString,
+    interactive_shell: Option<Vec<String>>,
+    bash: Vec<String>,
+    zsh: Vec<String>,
+    terminal: Vec<String>,
     editor: Vec<String>,
     custom_actions: Vec<CustomAction>,
 }
@@ -214,8 +228,13 @@ impl Launcher {
     /// Builds a launcher from the validated configuration.
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
-        Self::new(config.external.editor.clone())
-            .with_custom_actions(config.custom_actions.entries.clone())
+        let mut launcher = Self::new(config.external.editor.clone())
+            .with_custom_actions(config.custom_actions.entries.clone());
+        launcher.interactive_shell = config.external.shell.clone();
+        launcher.bash = config.external.bash.clone();
+        launcher.zsh = config.external.zsh.clone();
+        launcher.terminal = config.external.terminal.clone();
+        launcher
     }
 
     /// Creates a launcher with an explicit `gio` program for tests.
@@ -224,6 +243,10 @@ impl Launcher {
         Self {
             gio: program.into(),
             shell: "sh".into(),
+            interactive_shell: None,
+            bash: vec!["bash".to_owned()],
+            zsh: vec!["zsh".to_owned()],
+            terminal: vec!["x-terminal-emulator".to_owned()],
             editor,
             custom_actions: Vec::new(),
         }
@@ -372,6 +395,155 @@ impl Launcher {
         let status = spawn_status(&mut command, &self.shell)?;
         check_status(&self.shell, status)
     }
+
+    /// Starts an interactive shell or terminal emulator in
+    /// `working_directory` (features 169–173).
+    ///
+    /// The command is configured as a program plus literal arguments and is
+    /// started directly through `std::process::Command`; no shell parses it.
+    /// The active panel directory is passed as the child's working directory,
+    /// never spliced into a command line. The terminal command may additionally
+    /// contain `{path}` in one argument, which is replaced by the exact path
+    /// bytes.
+    pub fn launch_shell(
+        &self,
+        kind: ShellKind,
+        working_directory: &Path,
+    ) -> Result<(), LaunchError> {
+        validate_path(working_directory)?;
+        match kind {
+            ShellKind::Default => {
+                let environment = std::env::var_os("SHELL");
+                let (program, arguments) = resolve_default_shell(
+                    self.interactive_shell.as_deref(),
+                    environment.as_deref(),
+                )?;
+                spawn_interactive(&program, &arguments, working_directory)
+            }
+            ShellKind::Bash => {
+                let (program, arguments) = prepare_external_command("bash", &self.bash, None)?;
+                spawn_interactive(&program, &arguments, working_directory)
+            }
+            ShellKind::Zsh => {
+                let (program, arguments) = prepare_external_command("zsh", &self.zsh, None)?;
+                spawn_interactive(&program, &arguments, working_directory)
+            }
+            ShellKind::Terminal => {
+                let (program, arguments) =
+                    prepare_external_command("terminal", &self.terminal, Some(working_directory))?;
+                spawn_interactive(&program, &arguments, working_directory)
+            }
+        }
+    }
+}
+
+/// Resolves the default interactive shell command.
+///
+/// An explicit `[external].shell` wins; otherwise `$SHELL` is used as one
+/// program path (never split like a shell command line), falling back to
+/// `/bin/sh` when it is absent or blank.
+fn resolve_default_shell(
+    configured: Option<&[String]>,
+    shell_environment: Option<&OsStr>,
+) -> Result<(OsString, Vec<OsString>), LaunchError> {
+    if let Some(command) = configured {
+        return prepare_external_command("shell", command, None);
+    }
+    let program = shell_environment
+        .filter(|value| {
+            let bytes = value.as_bytes();
+            !bytes.is_empty() && !bytes.iter().all(|byte| byte.is_ascii_whitespace())
+        })
+        .map_or_else(|| OsString::from("/bin/sh"), OsStr::to_os_string);
+    validate_external_program("shell", &program)?;
+    Ok((program, Vec::new()))
+}
+
+/// Validates a configured external command and optionally expands `{path}`.
+fn prepare_external_command(
+    command_name: &'static str,
+    command: &[String],
+    path: Option<&Path>,
+) -> Result<(OsString, Vec<OsString>), LaunchError> {
+    let Some((program, arguments)) = command.split_first() else {
+        return Err(LaunchError::InvalidShellCommand {
+            command: command_name,
+            reason: "must not be empty",
+        });
+    };
+    validate_external_program(command_name, OsStr::new(program))?;
+
+    let mut expanded = Vec::with_capacity(arguments.len());
+    let mut substitutions = 0usize;
+    for argument in arguments {
+        if argument.contains('\0') {
+            return Err(LaunchError::InvalidShellCommand {
+                command: command_name,
+                reason: "arguments must not contain NUL bytes",
+            });
+        }
+        if let Some(path) = path {
+            let (value, count) = substitute_placeholder(argument, path);
+            substitutions += count;
+            expanded.push(value);
+        } else {
+            expanded.push(OsString::from(argument));
+        }
+    }
+    if substitutions > 1 {
+        return Err(LaunchError::InvalidShellCommand {
+            command: command_name,
+            reason: "must contain {path} at most once",
+        });
+    }
+
+    Ok((OsString::from(program), expanded))
+}
+
+/// Validates a program name without requiring UTF-8.
+fn validate_external_program(
+    command_name: &'static str,
+    program: &OsStr,
+) -> Result<(), LaunchError> {
+    let bytes = program.as_bytes();
+    if bytes.is_empty() || bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
+        return Err(LaunchError::InvalidShellCommand {
+            command: command_name,
+            reason: "must name a program",
+        });
+    }
+    if bytes
+        .iter()
+        .any(|byte| *byte == 0 || byte.is_ascii_control())
+    {
+        return Err(LaunchError::InvalidShellCommand {
+            command: command_name,
+            reason: "must not contain control characters",
+        });
+    }
+    if bytes
+        .windows(PATH_PLACEHOLDER.len())
+        .any(|window| window == PATH_PLACEHOLDER.as_bytes())
+    {
+        return Err(LaunchError::InvalidShellCommand {
+            command: command_name,
+            reason: "program must not contain the {path} placeholder",
+        });
+    }
+    Ok(())
+}
+
+/// Starts an interactive shell or terminal directly in `working_directory`.
+fn spawn_interactive(
+    program: &OsStr,
+    arguments: &[OsString],
+    working_directory: &Path,
+) -> Result<(), LaunchError> {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    command.current_dir(working_directory);
+    let status = spawn_status(&mut command, program)?;
+    check_status(program, status)
 }
 
 impl FileLauncher for Launcher {
@@ -407,6 +579,10 @@ impl FileLauncher for Launcher {
         working_directory: Option<&Path>,
     ) -> Result<(), String> {
         Self::run_shell_command(self, script, working_directory).map_err(|error| error.to_string())
+    }
+
+    fn launch_shell(&mut self, kind: ShellKind, working_directory: &Path) -> Result<(), String> {
+        Self::launch_shell(self, kind, working_directory).map_err(|error| error.to_string())
     }
 }
 
@@ -1193,5 +1369,333 @@ args = ["{{path}}"]
             .run_shell_command(OsStr::new("true"), None)
             .expect_err("non-zero shell exit fails");
         assert!(matches!(error, LaunchError::NonZeroExit { .. }));
+    }
+
+    fn recording_script_with_cwd(
+        directory: &Path,
+        name: &str,
+        args_record: &Path,
+        pwd_record: &Path,
+    ) -> PathBuf {
+        write_script(
+            directory,
+            name,
+            &format!(
+                "printf '%s\\0' \"$@\" > '{}'\npwd > '{}'",
+                args_record.to_string_lossy(),
+                pwd_record.to_string_lossy()
+            ),
+        )
+    }
+
+    fn canonical(path: &[u8]) -> Vec<u8> {
+        let text = String::from_utf8_lossy(path);
+        let trimmed = text.trim_end_matches('\n');
+        fs::canonicalize(trimmed)
+            .expect("recorded directory exists")
+            .as_os_str()
+            .as_bytes()
+            .to_vec()
+    }
+
+    #[test]
+    fn default_shell_uses_configured_command_arguments_and_exact_working_directory() {
+        let temp = TempDir::new().expect("temp dir");
+        let work = temp.path().join("work dir;$(touch pwned) & 'quote'");
+        fs::create_dir(&work).expect("working directory");
+        let args_record = temp.path().join("shell-args");
+        let pwd_record = temp.path().join("shell-pwd");
+        let script = recording_script_with_cwd(temp.path(), "fakeshell", &args_record, &pwd_record);
+        let mut launcher = Launcher::new(Vec::new());
+        launcher.interactive_shell = Some(vec![
+            script.to_string_lossy().into_owned(),
+            "--login".to_owned(),
+            "a b;$(touch pwned)".to_owned(),
+        ]);
+
+        launcher
+            .launch_shell(ShellKind::Default, &work)
+            .expect("configured shell succeeds");
+
+        assert_eq!(
+            fs::read(&args_record).expect("arguments recorded"),
+            b"--login\0a b;$(touch pwned)\0"
+        );
+        assert_eq!(
+            canonical(&fs::read(&pwd_record).expect("pwd recorded")),
+            fs::canonicalize(&work)
+                .expect("working directory exists")
+                .as_os_str()
+                .as_bytes()
+        );
+        assert!(
+            !temp.path().join("pwned").exists() && !work.join("pwned").exists(),
+            "shell metacharacters must stay literal"
+        );
+    }
+
+    #[test]
+    fn default_shell_falls_back_to_shell_environment_then_bin_sh() {
+        let (program, arguments) =
+            resolve_default_shell(None, Some(OsStr::from_bytes(b"/opt/fake\xffshell")))
+                .expect("environment shell");
+        assert_eq!(program.as_bytes(), b"/opt/fake\xffshell");
+        assert!(arguments.is_empty());
+
+        let (program, arguments) = resolve_default_shell(None, None).expect("fallback shell");
+        assert_eq!(program, OsString::from("/bin/sh"));
+        assert!(arguments.is_empty());
+
+        let (program, _) = resolve_default_shell(None, Some(OsStr::new(" \t")))
+            .expect("blank environment falls back");
+        assert_eq!(program, OsString::from("/bin/sh"));
+
+        let configured = vec!["/bin/zsh".to_owned(), "-l".to_owned()];
+        let (program, arguments) =
+            resolve_default_shell(Some(&configured), Some(OsStr::new("/bin/bash")))
+                .expect("configured shell wins");
+        assert_eq!(program, OsString::from("/bin/zsh"));
+        assert_eq!(arguments, vec![OsString::from("-l")]);
+
+        let error = resolve_default_shell(None, Some(OsStr::new("bad\nshell")))
+            .expect_err("control characters in SHELL are refused");
+        assert!(matches!(
+            error,
+            LaunchError::InvalidShellCommand {
+                command: "shell",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn explicit_bash_and_zsh_use_configured_commands_and_working_directory() {
+        let temp = TempDir::new().expect("temp dir");
+        let work = temp.path().join("work");
+        fs::create_dir(&work).expect("working directory");
+        let bash_args = temp.path().join("bash-args");
+        let bash_pwd = temp.path().join("bash-pwd");
+        let bash = recording_script_with_cwd(temp.path(), "fakebash", &bash_args, &bash_pwd);
+        let zsh_args = temp.path().join("zsh-args");
+        let zsh_pwd = temp.path().join("zsh-pwd");
+        let zsh = recording_script_with_cwd(temp.path(), "fakezsh", &zsh_args, &zsh_pwd);
+        let mut launcher = Launcher::new(Vec::new());
+        launcher.bash = vec![
+            bash.to_string_lossy().into_owned(),
+            "--noprofile".to_owned(),
+            "two words".to_owned(),
+        ];
+        launcher.zsh = vec![zsh.to_string_lossy().into_owned(), "-i".to_owned()];
+
+        launcher
+            .launch_shell(ShellKind::Bash, &work)
+            .expect("bash command succeeds");
+        launcher
+            .launch_shell(ShellKind::Zsh, &work)
+            .expect("zsh command succeeds");
+
+        assert_eq!(
+            fs::read(&bash_args).expect("bash arguments"),
+            b"--noprofile\0two words\0"
+        );
+        assert_eq!(
+            canonical(&fs::read(&bash_pwd).expect("bash pwd")),
+            fs::canonicalize(&work)
+                .expect("working directory exists")
+                .as_os_str()
+                .as_bytes()
+        );
+        assert_eq!(fs::read(&zsh_args).expect("zsh arguments"), b"-i\0");
+        assert_eq!(
+            canonical(&fs::read(&zsh_pwd).expect("zsh pwd")),
+            fs::canonicalize(&work)
+                .expect("working directory exists")
+                .as_os_str()
+                .as_bytes()
+        );
+    }
+
+    #[test]
+    fn terminal_runs_in_directory_and_substitutes_path_as_one_literal_argument() {
+        let temp = TempDir::new().expect("temp dir");
+        let work = temp.path().join("dir;$(touch pwned) and 'quote'");
+        fs::create_dir(&work).expect("working directory");
+        let args_record = temp.path().join("terminal-args");
+        let pwd_record = temp.path().join("terminal-pwd");
+        let script = recording_script_with_cwd(temp.path(), "faketerm", &args_record, &pwd_record);
+        let mut launcher = Launcher::new(Vec::new());
+        launcher.terminal = vec![
+            script.to_string_lossy().into_owned(),
+            "--working-directory".to_owned(),
+            "{path}".to_owned(),
+        ];
+
+        launcher
+            .launch_shell(ShellKind::Terminal, &work)
+            .expect("terminal command succeeds");
+
+        let mut expected = b"--working-directory\0".to_vec();
+        expected.extend_from_slice(work.as_os_str().as_bytes());
+        expected.push(0);
+        assert_eq!(
+            fs::read(&args_record).expect("terminal arguments recorded"),
+            expected
+        );
+        assert_eq!(
+            canonical(&fs::read(&pwd_record).expect("terminal pwd recorded")),
+            fs::canonicalize(&work)
+                .expect("working directory exists")
+                .as_os_str()
+                .as_bytes()
+        );
+        assert!(
+            !temp.path().join("pwned").exists() && !work.join("pwned").exists(),
+            "path must never be interpreted by a shell"
+        );
+
+        let raw_dir = temp
+            .path()
+            .join(OsString::from_vec(b"raw-\xff-dir".to_vec()));
+        fs::create_dir(&raw_dir).expect("non-utf8 directory");
+        launcher.terminal = vec![
+            script.to_string_lossy().into_owned(),
+            "--dir={path}".to_owned(),
+        ];
+        launcher
+            .launch_shell(ShellKind::Terminal, &raw_dir)
+            .expect("non-utf8 terminal command succeeds");
+        let mut raw_expected = b"--dir=".to_vec();
+        raw_expected.extend_from_slice(raw_dir.as_os_str().as_bytes());
+        raw_expected.push(0);
+        assert_eq!(
+            fs::read(&args_record).expect("raw terminal arguments"),
+            raw_expected
+        );
+    }
+
+    #[test]
+    fn shell_launch_reports_missing_program_nonzero_exit_and_invalid_inputs() {
+        let temp = TempDir::new().expect("temp dir");
+        let args_record = temp.path().join("args");
+        let pwd_record = temp.path().join("pwd");
+        let script = recording_script_with_cwd(temp.path(), "fakeshell", &args_record, &pwd_record);
+        let mut launcher = Launcher::new(Vec::new());
+
+        launcher.interactive_shell = Some(vec![
+            "rcommander-definitely-missing-interactive-shell".to_owned(),
+        ]);
+        let missing = launcher
+            .launch_shell(ShellKind::Default, temp.path())
+            .expect_err("missing shell fails");
+        assert!(matches!(missing, LaunchError::Spawn { .. }));
+        assert!(missing.to_string().contains("cannot start"));
+
+        let failing = write_script(temp.path(), "failingshell", "exit 7");
+        launcher.bash = vec![failing.to_string_lossy().into_owned()];
+        let exit = launcher
+            .launch_shell(ShellKind::Bash, temp.path())
+            .expect_err("non-zero exit fails");
+        assert!(matches!(exit, LaunchError::NonZeroExit { .. }));
+        assert!(exit.to_string().contains("exited with"));
+
+        launcher.bash = vec![script.to_string_lossy().into_owned()];
+        let relative = launcher
+            .launch_shell(ShellKind::Bash, Path::new("relative/directory"))
+            .expect_err("relative directory is refused");
+        assert!(matches!(relative, LaunchError::DangerousPath { .. }));
+        assert!(!args_record.exists(), "no program may be spawned");
+
+        launcher.bash.clear();
+        let empty = launcher
+            .launch_shell(ShellKind::Bash, temp.path())
+            .expect_err("empty command is refused");
+        assert!(matches!(
+            empty,
+            LaunchError::InvalidShellCommand {
+                command: "bash",
+                ..
+            }
+        ));
+
+        launcher.zsh = vec![
+            script.to_string_lossy().into_owned(),
+            "bad\0argument".to_owned(),
+        ];
+        let nul = launcher
+            .launch_shell(ShellKind::Zsh, temp.path())
+            .expect_err("NUL argument is refused");
+        assert!(matches!(nul, LaunchError::InvalidShellCommand { .. }));
+
+        launcher.terminal = vec![
+            script.to_string_lossy().into_owned(),
+            "{path}".to_owned(),
+            "{path}".to_owned(),
+        ];
+        let duplicate = launcher
+            .launch_shell(ShellKind::Terminal, temp.path())
+            .expect_err("two placeholders are refused");
+        assert!(matches!(duplicate, LaunchError::InvalidShellCommand { .. }));
+
+        launcher.terminal = vec!["{path}".to_owned()];
+        let program_placeholder = launcher
+            .launch_shell(ShellKind::Terminal, temp.path())
+            .expect_err("placeholder in program is refused");
+        assert!(matches!(
+            program_placeholder,
+            LaunchError::InvalidShellCommand { .. }
+        ));
+        assert!(!args_record.exists());
+    }
+
+    #[test]
+    fn launcher_loads_shell_and_terminal_commands_from_validated_config() {
+        let temp = TempDir::new().expect("temp dir");
+        let args_record = temp.path().join("args");
+        let pwd_record = temp.path().join("pwd");
+        let script = recording_script_with_cwd(temp.path(), "faketerm", &args_record, &pwd_record);
+        let program = script.to_string_lossy();
+        let config = Config::from_toml_str(&format!(
+            r#"
+[external]
+shell = ["{program}", "-l"]
+bash = ["{program}", "--noprofile"]
+zsh = ["{program}", "-i"]
+terminal = ["{program}", "--working-directory", "{{path}}"]
+"#
+        ))
+        .expect("configuration is valid");
+
+        let launcher = Launcher::from_config(&config);
+        assert_eq!(
+            launcher.interactive_shell,
+            Some(vec![program.clone().into_owned(), "-l".to_owned()])
+        );
+        assert_eq!(
+            launcher.bash,
+            vec![program.clone().into_owned(), "--noprofile".to_owned()]
+        );
+        assert_eq!(
+            launcher.zsh,
+            vec![program.clone().into_owned(), "-i".to_owned()]
+        );
+        assert_eq!(
+            launcher.terminal,
+            vec![
+                program.into_owned(),
+                "--working-directory".to_owned(),
+                "{path}".to_owned()
+            ]
+        );
+
+        launcher
+            .launch_shell(ShellKind::Terminal, temp.path())
+            .expect("configured terminal runs");
+        let mut expected = b"--working-directory\0".to_vec();
+        expected.extend_from_slice(temp.path().as_os_str().as_bytes());
+        expected.push(0);
+        assert_eq!(
+            fs::read(&args_record).expect("arguments recorded"),
+            expected
+        );
     }
 }
