@@ -190,6 +190,10 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Důsledky:** po smazání souboru zůstává do restartu platná poslední
   konfigurace; restart použije výchozí hodnoty. Testy pokrývají každý přechod
   (`crates/config/tests/load_config.rs`).
+- **Aktualizace (E9-T03):** TUI poskytuje explicitní `ReloadConfiguration`
+  z palety a výchozí `Alt+Shift+U`. Automatické sledování souboru není
+  požadováno; úspěšný reload aplikuje novou konfiguraci/keymap bez restartu,
+  chyba nebo chybějící soubor ponechá poslední platné nastavení.
 
 ## ADR-015 — Gramatika klávesových zkratek a profily
 
@@ -2634,6 +2638,24 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   argumentů. Společný regresní běh E8-T04 až E8-T07 prošel všemi povinnými
   kontrolami včetně workspace testů a release buildu.
 - **Závislosti:** Bez nových crate.
+
+## ADR-066 — Explicitní reload konfigurace v TUI (funkce 162)
+
+- **Datum:** 2026-12-28
+- **Stav:** implementováno; automatické integrační testy prošly na Ubuntu.
+- **Rozhodnutí:** konfiguraci lze znovu načíst akcí `Reload configuration`
+  v paletě nebo výchozí klávesou `Alt+Shift+U`. Po úspěchu se bez restartu
+  aplikuje config i keymap a launcher obdrží novou konfiguraci. Při chybě
+  validace nebo chybějícím souboru zůstává poslední platná konfigurace aktivní.
+- **Důvod:** funkce 162 a scénář 7 `SPEC.md` požadují reload TOML za běhu;
+  explicitní akce je předvídatelná a dovoluje uživateli nejprve soubor upravit.
+- **Důsledky:** soubor se automaticky nesleduje. Reload neobnovuje panely,
+  jak výslovně stanoví funkce 162. Ruční desktopový keypress průchod zůstává
+  součástí neukončeného E9-T03.
+- **Ověření:** `configuration_reload_tests` pokrývá změněnou keymapu bez
+  restartu, neplatný TOML se zachováním předchozí konfigurace a chybějící
+  cestu; celý workspace běh a release build prošly podle `log-cargo.txt`
+  (commit `dcea801`).
 
 ## ADR-063 — Asynchronní Git status aktivního adresáře (E8-T05)
 

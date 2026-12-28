@@ -6,30 +6,29 @@
   E9-T03 — manuální akceptační scénáře — `BLOCKED`.
 - **Dokončeno:** E9-T01 (funkce 199, 200), commit `22a61f4`; E9-T02 (funkce
   201, scénář 8), commit `21ebb90`.
-- **Rozpracováno:** zaznamenány výsledky všech 10 scénářů a audit funkcí N
-  v `docs/acceptance.md`. První PTY ověření release TUI potvrdilo oba panely,
-  otevření palety přes `Ctrl+P` a přepnutí aktivního panelu přes `Tab`.
+- **Rozpracováno:** evidence všech 10 scénářů a audit funkcí N jsou v
+  `docs/acceptance.md`. Scénář 7 nyní splňuje automatický integrační reload
+  změněné konfigurace; ruční keypress průchod stále chybí.
 - **Výsledky testů:** E9-T02 provedlo benchmark 10 000 položek, povinné
   workspace kontroly i release build; detaily v `docs/performance.md`.
   Scénáře 2–6 a 9 mají automatickou evidenci, jejich desktopové/live varianty
   nejsou všechny provedené. Formát, check, Clippy, workspace testy a release
   build znovu prošly i při E9-T03.
-- **Známé chyby a blokery:** scénář 7 specifikuje běhový TOML reload v TUI,
-  ale aplikace má pouze explicitní `ConfigStore::reload()` API. Domovský config
-  tohoto prostředí je read-only a nejsou dostupné GNOME Terminal, tmux, sshd
-  ani smbd. E2-T11 a E2-T12 zůstávají částečné/TODO.
-- **Technická rozhodnutí:** chování funkce 162 nebylo změněno bez rozhodnutí;
-  automatické testy se nevydávají za ruční desktopové/live ověření.
-- **Další konkrétní krok:** vyřešit rozpor scénáře 7/funkce 162 a zajistit
-  vhodné GNOME/tmux + izolované SFTP/SMB testovací prostředí pro chybějící
-  ruční scénáře.
-- **Ověření 2026-12-28 po opravě chybných kontrol:** `cargo fmt --all --
-  --check`, `cargo check --workspace --all-targets`,
+- **Známé chyby a blokery:** ruční scénáře vyžadují GNOME Terminal/tmux,
+  zapisovatelnou XDG konfiguraci a izolované SFTP/SMB služby; ty v doloženém
+  prostředí nebyly dostupné. E2-T11 a E2-T12 zůstávají částečné/TODO.
+- **Technická rozhodnutí:** funkce 162 je dostupná přes explicitní reload
+  v paletě a `Alt+Shift+U`; viz ADR-014/ADR-066. Testy a PTY se nevydávají
+  za ruční desktopové/live ověření.
+- **Další konkrétní krok:** na Ubuntu s GNOME Terminal projít ručně scénáře
+  1–5, 7 a 9; pro 6 připravit izolované SSH/SFTP a SMB testovací služby.
+  Zaznamenat prostředí a přesný výsledek v `docs/acceptance.md`.
+- **Ověření 2026-12-28:** po změnách funkcí 162 a 199–201 prošly
+  `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace` a `cargo build --release` prošly. Opraveny
-  Clippy `collapsible_if` v `crates/tui/src/lib.rs` a zastaralá vazba počtu
-  keymapů v `crates/config/src/keymap.rs`; přiložený [log-cargo.txt](/home/sec/DEVEL/AI/rcommander/log-cargo.txt)
-  je starý výstup a nebyl přepisován.
+  `cargo test --workspace` (1 058 prošlo, 0 selhalo, 7 ignorováno) a
+  `cargo build --release`. Kompletní log je v `log-cargo.txt` (commit
+  `dcea801`).
 - **Evidence:** matice scénářů, výsledky a limity jsou v
   `docs/acceptance.md`; `SPEC.md` zůstává jediným zdrojem pravdy.
 
@@ -45,9 +44,9 @@
 - Funkce 001–010, 012–013, 016, 020, 022, 147–154, 156–157, 162, 164.
 - TOML schéma, validace, XDG načtení a bezpečný reload API, keymapy s profily
   a detekcí konfliktů, dvoupanelové TUI, navigace, řazení, sloupce, rychlý
-  filtr, historie, oblíbené, info o souboru, paleta, kontextová nabídka
-  a konfigurační dialog. Poznámka: TUI automaticky nenaslouchá změnám
-  `config.toml`, reload API existuje.
+  filtr, historie, oblíbené, info o souboru, paleta, kontextová nabídka,
+  konfigurační dialog a explicitní běhový reload z palety/`Alt+Shift+U`.
+  TUI automaticky změny `config.toml` nesleduje.
 
 ### Etapa 2 — Lokální soubory (DONE s výhradou)
 

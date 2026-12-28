@@ -317,10 +317,11 @@ včetně výchozích hodnot, validace a keymap: neznámé klíče jsou odmítnut
 s názvem pole a neplatné hodnoty vypíšou povolené varianty. Binárka načítá
 `config.toml` z XDG cesty při startu; chybějící soubor znamená výchozí
 hodnoty a chybný obsah se ohlásí na stderr bez pádu. Sekce `[favorites]`
-definuje oblíbené adresáře s absolutními cestami (funkce 013). API pro bezpečný
-reload (`ConfigStore::reload`) existuje a je testované; TUI zatím změny souboru
-automaticky nesleduje. Dialog konfigurace (`Alt+C`, funkce 164) mění jen
-běžící relaci a `config.toml` nikdy nezapisuje.
+definuje oblíbené adresáře s absolutními cestami (funkce 013). Akce
+`Reload configuration` z palety nebo `Alt+Shift+U` znovu načte a ověří
+konfiguraci za běhu; při chybě ponechá poslední platnou. Soubor se automaticky
+nesleduje. Dialog konfigurace (`Alt+C`, funkce 164) mění jen běžící relaci a
+`config.toml` nikdy nezapisuje.
 
 ## Dokumentace
 

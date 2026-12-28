@@ -399,6 +399,13 @@ běžící relaci a `Esc` je zahodí; `config.toml` dialog nemění. Pravé tla�
 myši otevře kontextovou nabídku pro položku nebo panel pod ukazatelem;
 nabídka se přizpůsobí okrajům terminálu a ovládá se šipkami, `Enter` a `Esc`.
 
+Akce `ReloadConfiguration` (`Alt+Shift+U`, také v paletě) znovu načte
+`config.toml` přes `ConfigStore::reload`, ověří schéma i keymap a aplikuje
+je bez restartu. Při chybě nebo chybějícím souboru zůstává poslední platná
+konfigurace aktivní a TUI zobrazí důvod. Reload je explicitní; soubor se
+automaticky nesleduje. Externí launcher dostane novou konfiguraci po úspěšném
+reloadu. Podrobnosti: ADR-014 a ADR-066.
+
 Označování lze rozšířit maskou (`Alt+M`, `*`/`?`) a validovaným regexem
 (`Alt+R`), případně inverzí viditelných položek (`Alt+V`). Vzory vybírají jen
 položky viditelné podle skrytých souborů a rychlého filtru; dialog je modální
@@ -485,9 +492,10 @@ ADR-016…ADR-021.
   `XDG_CONFIG_HOME` se podle XDG specifikace ignoruje.
 - `ConfigStore` drží cestu, aktivní konfiguraci a její původ
   (`Defaults`/`File`). Chybějící soubor při startu znamená výchozí hodnoty.
-- Reload je explicitní volání `ConfigStore::reload` (TUI ho zatím automaticky
-  nevyvolává při změně souboru): `Changed`, `Unchanged`, nebo `FileMissing`.
-  Při jakékoli chybě zůstává aktivní poslední úspěšně načtená konfigurace —
+- Reload lze explicitně vyvolat z palety nebo `Alt+Shift+U`; TUI samo změny
+  souboru nesleduje. `ConfigStore::reload` rozlišuje `Changed`, `Unchanged`
+  a `FileMissing`. Při jakékoli chybě zůstává aktivní poslední úspěšně
+  načtená konfigurace —
   překlep ani dočasná nepřítomnost souboru nesmí změnit chování; potvrzení
   trvalého mazání je vždy vynucené podle `SPEC.md` §6 a hodnota
   `general.confirm_delete = false` jej nevypíná.

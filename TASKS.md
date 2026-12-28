@@ -1784,7 +1784,12 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
   - známá omezení jsou poctivě uvedená, žádné nehotové funkce se netváří
     jako hotové;
   - ověří se, že žádná funkce označená **N** není v UI ani implementaci.
-- Stav: **BLOCKED**.
+- Stav: **BLOCKED** (2026-12-28). Funkce 162 už má explicitní reload v TUI
+  (`Alt+Shift+U` a paleta); automatické testy změněného i neplatného TOML
+  prošly ve společném Ubuntu běhu `dcea801`. Scénář 7 je tedy automaticky
+  pokrytý, ale ruční keypress průchod chybí. E9-T03 zůstává blokované do
+  doložení požadovaných ručních desktopových a live síťových scénářů; stav
+  prostředí a přesné výsledky jsou v `docs/acceptance.md`.
 
 ### E9-T04 — Finální dokumentace a release
 

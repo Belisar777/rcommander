@@ -23,9 +23,15 @@ odmítne s názvem obsazené akce.
 | `Alt+B` | oblíbené adresáře |
 | `Alt+I` | informace o položce |
 | `Alt+C` | dialog konfigurace |
+| `Alt+Shift+U` | znovu načíst a ověřit `config.toml` za běhu |
 | `Alt+Shift+L` | integrovaný příkazový řádek na spodním řádku |
 | `Ctrl+P` | příkazová paleta |
 | `Alt+Shift+F` | spustit příkaz s označenými soubory jako argumenty |
+
+Reload konfigurace načte a validuje aktuální `config.toml` bez restartu.
+Při chybě zůstane aktivní poslední platná konfigurace. Stejná akce je
+dostupná jako `Reload configuration` v paletě; automatické sledování souboru
+neprobíhá.
 
 ### Příkaz nad výběrem (`Alt+Shift+F`)
 
