@@ -672,6 +672,8 @@ pub struct App {
     panel_connections: [Option<PanelConnection>; 2],
     info_open: bool,
     palette: Option<CommandPalette>,
+    help_open: bool,
+    help_scroll: usize,
     context_menu: Option<ContextMenu>,
     config_dialog: Option<ConfigDialog>,
     selection_dialog: Option<SelectionDialog>,
@@ -780,6 +782,8 @@ impl App {
             panel_connections: [None, None],
             info_open: false,
             palette: None,
+            help_open: false,
+            help_scroll: 0,
             context_menu: None,
             config_dialog: None,
             selection_dialog: None,
@@ -1569,6 +1573,18 @@ impl App {
         self.palette.is_some()
     }
 
+    /// True while keyboard shortcut help owns the keyboard.
+    #[must_use]
+    pub fn help_open(&self) -> bool {
+        self.help_open
+    }
+
+    /// Current scroll offset of keyboard shortcut help.
+    #[must_use]
+    pub fn help_scroll(&self) -> usize {
+        self.help_scroll
+    }
+
     /// Open mouse context menu, if any (feature 020).
     #[must_use]
     pub fn context_menu(&self) -> Option<&ContextMenu> {
@@ -2012,6 +2028,14 @@ impl App {
             return;
         }
 
+        if self.help_open {
+            if action == Action::Cancel {
+                self.help_open = false;
+                self.help_scroll = 0;
+            }
+            return;
+        }
+
         if self.palette.is_some() {
             if matches!(action, Action::Cancel | Action::CommandPalette) {
                 self.palette = None;
@@ -2229,6 +2253,7 @@ impl App {
             Action::ConfigDialog => self.open_config_dialog(),
             Action::ReloadConfiguration => {}
             Action::CommandPalette => self.open_palette(),
+            Action::KeyboardHelp => self.open_keyboard_help(),
             Action::CommandLine => self.start_command_line(false),
             Action::RunCommandWithSelection => self.start_command_line(true),
             Action::Shell => self.start_shell(ShellKind::Default),
@@ -2266,6 +2291,27 @@ impl App {
             Action::SynchronizeDirectories => self.start_sync_plan(),
             Action::Cancel => self.quit(),
         }
+    }
+
+    fn open_keyboard_help(&mut self) {
+        self.help_open = true;
+        self.help_scroll = 0;
+        self.notice = None;
+    }
+
+    /// Applies one keyboard-help navigation input.
+    pub fn handle_help_input(&mut self, input: crate::input::HelpInput) -> bool {
+        use crate::input::HelpInput;
+        match input {
+            HelpInput::Cancel => {
+                self.help_open = false;
+                self.help_scroll = 0;
+            }
+            HelpInput::Up => self.help_scroll = self.help_scroll.saturating_sub(1),
+            HelpInput::Down => self.help_scroll = self.help_scroll.saturating_add(1),
+            HelpInput::Home => self.help_scroll = 0,
+        }
+        true
     }
 
     fn open_current(&mut self) {
@@ -6349,6 +6395,16 @@ mod tests {
             "notice: {:?}",
             app.notice()
         );
+    }
+
+    #[test]
+    fn keyboard_help_opens_and_closes() {
+        let mut app = App::new();
+        app.handle_action(Action::KeyboardHelp);
+        assert!(app.help_open());
+
+        app.handle_help_input(crate::input::HelpInput::Cancel);
+        assert!(!app.help_open());
     }
 
     #[test]

@@ -199,6 +199,35 @@ pub enum PaletteInput {
     End,
 }
 
+/// One keystroke while keyboard shortcut help owns the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpInput {
+    /// Close keyboard shortcut help.
+    Cancel,
+    /// Scroll up.
+    Up,
+    /// Scroll down.
+    Down,
+    /// Scroll to the first entry.
+    Home,
+}
+
+/// Converts a key press to keyboard-help input.
+#[must_use]
+pub fn help_input(event: KeyEvent) -> Option<HelpInput> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+
+    match event.code {
+        KeyCode::Esc => Some(HelpInput::Cancel),
+        KeyCode::Up => Some(HelpInput::Up),
+        KeyCode::Down => Some(HelpInput::Down),
+        KeyCode::Home => Some(HelpInput::Home),
+        _ => None,
+    }
+}
+
 /// Converts a key press to a palette input when the palette owns the keyboard.
 ///
 /// Only printable characters without Ctrl/Alt/Super are text. Navigation keys,

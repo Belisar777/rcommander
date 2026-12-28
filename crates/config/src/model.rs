@@ -112,12 +112,18 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 48] = [
+        let entries: [(&str, &str, &str, Action); 49] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
                 &defaults.command_palette,
                 Action::CommandPalette,
+            ),
+            (
+                "keybindings.keyboard_help",
+                &bindings.keyboard_help,
+                &defaults.keyboard_help,
+                Action::KeyboardHelp,
             ),
             (
                 "keybindings.command_line",
@@ -597,6 +603,8 @@ pub struct Keybindings {
     pub profile: KeyProfile,
     /// Key chord opening the command palette (feature 003).
     pub command_palette: String,
+    /// Key chord opening keyboard shortcut help (feature 003).
+    pub keyboard_help: String,
     /// Key chord opening the integrated command line (feature 165).
     pub command_line: String,
     /// Key chord running a command with marked or current paths (features 174–176).
@@ -705,6 +713,7 @@ impl Default for Keybindings {
         Self {
             profile: KeyProfile::Default,
             command_palette: "Ctrl+P".to_owned(),
+            keyboard_help: "Ctrl+/".to_owned(),
             command_line: "Alt+Shift+L".to_owned(),
             run_command_with_selection: "Alt+Shift+F".to_owned(),
             shell: "Alt+Shift+H".to_owned(),

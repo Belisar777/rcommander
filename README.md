@@ -36,7 +36,8 @@ sekci „Co zatím není implementované“ a `TASKS.md`:
   aktuální položky;
 - příkazová paleta a kontextová nabídka (funkce 003, 020): `Ctrl+P` otevře
   paletu všech akcí keymapy s aktuálními zkratkami a fuzzy filtrováním,
-  pravé tlačítko myši otevře kontextovou nabídku panelu/položky;
+  `Ctrl+/` otevře scrollovatelnou nápovědu klávesových zkratek, pravé tlačítko
+  myši otevře kontextovou nabídku panelu/položky;
 - dialog konfigurace (funkce 164): `Alt+C` otevře modální dialog pro skryté
   soubory, potvrzení mazání, řazení, sloupce a profil kláves; změny se validují
   a platí jen pro běžící relaci, `config.toml` se nemění;

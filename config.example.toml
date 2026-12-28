@@ -42,6 +42,8 @@ profile = "default"
 # Akce příkazové palety; výchozí ovládání nesmí záviset na F1–F10.
 # Formát: Ctrl/Alt/Shift + klávesa, např. "Ctrl+P", "Alt+Enter", "F5" (F5 jen v profilu mc).
 command_palette = "Ctrl+P"
+# Nápověda klávesových zkratek.
+keyboard_help = "Ctrl+/"
 # Integrovaný příkazový řádek (Alt+Shift+L). Normální příkaz se spouští jako
 # program + argumenty bez shellu; explicitní shell je pouze příkaz začínající `!`.
 command_line = "Alt+Shift+L"

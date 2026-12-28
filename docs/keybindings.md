@@ -26,6 +26,7 @@ odmítne s názvem obsazené akce.
 | `Alt+Shift+U` | znovu načíst a ověřit `config.toml` za běhu |
 | `Alt+Shift+L` | integrovaný příkazový řádek na spodním řádku |
 | `Ctrl+P` | příkazová paleta |
+| `Ctrl+/` | nápověda klávesových zkratek |
 | `Alt+Shift+F` | spustit příkaz s označenými soubory jako argumenty |
 
 Reload konfigurace načte a validuje aktuální `config.toml` bez restartu.

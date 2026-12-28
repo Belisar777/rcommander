@@ -26,6 +26,10 @@
 - **Další konkrétní krok:** manžel spustí příkazy z
   `docs/final-linux-check.md` a ověří release CLI; celý výstup uloží do
   `log-cargo.txt`. Podle výsledku uzavřít E9-T05 nebo opravit příčinu chyby.
+- **Ověření nápovědy klávesových zkratek (2026-12-28):** přidána akce 003
+  dostupná přes `Ctrl+/`, konfigurovatelná jako
+  `[keybindings].keyboard_help` a zobrazovaná jako scrollovatelný in-app
+  dialog. Workspace check, Clippy, workspace testy a release build prošly.
 - **Ověření 2026-12-28:** po změnách funkcí 162 a 199–201 prošly
   `cargo fmt --all -- --check`, `cargo check --workspace --all-targets`,
   `cargo clippy --workspace --all-targets -- -D warnings`,

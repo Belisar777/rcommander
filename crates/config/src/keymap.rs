@@ -330,6 +330,8 @@ pub enum Action {
     ReloadConfiguration,
     /// Open the command palette (feature 003).
     CommandPalette,
+    /// Show keyboard shortcuts (feature 003).
+    KeyboardHelp,
     /// Open the integrated command line (feature 165).
     CommandLine,
     /// Run a command line program with the selected paths as arguments
@@ -429,6 +431,7 @@ impl fmt::Display for Action {
             Self::ConfigDialog => "configuration",
             Self::ReloadConfiguration => "reload configuration",
             Self::CommandPalette => "command palette",
+            Self::KeyboardHelp => "keyboard help",
             Self::CommandLine => "command line",
             Self::RunCommandWithSelection => "run command with selection",
             Self::Shell => "open shell",
@@ -658,6 +661,10 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('p')),
                 action: Action::CommandPalette,
+            },
+            Binding {
+                chord: KeyChord::new(Modifiers::CTRL, Key::Char('/')),
+                action: Action::KeyboardHelp,
             },
             Binding {
                 chord: KeyChord::new(

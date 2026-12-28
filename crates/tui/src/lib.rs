@@ -431,6 +431,13 @@ fn event_loop(
                     continue;
                 }
 
+                if app.help_open() {
+                    if let Some(input) = input::help_input(key) {
+                        app.handle_help_input(input);
+                    }
+                    continue;
+                }
+
                 if app.palette_open() {
                     if let Some(input) = input::palette_input(key) {
                         app.handle_palette_input(input);

@@ -69,6 +69,8 @@ const SYNC_DIALOG_WIDTH: u16 = 100;
 const SYNC_DIALOG_HEIGHT: u16 = 22;
 const VIRTUAL_PANEL_WIDTH: u16 = 76;
 const VIRTUAL_PANEL_HEIGHT: u16 = 20;
+const HELP_WIDTH: u16 = 72;
+const HELP_HEIGHT: u16 = 24;
 
 /// Draws the whole interface into the frame.
 pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
@@ -85,7 +87,9 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         frame.render_widget(status_line(app, theme), status);
     }
 
-    if let Some(palette) = app.palette() {
+    if app.help_open() {
+        render_keyboard_help(frame, app, theme);
+    } else if let Some(palette) = app.palette() {
         render_palette_dialog(frame, palette, theme);
     } else if let Some(dialog) = app.search_dialog() {
         render_search_dialog(frame, dialog, theme);
@@ -131,6 +135,38 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
     } else if let Some(menu) = app.context_menu() {
         render_context_menu(frame, menu, theme);
     }
+}
+
+fn render_keyboard_help(frame: &mut Frame<'_>, app: &App, theme: Theme) {
+    let area = geometry::dialog_area(frame.area(), HELP_WIDTH, HELP_HEIGHT);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Keyboard shortcuts (Up/Down scroll, Esc close) ")
+        .border_style(theme.panel_border_style(true))
+        .title_style(theme.panel_title_style(true));
+    frame.render_widget(block, area);
+
+    let inner = geometry::inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let bindings = app.keymap().bindings();
+    let rows = usize::from(inner.height);
+    let start = app.help_scroll().min(bindings.len().saturating_sub(rows));
+    let end = start.saturating_add(rows).min(bindings.len());
+    let items: Vec<ListItem<'_>> = bindings[start..end]
+        .iter()
+        .map(|binding| ListItem::new(format!("{:<28} {}", binding.chord, binding.action)))
+        .collect();
+
+    let list = List::new(items);
+    frame.render_widget(list, inner);
 }
 
 fn render_palette_dialog(frame: &mut Frame<'_>, palette: &CommandPalette, theme: Theme) {

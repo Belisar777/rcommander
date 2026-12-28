@@ -1832,3 +1832,14 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
   Clippy, workspace testy (1 058 prošlo, 0 selhalo, 7 ignorováno) a release
   build; finální běh má potvrdit aktuální HEAD a spuštění `--version`/`--help`
   z release binárky. Zde na Windows není Cargo dostupné.
+
+### Dodatečný úkol — Nápověda klávesových zkratek
+
+- Funkce: 003.
+- Cíl: přidat in-app scrollovatelnou nápovědu klávesových zkratek dostupnou
+  z výchozí vazby `Ctrl+/` a příkazové palety, konfigurovatelnou přes
+  `[keybindings].keyboard_help`.
+- Akceptace: vazba je validní a konfigurovatelná; dialog se otevře, scrolluje
+  a zavře se `Esc`; klávesová nápověda je popsána v dokumentaci.
+- Stav: **DONE** — ověřeno workspace check, Clippy, workspace testy a release
+  build.
