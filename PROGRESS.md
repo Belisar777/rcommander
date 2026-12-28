@@ -3,26 +3,26 @@
 ## 1. Aktuální etapa a úkol
 
 - **Aktuální etapa a úkol:** etapa 9 — Stabilizace — `IN_PROGRESS`;
-  E9-T01 — Unicode, non-UTF8 a dlouhé cesty — `DONE`.
-- **Dokončeno:** E9-T01 (funkce 199, 200). Odstraněno lossy porovnávání
-  názvů při hledání a v rychlém filtru/řazení panelu; non-UTF8 názvy zůstávají
-  přesné v cestách. Přidány regresní testy pro lokální listing/přejmenování,
-  TAR, hledání, CLI argumenty a ukládání relace s dlouhými cestami. Přejmenování
-  a archivní batch rename již non-UTF8 názvy zpracovávaly bezpečně.
-- **Výsledky posledních testů:** `cargo fmt --all -- --check`,
-  `cargo check --workspace --all-targets` a
-  `cargo clippy --workspace --all-targets -- -D warnings` prošly.
-  `cargo test --workspace` prošel po povolení sandboxového Unix socketu;
-  v omezeném sandboxu předtím selhaly dva testy (`chown` a mezifsový přesun).
-  `cargo build --release` prošel.
-- **Známé chyby a blokery:** bez otevřených blockerů pro E9-T01.
-- **Technická rozhodnutí:** textové filtry porovnávají pouze platné UTF-8 názvy;
-  raw názvy zůstávají dostupné operacím přes `PathBuf`/`OsString`. Lossy převody
-  jsou ponechány jen pro zobrazení a diagnostiku.
-- **Další konkrétní krok:** E9-T02 — měření výkonu a responzivity; nezačínat
-  bez dalšího pokynu.
-- **Dokumentační stav:** `TASKS.md` a tento soubor zachycují stav po E9-T01;
-  `SPEC.md` zůstává jediným zdrojem pravdy.
+  E9-T02 — výkon a responzivita — `DONE`.
+- **Dokončeno:** E9-T01 (funkce 199, 200), commit `22a61f4`; E9-T02 (funkce
+  201, scénář 8), benchmark a výsledky v `docs/performance.md`.
+- **Výsledky:** benchmark 10 000 položek prošel: listing 25.885 ms, konstrukce
+  `App` 0.024 ms, kopie 351.902 ms, výpočet velikosti 40.472 ms; render loop
+  během workerů běžel 351.684 ms a provedl 234 průchodů, RSS 10 148 KiB.
+  Release `--version`: pod 0.01 s, maximum RSS 4 876 KiB (nejde o interaktivní
+  start TUI).
+- **Kontroly:** `cargo fmt --all -- --check`,
+  `cargo check --workspace --all-targets`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`, `cargo build --release` a benchmark prošly.
+- **Známé chyby a blokery:** bez otevřených blockerů; měření je jeden běh
+  závislý na cache, disku a zatížení stroje.
+- **Technická rozhodnutí:** benchmark používá existující lokální backend,
+  directory-size worker a Ratatui `TestBackend`; nepřidává měřicí závislost.
+- **Další konkrétní krok:** E9-T03 — manuální akceptační scénáře a známá
+  omezení; začít po pokynu uživatele.
+- **Prostředí měření:** Linux 7.0.0-48-generic, x86_64, Intel Core Ultra 7 155H,
+  31.8 GiB RAM. Reprodukční příkaz je v `docs/performance.md`.
 
 ## 2. Dokončeno
 

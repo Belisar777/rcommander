@@ -1770,7 +1770,7 @@ Funkční rozsah: 200–201, audit, dokumentace, benchmarky a regresní testy
     kopírování a výpočtu velikostí;
   - změří se start a spotřeba prostředků na konkrétním stroji;
   - žádné dlouhé I/O neběží v render smyčce.
-- Stav: **TODO**.
+- Stav: **DONE**.
 
 ### E9-T03 — Manuální akceptační scénáře a známá omezení
 
