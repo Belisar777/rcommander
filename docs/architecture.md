@@ -494,6 +494,17 @@ ADR-016…ADR-021.
 - Reload mění pouze konfiguraci; obnovení obsahu panelů není jeho součástí
   (funkce 162 a 017).
 
+## Pracovní relace
+
+- Funkce 195–196 ukládají poslední dvojici absolutních cest panelů do
+  `session.toml` vedle `config.toml`; soubor konfigurace se kvůli tomu
+  nepřepisuje.
+- Cesty jsou zakódované jako hexadecimální bajty, což zachová i non-UTF8
+  názvy Linuxu. Soubor se zapisuje atomicky s oprávněním `0600`.
+- Při startu se obnoví každá cesta, která stále odkazuje na adresář. Chybějící
+  nebo neplatná cesta se nahradí aktuálním adresářem a zobrazí se oznámení;
+  po normálním ukončení se uloží výsledná dvojice.
+
 ## Bezpečnostní hranice
 
 - Mazání je trvalé, vždy s potvrzením počtu položek a cíle.

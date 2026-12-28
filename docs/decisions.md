@@ -2594,6 +2594,27 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   v `log-cargo.txt`.
 - **Závislosti:** Bez nových crate.
 
+## ADR-065 — Uložení poslední pracovní relace (E8-T07)
+
+- **Datum:** 2026-12-28
+- **Stav:** přijato
+- **Rozsah:** Funkce 195–196 ukládají při normálním ukončení poslední
+  dvojici absolutních cest panelů do `session.toml` vedle `config.toml`;
+  při startu se obě cesty obnoví nezávisle.
+- **Bezpečnost a přesnost:** Relace je samostatný soubor s oprávněním
+  `0600`, zapisovaný přes dočasný soubor a atomické přejmenování. Každá
+  cesta je uložena jako hexadecimální bajty, aby nedošlo ke ztrátě non-UTF8
+  názvů. Relativní cesty a poškozené soubory se odmítnou. Neexistující nebo
+  již neadresářová cesta se nahradí aktuálním adresářem a TUI zobrazí
+  oznámení.
+- **Důsledky:** Uložení nezasahuje do `config.toml` ani neobsahuje tajné
+  údaje. Ukládá se pouze poslední dvojice při normálním ukončení; pád
+  procesu poslední relaci nepřepíše.
+- **Ověření:** `rcommander-config` testuje atomické uložení/načtení, přesnou
+  non-UTF8 cestu, oprávnění `0600`, chybějící a poškozený soubor. TUI testuje
+  přijetí existujícího adresáře a odmítnutí chybějící cesty. Bez nové
+  závislosti.
+
 ## ADR-062 — Předání výběru externímu příkazu (E8-T04)
 
 - **Stav:** Implementace připravena; `BLOCKED` do povinných kontrol na Ubuntu

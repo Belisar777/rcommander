@@ -6,7 +6,8 @@
   **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE** a
   otestované (funkce 159–161 a 165–168). E8-T03 (169–171, 173) je nyní
   **DONE** po úspěšných povinných kontrolách na Ubuntu. E8-T04 až E8-T06
-  jsou **DONE** po společném ověření. E8-T07 a E8-T08 zůstávají `TODO`.
+  jsou **DONE** po společném ověření. E8-T07 (195–196) je **DONE** po
+  kompletní sadě kontrol; E8-T08 zůstává `TODO`.
   Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
   (`#[ignore]`).
@@ -19,10 +20,9 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný balík:** žádný; kontrolní běh 2026-12-28 našel pouze
-  formátovací rozdíl v `crates/tui/src/app.rs`. Soubor byl zformátován,
-  [log-cargo.txt](/home/sec/DEVEL/AI/rcommander/log-cargo.txt) nebyl upravován.
-- **Další krok:** E8-T07/E8-T08 nezačínat bez dalšího pokynu uživatele.
+- **Rozpracováno:** nic v E8-T07; funkce 195–196 jsou implementované a
+  ověřené. E8-T08 nebylo zahájeno.
+- **Další krok:** E8-T08 nezačínat automaticky; navázat až na další pokyn.
 - **Režim schvalování:** uživatel výslovně požádal o práci po dvou úkolech
   se souhrnnou kontrolou a následně určil, že se T06 má přidat do stejného
   běhu. E8-T04 až E8-T06 proto tvoří jeden balík; další úkol nezačínat bez
@@ -762,12 +762,10 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 
 ## 7. Další konkrétní krok
 
-- E8-T02 je **DONE** (funkce 165–168): integrovaný příkazový řádek,
-  historie a doplňování jsou implementované a otestované; povinné kontroly
-  včetně release buildu prošly, dokumentace je aktualizovaná (ADR-060).
-- E8-T03 je **DONE** (funkce 169–171, 173): shell/terminál, testy a
-  dokumentace; povinné kontroly prošly (1 028 testů, 0 selhalo, 7
-  ignorovaných; ADR-061, `log-cargo.txt`). E8-T04 + E8-T05 mají úspěšné
-  fmt/check/Clippy/release; `cargo test --workspace` selhal v jednom testu.
-  **Další konkrétní krok:** zopakovat povinné kontroly po commitu `b53a01c`
-  a aktualizovat stavy obou úkolů podle výsledku.
+- E8-T07 (funkce 195–196) **DONE**; `SessionStore` zachovává přesné
+  bajty cest, TUI obnovuje existující panelové adresáře a při normálním
+  ukončení uloží dvojici cest. Cílené testy, fmt, check, Clippy a release
+  build i `cargo test --workspace` prošly. První testovací běh v sandboxu
+  zablokovala omezení Unix socketu/chown; opakování mimo sandbox prošlo.
+- **Další konkrétní krok:** E8-T08 (akceptační scénáře etapy 8) zahájit až
+  po samostatném pokynu; nyní etapa 8 zůstává `IN_PROGRESS`.

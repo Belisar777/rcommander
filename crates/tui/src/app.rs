@@ -633,6 +633,8 @@ pub struct ShellOptions {
     pub read_only: bool,
     /// Whether the process effective user is root (feature 182).
     pub running_as_root: bool,
+    /// Path of the private last-session file, when persistence is enabled.
+    pub session_path: Option<std::path::PathBuf>,
 }
 
 impl Default for ShellOptions {
@@ -646,6 +648,7 @@ impl Default for ShellOptions {
             config: Config::default(),
             read_only: false,
             running_as_root: false,
+            session_path: None,
         }
     }
 }

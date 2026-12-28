@@ -1507,7 +1507,7 @@ Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.m
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
 jsou **Neimplementovat**. E8-T01 až E8-T03 jsou hotové. E8-T04 a E8-T05
 jsou implementované a společně ověřené. E8-T06 je implementovaný v omezeném
-rozsahu a společně ověřený; E8-T07 a E8-T08 jsou `TODO`.
+rozsahu a společně ověřený; E8-T07 je `DONE`, E8-T08 zůstává `TODO`.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1706,7 +1706,16 @@ rozsahu a společně ověřený; E8-T07 a E8-T08 jsou `TODO`.
     oznámení, ne pád);
   - testy s izolovanými XDG adresáři pokryjí uložení, načtení, obnovu,
     neexistující cestu a poškozený soubor.
-- Stav: **TODO**.
+- Stav: **DONE** (2026-12-28). `SessionStore` ukládá poslední absolutní
+  dvojici cest samostatně do `session.toml` vedle konfigurace; hexadecimální
+  reprezentace zachová non-UTF8 bajty a atomický soubor má oprávnění `0600`.
+  TUI při startu obnoví existující adresáře, chybějící nahradí aktuálním
+  adresářem s oznámením a při normálním ukončení uloží aktuální dvojici.
+  Testy pokrývají přesný roundtrip, non-UTF8, XDG resolver,
+  chybějící/poškozený soubor, režim souboru i dostupnost obnovených
+  adresářů. Povinné fmt, check, Clippy, workspace test a release build
+  prošly. První workspace běh v sandboxu selhal na dvou omezeních prostředí;
+  opakovaný běh mimo sandbox prošel. Bez nové závislosti; ADR-065.
 
 ### E8-T08 — Akceptační scénáře, dokumentace a regrese etapy 8
 

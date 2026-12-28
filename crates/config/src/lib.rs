@@ -12,6 +12,7 @@ pub mod error;
 pub mod keymap;
 pub mod load;
 pub mod model;
+pub mod session;
 
 pub use error::ConfigError;
 pub use keymap::{Action, Binding, Key, KeyChord, Keymap, KeymapError, Modifiers};
@@ -25,3 +26,4 @@ pub use model::{
     General, KeyProfile, Keybindings, Layout, MAX_CONCURRENCY, MenuContext, PATH_PLACEHOLDER,
     Panels, ProfileSftpAuth, SavedFilter, SavedFilterMode, SearchConfig, SortKey, Transfers,
 };
+pub use session::{SessionPaths, SessionStore, default_session_path, session_file_path};

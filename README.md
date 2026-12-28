@@ -4,7 +4,7 @@ Moderní dvoupanelový správce souborů pro Linux v Rustu, inspirovaný Midnigh
 Commanderem. Zdroj pravdy pro rozsah funkcí je [`SPEC.md`](SPEC.md), pravidla
 vývoje popisuje [`AGENTS.md`](AGENTS.md).
 
-## Stav: etapa 8 IN_PROGRESS (E8-T01–T03 DONE; E8-T04–T06 čekají na společnou kontrolu), etapa 7 DONE (výhrady v etapě 2)
+## Stav: etapa 8 IN_PROGRESS (E8-T01–T07 DONE; E8-T08 TODO), etapa 7 DONE (výhrady v etapě 2)
 
 Etapa 0 (kostra workspace) a etapa 1 jsou hotové a commitnuté. V etapě 1
 vznikla **konfigurační vrstva** a **základ TUI**; etapa 2 přidala read-only
@@ -265,7 +265,11 @@ bez skutečného terminálu.
 
 ## Konfigurace
 
-Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`.
+Cílové umístění je `${XDG_CONFIG_HOME:-~/.config}/rcommander/config.toml`;
+poslední pracovní dvojice panelů (funkce 195–196) se po ukončení uloží do
+sousedního `session.toml` a při dalším startu obnoví. Cesty se ukládají přesně
+jako bajty; chybějící adresář se nahradí aktuálním adresářem a TUI zobrazí
+oznámení. Soubor relace má oprávnění `0600`.
 Komentovaný příklad je [`config.example.toml`](config.example.toml). Nové vazby
 `batch_rename` (`Ctrl+Shift+R`), `undo` (`Ctrl+Z`), `command_line`
 (`Alt+Shift+L`) a archivní akce

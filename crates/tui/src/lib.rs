@@ -32,7 +32,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
-use rcommander_config::Keymap;
+use rcommander_config::{Keymap, SessionPaths, SessionStore};
 use rcommander_core::{CoreError, FileBackend, OperationKind, OperationLogEntry, OperationStatus};
 use rcommander_fs_remote::TransferOptions;
 use rcommander_search::{DirectorySizeUpdate, SyncPlan};
@@ -268,6 +268,7 @@ fn event_loop(
     connector: Arc<dyn ProfileConnector>,
     launcher: &mut dyn FileLauncher,
 ) -> Result<(), TuiError> {
+    let session_path = options.session_path.clone();
     let mut app = App::with_options(options);
     let mut backends = remote::PanelBackends::new(backend);
     backends.set_read_only(app.is_read_only());
@@ -283,9 +284,44 @@ fn event_loop(
     let mut directory_size_results: Option<Receiver<DirectorySizeUpdate>> = None;
     let mut requested_directory_sizes: BTreeSet<PathBuf> = BTreeSet::new();
 
-    match std::env::current_dir() {
-        Ok(directory) => app.start_both(&directory),
-        Err(error) => app.set_notice(format!("Current directory is unavailable: {error}")),
+    let current = std::env::current_dir();
+    let fallback = current
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|_| PathBuf::from("/"));
+    let restored = session_path
+        .as_deref()
+        .and_then(|path| match SessionStore::new(path).load() {
+            Ok(Some(paths)) => Some(paths),
+            Ok(None) => None,
+            Err(error) => {
+                app.set_notice(format!("Last session could not be loaded: {error}"));
+                None
+            }
+        });
+    match restored {
+        Some(paths) => {
+            let left = usable_session_directory(&paths.left).unwrap_or_else(|| {
+                app.set_notice(format!(
+                    "Last session path is unavailable: {}",
+                    paths.left.display()
+                ));
+                fallback.clone()
+            });
+            let right = usable_session_directory(&paths.right).unwrap_or_else(|| {
+                app.set_notice(format!(
+                    "Last session path is unavailable: {}",
+                    paths.right.display()
+                ));
+                fallback.clone()
+            });
+            app.panel_mut(PanelId::Left).visit_directory(&left);
+            app.panel_mut(PanelId::Right).visit_directory(&right);
+        }
+        None => match current {
+            Ok(directory) => app.start_both(&directory),
+            Err(error) => app.set_notice(format!("Current directory is unavailable: {error}")),
+        },
     }
 
     loop {
@@ -333,6 +369,23 @@ fn event_loop(
         terminal.draw(|frame| ui::render(frame, &app, theme))?;
 
         if app.is_quitting() {
+            if let Some(path) = session_path.as_deref() {
+                let paths = SessionPaths {
+                    left: app
+                        .panel(PanelId::Left)
+                        .current_directory()
+                        .unwrap_or(&fallback)
+                        .to_path_buf(),
+                    right: app
+                        .panel(PanelId::Right)
+                        .current_directory()
+                        .unwrap_or(&fallback)
+                        .to_path_buf(),
+                };
+                if let Err(error) = SessionStore::new(path).save(&paths) {
+                    tracing::warn!(%error, "last working session could not be saved");
+                }
+            }
             return Ok(());
         }
 
@@ -485,6 +538,28 @@ fn event_loop(
             }
             _ => {}
         }
+    }
+}
+
+fn usable_session_directory(path: &std::path::Path) -> Option<PathBuf> {
+    std::fs::metadata(path)
+        .ok()
+        .filter(|metadata| metadata.is_dir())
+        .map(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::usable_session_directory;
+
+    #[test]
+    fn existing_directory_is_accepted_and_missing_path_is_rejected() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        assert_eq!(
+            usable_session_directory(temp.path()),
+            Some(temp.path().to_path_buf())
+        );
+        assert_eq!(usable_session_directory(&temp.path().join("missing")), None);
     }
 }
 
