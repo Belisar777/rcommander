@@ -372,6 +372,15 @@ pub struct RunConfirmation {
     pub path: PathBuf,
 }
 
+/// A permission operation waiting for explicit one-operation sudo approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivilegeConfirmation {
+    /// Dialog naming the exact operation and target.
+    pub dialog: ConfirmDialog,
+    /// Permission request to run only after confirmation.
+    pub request: PermissionRequest,
+}
+
 /// A validated request to create one directory or empty file.
 ///
 /// The application records the exact parent directory and name; the event
@@ -622,6 +631,8 @@ pub struct ShellOptions {
     pub config: Config,
     /// Refuse archive and file writes in read-only mode (feature 198).
     pub read_only: bool,
+    /// Whether the process effective user is root (feature 182).
+    pub running_as_root: bool,
 }
 
 impl Default for ShellOptions {
@@ -634,6 +645,7 @@ impl Default for ShellOptions {
             keymap: Keymap::for_profile(KeyProfile::Default),
             config: Config::default(),
             read_only: false,
+            running_as_root: false,
         }
     }
 }
@@ -692,11 +704,13 @@ pub struct App {
     pending_copy_other: Option<MoveRequest>,
     pending_link: Option<LinkRequest>,
     pending_permission: Option<PermissionRequest>,
+    pending_privileged_permission: Option<PermissionRequest>,
     rename_confirm: Option<RenameConfirmation>,
     copy_confirm: Option<CopyConfirmation>,
     move_confirm: Option<MoveConfirmation>,
     link_confirm: Option<LinkConfirmation>,
     run_confirm: Option<RunConfirmation>,
+    privilege_confirm: Option<PrivilegeConfirmation>,
     pending_open: Option<OpenRequest>,
     journal: rcommander_core::journal::Journal,
     batch_rename_panel: Option<PanelId>,
@@ -711,6 +725,7 @@ pub struct App {
     pending_shell: Option<ShellRequest>,
     quitting: bool,
     read_only: bool,
+    running_as_root: bool,
     notice: Option<String>,
 }
 
@@ -796,6 +811,7 @@ impl App {
             pending_copy_other: None,
             pending_link: None,
             pending_permission: None,
+            pending_privileged_permission: None,
             rename_confirm: None,
             journal: rcommander_core::journal::Journal::new(),
             batch_rename_panel: None,
@@ -803,6 +819,7 @@ impl App {
             move_confirm: None,
             link_confirm: None,
             run_confirm: None,
+            privilege_confirm: None,
             pending_open: None,
             config: options.config,
             keymap: options.keymap,
@@ -815,6 +832,7 @@ impl App {
             pending_shell: None,
             quitting: false,
             read_only: options.read_only,
+            running_as_root: options.running_as_root,
             notice: None,
         }
     }
@@ -1106,6 +1124,12 @@ impl App {
     #[must_use]
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// True when the application process is already running with root uid.
+    #[must_use]
+    pub fn running_as_root(&self) -> bool {
+        self.running_as_root
     }
 
     /// Enables or disables read-only mode for this session.
@@ -1721,6 +1745,55 @@ impl App {
         self.pending_permission.take()
     }
 
+    /// Takes an approved one-operation privileged permission request.
+    #[must_use]
+    pub fn take_privileged_permission_request(&mut self) -> Option<PermissionRequest> {
+        self.pending_privileged_permission.take()
+    }
+
+    /// Offers a second, exact-target confirmation after a local permission
+    /// change was denied by the current user.
+    pub(crate) fn offer_privileged_permission(
+        &mut self,
+        request: PermissionRequest,
+        reason: &str,
+    ) -> bool {
+        if self.read_only
+            || self.running_as_root
+            || self.panel_connection(request.panel).is_some()
+        {
+            return false;
+        }
+
+        let operation = permission_sudo_description(&request);
+        self.privilege_confirm = Some(PrivilegeConfirmation {
+            dialog: ConfirmDialog::new(
+                "Run one operation with sudo?",
+                format!(
+                    "{operation} on {:?} was denied: {reason}. Confirm to retry this operation with sudo.",
+                    request.target
+                ),
+            ),
+            request,
+        });
+        self.notice = None;
+        true
+    }
+
+    /// Privileged permission confirmation, if one is waiting.
+    #[must_use]
+    pub fn privilege_confirm(&self) -> Option<&ConfirmDialog> {
+        self.privilege_confirm
+            .as_ref()
+            .map(|confirmation| &confirmation.dialog)
+    }
+
+    /// True while the one-operation sudo confirmation owns the keyboard.
+    #[must_use]
+    pub fn privilege_confirm_open(&self) -> bool {
+        self.privilege_confirm.is_some()
+    }
+
     /// Open confirmation for running an executable, if any.
     #[must_use]
     pub fn run_confirm(&self) -> Option<&ConfirmDialog> {
@@ -1747,6 +1820,7 @@ impl App {
             || self.move_confirm.is_some()
             || self.link_confirm.is_some()
             || self.run_confirm.is_some()
+            || self.privilege_confirm.is_some()
     }
 
     /// Takes the pending copy request for the event loop.
@@ -2049,6 +2123,14 @@ impl App {
             if matches!(action, Action::Cancel) {
                 self.run_confirm = None;
                 self.set_notice("Execution cancelled; nothing was run.");
+            }
+            return;
+        }
+
+        if self.privilege_confirm.is_some() {
+            if matches!(action, Action::Cancel) {
+                self.privilege_confirm = None;
+                self.set_notice("Sudo request cancelled; nothing was changed.");
             }
             return;
         }
@@ -3506,7 +3588,8 @@ impl App {
                         | self.copy_confirm.take().is_some()
                         | self.move_confirm.take().is_some()
                         | self.link_confirm.take().is_some()
-                        | self.run_confirm.take().is_some();
+                        | self.run_confirm.take().is_some()
+                        | self.privilege_confirm.take().is_some();
                     if had_pending {
                         self.set_notice("Read-only mode: the confirmed write is disabled.");
                     }
@@ -3526,6 +3609,8 @@ impl App {
                         path: confirm.path,
                         custom_action: None,
                     });
+                } else if let Some(confirm) = self.privilege_confirm.take() {
+                    self.pending_privileged_permission = Some(confirm.request);
                 }
                 self.notice = None;
             }
@@ -3540,6 +3625,8 @@ impl App {
                     self.cancel_link_confirmation();
                 } else if self.run_confirm.take().is_some() {
                     self.set_notice("Execution cancelled; nothing was run.");
+                } else if self.privilege_confirm.take().is_some() {
+                    self.set_notice("Sudo request cancelled; nothing was changed.");
                 }
             }
             FilterInput::Char(_) | FilterInput::Backspace => {}
@@ -5629,6 +5716,36 @@ fn permission_error_message(kind: PermissionKind, target: &Path, error: &CoreErr
         kind.noun(),
         target.display()
     )
+}
+
+fn permission_sudo_description(request: &PermissionRequest) -> String {
+    match request.change {
+        PermissionChange::Mode(mode) => format!("chmod {mode:04o}"),
+        PermissionChange::Owner { uid, gid } => format!("chown {uid}:{gid}"),
+    }
+}
+
+/// Builds literal arguments for one confirmed sudo chmod/chown request.
+pub fn sudo_permission_arguments(request: &PermissionRequest) -> Vec<OsString> {
+    let mut arguments = vec![OsString::from("--")];
+    match request.change {
+        PermissionChange::Mode(mode) => {
+            arguments.extend([
+                OsString::from("chmod"),
+                OsString::from("--"),
+                OsString::from(format!("{mode:04o}")),
+            ]);
+        }
+        PermissionChange::Owner { uid, gid } => {
+            arguments.extend([
+                OsString::from("chown"),
+                OsString::from("--"),
+                OsString::from(format!("{uid}:{gid}")),
+            ]);
+        }
+    }
+    arguments.push(request.target.as_os_str().to_os_string());
+    arguments
 }
 
 /// User-facing reason for a failed move.
@@ -8542,6 +8659,107 @@ mod tests {
         app.handle_permission_input(PermissionInput::Cancel);
         assert!(!app.permission_dialog_open());
         assert!(app.take_permission_request().is_none());
+    }
+
+    #[test]
+    fn sudo_permission_request_requires_exact_confirmation_and_preserves_raw_path() {
+        let mut app = app_in_directory("/work");
+        let target = PathBuf::from(OsString::from_vec(b"/work/file-\xff".to_vec()));
+        let request = PermissionRequest {
+            panel: PanelId::Left,
+            target: target.clone(),
+            change: PermissionChange::Mode(0o640),
+        };
+
+        assert!(app.offer_privileged_permission(request.clone(), "permission denied"));
+        let dialog = app.privilege_confirm().expect("sudo confirmation");
+        assert!(dialog.title().contains("sudo"));
+        assert!(dialog.message().contains("chmod 0640"));
+        assert!(dialog.message().contains("permission denied"));
+
+        app.handle_confirm_input(FilterInput::Confirm);
+
+        assert_eq!(app.take_privileged_permission_request(), Some(request));
+        assert!(!app.privilege_confirm_open());
+    }
+
+    #[test]
+    fn sudo_permission_request_is_refused_in_read_only_and_root_modes() {
+        let request = PermissionRequest {
+            panel: PanelId::Left,
+            target: PathBuf::from("/work/file"),
+            change: PermissionChange::Owner { uid: 1000, gid: 1000 },
+        };
+        let mut read_only = App::with_options(ShellOptions {
+            read_only: true,
+            ..ShellOptions::default()
+        });
+        assert!(!read_only.offer_privileged_permission(request.clone(), "permission denied"));
+        assert!(!read_only.privilege_confirm_open());
+
+        let mut root = App::with_options(ShellOptions {
+            running_as_root: true,
+            ..ShellOptions::default()
+        });
+        assert!(root.running_as_root());
+        assert!(!root.offer_privileged_permission(request, "permission denied"));
+        assert!(!root.privilege_confirm_open());
+    }
+
+    #[test]
+    fn sudo_permission_confirmation_can_be_cancelled_without_a_request() {
+        let mut app = app_in_directory("/work");
+        let request = PermissionRequest {
+            panel: PanelId::Left,
+            target: PathBuf::from("/work/file"),
+            change: PermissionChange::Owner { uid: 1000, gid: 1000 },
+        };
+        assert!(app.offer_privileged_permission(request, "permission denied"));
+
+        app.handle_confirm_input(FilterInput::Cancel);
+
+        assert!(!app.privilege_confirm_open());
+        assert!(app.take_privileged_permission_request().is_none());
+        assert_eq!(
+            app.notice(),
+            Some("Sudo request cancelled; nothing was changed.")
+        );
+    }
+
+    #[test]
+    fn sudo_arguments_keep_mode_owner_and_non_utf8_target_literal() {
+        let raw_target = PathBuf::from(OsString::from_vec(b"/work/file-\xfe".to_vec()));
+        let chmod = PermissionRequest {
+            panel: PanelId::Left,
+            target: raw_target.clone(),
+            change: PermissionChange::Mode(0o604),
+        };
+        let chown = PermissionRequest {
+            panel: PanelId::Left,
+            target: raw_target.clone(),
+            change: PermissionChange::Owner { uid: 12, gid: 34 },
+        };
+
+        assert_eq!(
+            sudo_permission_arguments(&chmod),
+            vec![
+                OsString::from("--"),
+                OsString::from("chmod"),
+                OsString::from("--"),
+                OsString::from("0604"),
+                raw_target.as_os_str().to_os_string(),
+            ]
+        );
+        assert_eq!(
+            sudo_permission_arguments(&chown),
+            vec![
+                OsString::from("--"),
+                OsString::from("chown"),
+                OsString::from("--"),
+                OsString::from("12:34"),
+                raw_target.into_os_string(),
+            ]
+        );
     }
 
     #[test]

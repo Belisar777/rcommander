@@ -752,3 +752,9 @@ předstírat hotové funkce.
   Git, adresář mimo repo a chybu; vzdálený panel kontrolu nemá. Testy fake
   Git skriptů ověřují stavy, worker a non-UTF8 cestu. Bez nové závislosti;
   funkce 178/179 nejsou dostupné (ADR-063).
+- **Jednorázové sudo (funkce 182–183, E8-T06):** root stav se načte při
+  startu. Po lokálním `PermissionDenied` při chmod/chown TUI může nabídnout
+  potvrzení jediné přesné operace; `sudo` se spouští jako program + argumenty
+  po uvolnění terminálu. Read-only, vzdálené panely a proces běžící jako root
+  fallback odmítnou. Jiné operace se neeskalují. Čeká na společné kontroly
+  E8-T04–T06 na Ubuntu (ADR-064).

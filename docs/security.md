@@ -495,6 +495,16 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
   otevření přes GIO (`Enter`) zůstávají dostupné. Externí editor, spuštění
   programu, vlastní akce a integrovaný příkazový řádek včetně explicitního
   shellu se odmítnou.
+- **Jednorázové sudo pro chmod/chown (182–183, E8-T06):** při startu se
+  kontroluje UID procesu. Běžící aplikace jako root je označena ve stavovém
+  řádku a automatickou nabídku sudo nedostane. Při chmod/chown se nejdřív
+  vždy zkusí lokální backend; až jeho `PermissionDenied` může nabídnout
+  potvrzení jedné operace. Dialog zobrazuje druh změny a přesnou cestu.
+  Read-only režim ani vzdálený backend sudo nepovolí. Po potvrzení TUI uvolní
+  terminál a spustí `sudo` přímo s argumenty `-- chmod|chown -- ...`, bez
+  shellu a bez dalšího příkazu. Cesty zůstávají `OsString`, včetně non-UTF8.
+  Zrušení nic nespouští. Toto minimum se vztahuje pouze na chmod/chown;
+  kopírování, přesuny, mazání a jiné zápisy se přes sudo neeskalují.
 - **Varování pro externí shell:** Aplikace nemůže omezit shell ani programy
   spuštěné mimo ni. Stavový řádek proto v read-only režimu zobrazuje
   `READ-ONLY · external shells unrestricted` (i během editace příkazového

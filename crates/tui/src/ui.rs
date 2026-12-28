@@ -109,6 +109,7 @@ pub fn render(frame: &mut Frame<'_>, app: &App, theme: Theme) {
         .or_else(|| app.move_confirm())
         .or_else(|| app.link_confirm())
         .or_else(|| app.run_confirm())
+        .or_else(|| app.privilege_confirm())
     {
         render_confirm_dialog(frame, dialog, theme);
     } else if let Some(dialog) = app.rename_dialog() {
@@ -1666,6 +1667,10 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
             format!(" · {READ_ONLY_WARNING}"),
             theme.notice_style(),
         ));
+    }
+
+    if app.running_as_root() {
+        spans.push(Span::styled(" · ROOT", theme.notice_style()));
     }
 
     if panel.marked_count() > 0 {

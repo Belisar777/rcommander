@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use rcommander_config::{Config, CustomAction, PATH_PLACEHOLDER};
-use rcommander_tui::{FileLauncher, ShellKind};
+use rcommander_tui::{
+    FileLauncher, PermissionRequest, ShellKind, sudo_permission_arguments,
+};
 
 /// Program used for the system MIME association.
 const GIO_PROGRAM: &str = "gio";
@@ -219,6 +221,7 @@ impl std::error::Error for LaunchError {
 #[derive(Debug, Clone)]
 pub struct Launcher {
     gio: OsString,
+    sudo: OsString,
     shell: OsString,
     interactive_shell: Option<Vec<String>>,
     bash: Vec<String>,
@@ -253,6 +256,7 @@ impl Launcher {
     pub fn with_gio_program(program: impl Into<OsString>, editor: Vec<String>) -> Self {
         Self {
             gio: program.into(),
+            sudo: "sudo".into(),
             shell: "sh".into(),
             interactive_shell: None,
             bash: vec!["bash".to_owned()],
@@ -272,6 +276,22 @@ impl Launcher {
     pub fn with_shell_program(mut self, program: impl Into<OsString>) -> Self {
         self.shell = program.into();
         self
+    }
+
+    /// Replaces sudo for isolated privileged-operation tests.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_sudo_program(mut self, program: impl Into<OsString>) -> Self {
+        self.sudo = program.into();
+        self
+    }
+
+    /// Runs exactly one confirmed permission request through sudo.
+    pub fn run_privileged_permission(
+        &self,
+        request: &PermissionRequest,
+    ) -> Result<(), LaunchError> {
+        self.run_command(&self.sudo, &sudo_permission_arguments(request), None)
     }
 
     /// Replaces the custom actions available to `run_custom_action`.
@@ -587,6 +607,10 @@ impl FileLauncher for Launcher {
     ) -> Result<(), String> {
         Self::run_command(self, program, arguments, working_directory)
             .map_err(|error| error.to_string())
+    }
+
+    fn run_privileged_permission(&mut self, request: &PermissionRequest) -> Result<(), String> {
+        Self::run_privileged_permission(self, request).map_err(|error| error.to_string())
     }
 
     fn run_shell_command(
@@ -1303,6 +1327,54 @@ args = ["{{path}}"]
             }
         ));
         assert!(error.to_string().contains("too many arguments"));
+    }
+
+    #[test]
+    fn privileged_permission_runs_fake_sudo_with_separate_exact_arguments() {
+        let temp = TempDir::new().expect("temp dir");
+        let record = temp.path().join("sudo-args");
+        let sudo = recording_script(&temp, "fake-sudo", &record);
+        let launcher = Launcher::new(Vec::new()).with_sudo_program(&sudo);
+        let target = PathBuf::from(OsString::from_vec(b"/work/a;$(touch pwned)-\xff".to_vec()));
+        let request = PermissionRequest {
+            panel: rcommander_tui::PanelId::Left,
+            target: target.clone(),
+            change: rcommander_tui::PermissionChange::Mode(0o640),
+        };
+
+        launcher
+            .run_privileged_permission(&request)
+            .expect("fake sudo succeeds");
+
+        let mut expected = b"--\nchmod\n--\n0640\n".to_vec();
+        expected.extend_from_slice(target.as_os_str().as_bytes());
+        expected.push(b'\n');
+        assert_eq!(fs::read(record).expect("sudo args"), expected);
+        assert!(!temp.path().join("pwned").exists());
+    }
+
+    #[test]
+    fn privileged_permission_reports_sudo_denial_and_missing_program() {
+        let temp = TempDir::new().expect("temp dir");
+        let denied = write_script(&temp, "fake-sudo-denied", "exit 1");
+        let request = PermissionRequest {
+            panel: rcommander_tui::PanelId::Left,
+            target: temp.path().join("target"),
+            change: rcommander_tui::PermissionChange::Owner { uid: 12, gid: 34 },
+        };
+
+        let error = Launcher::new(Vec::new())
+            .with_sudo_program(&denied)
+            .run_privileged_permission(&request)
+            .expect_err("sudo denial is not success");
+        assert!(matches!(error, LaunchError::NonZeroExit { .. }));
+
+        let missing = temp.path().join("missing-sudo");
+        let error = Launcher::new(Vec::new())
+            .with_sudo_program(&missing)
+            .run_privileged_permission(&request)
+            .expect_err("missing sudo is reported");
+        assert!(matches!(error, LaunchError::Spawn { .. }));
     }
 
     #[test]

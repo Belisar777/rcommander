@@ -6,8 +6,9 @@
   **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE** a
   otestované (funkce 159–161 a 165–168). E8-T03 (169–171, 173) je nyní
   **DONE** po úspěšných povinných kontrolách na Ubuntu. E8-T04 a E8-T05 jsou
-  implementované a čekají na společné ověření; E8-T06 až E8-T08 zůstávají
-  `TODO`.
+  implementované a čekají na společné ověření. E8-T06 je implementovaný
+  v uživatelem schváleném minimálním rozsahu a čeká na stejnou kontrolu;
+  E8-T07 a E8-T08 zůstávají `TODO`.
   Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
   (`#[ignore]`).
@@ -19,15 +20,17 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný balík:** E8-T04 a E8-T05 — `cargo fmt`, `cargo check`,
-  Clippy a release build prošly. Workspace test selhal v jednom Git status
-  testu (492 prošlé, 1 selhalo); oba úkoly zůstávají `BLOCKED`.
-- **Další krok:** zopakovat povinné kontroly po commitu `b53a01c`, ověřit
-  Git status test a podle výsledku aktualizovat E8-T04 + E8-T05. E8-T06 až
-  E8-T08 zůstávají `TODO`.
+- **Rozpracovaný balík:** E8-T04 až E8-T06. Předchozí kontrola T04–T05
+  prošla fmt/check/Clippy/release, ale měla jeden neúspěšný Git status test
+  (492 prošlé, 1 selhalo) a proběhla před commitem `b53a01c`. Nová společná
+  kontrola po T06 zatím neběžela; všechny tři úkoly zůstávají `BLOCKED`.
+- **Další krok:** na Ubuntu provést jednou povinné kontroly z `AGENTS.md` §6
+  pro E8-T04 až E8-T06, včetně release build. Při chybě opravit příčinu,
+  zopakovat celý balík a zapsat výsledky. E8-T07/T08 nezačínat bez pokynu.
 - **Režim schvalování:** uživatel výslovně požádal o práci po dvou úkolech
-  se souhrnnou kontrolou. E8-T04 + E8-T05 tvoří první takový balík; další
-  balík nezačínat bez pokynu.
+  se souhrnnou kontrolou a následně určil, že se T06 má přidat do stejného
+  běhu. E8-T04 až E8-T06 proto tvoří jeden balík; další úkol nezačínat bez
+  pokynu.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
   se skutečným stavem kódu; 2026-12-28 byly aktualizovány po dokončení
   E8-T02 (`TASKS.md` etapa 8 `IN_PROGRESS` / E8-T02 `DONE`, `README.md`,
@@ -46,6 +49,11 @@
   workeru, stavový řádek, ochrana proti zastaralým výsledkům a fake Git testy.
   Check prošel; `reports_clean_and_changed_worktrees` v workspace běhu
   selhal. Log neobsahuje výsledek samostatného opakování.
+- **E8-T06:** přidáno zjištění root stavu, jednorázové potvrzení pro chmod/chown
+  po `PermissionDenied`, zákaz fallbacku v read-only/root/vzdáleném režimu a
+  spuštění sudo přes oddělené argumenty po uvolnění terminálu. Testy používají
+  falešné sudo; žádný privilegovaný příkaz se skutečně nespouštěl. Výsledek
+  čeká na společný Ubuntu běh T04–T06.
 - **Nástroje (historicky):** na žádost uživatele doplněny chybějící nástroje
   bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,

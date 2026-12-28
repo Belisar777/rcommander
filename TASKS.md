@@ -1507,7 +1507,8 @@ Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.m
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
 jsou **Neimplementovat**. E8-T01 až E8-T03 jsou hotové. E8-T04 a E8-T05
 jsou implementované a čekají na společné povinné ověření na Ubuntu;
-E8-T06 až E8-T08 jsou `TODO`.
+E8-T06 je implementovaný v omezeném rozsahu a čeká na společné ověření;
+E8-T07 a E8-T08 jsou `TODO`.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1673,21 +1674,25 @@ E8-T06 až E8-T08 jsou `TODO`.
 ### E8-T06 — Práce s root právy přes sudo/polkit
 
 - Funkce: 182, 183.
-- Cíl: umožnit práci s root právy jen při explicitním spuštění aplikace
-  a jednotlivé privilegované operace přes explicitní sudo/polkit postup;
-  nikdy tichou eskalaci.
+- Cíl: zjistit, zda aplikace už běží jako root, a nabídnout explicitní
+  jednorázové sudo pouze pro chmod/chown po odmítnutí lokálního backendu.
+  Rozsah je minimum schválené uživatelem; ostatní operace se neeskalují.
 - Závislosti: E2-T10, E7-T06.
 - Soubory: `crates/fs-local/src/...`, `crates/app/src/...`,
   `crates/tui/src/...`, `docs/security.md`.
 - Akceptace:
-  - aplikace zjistí, zda běží jako root, a v read-only/neoprávněném stavu
-    neeskaluje potichu;
-  - privilegovaná operace vyžádá explicitní potvrzení a použije sudo/polkit
-    jako program + argumenty bez shellu;
-  - odmítnutí nebo selhání eskalace nic nezmění a vrátí přesnou chybu;
-  - testy s falešnými sudo/pkexec skripty pokryjí úspěch, odmítnutí,
-    chybějící program a zákaz tiché eskalace.
-- Stav: **TODO**.
+  - aplikace zjistí, zda běží jako root; přímý backendový pokus předchází
+    nabídce sudo a nabídka vznikne jen při `PermissionDenied`;
+  - read-only, již root běžící aplikace a vzdálený backend sudo odmítnou;
+  - dialog ukáže přesný typ operace a cestu, zrušení nic nespustí;
+  - potvrzený chmod/chown spustí `sudo` jako program s oddělenými argumenty,
+    po uvolnění terminálu, bez shellu a bez změny cíle;
+  - falešné sudo testy ověří argumenty včetně non-UTF8 cesty, zamítnutí,
+    chybějící program a bezpečné předání metaznaků.
+- Stav: **BLOCKED** (2026-12-28) do společné kontroly T04–T06 na Ubuntu.
+  Implementováno je pouze uživatelem schválené minimum pro funkce 182–183;
+  neznamená to eskalaci kopírování, mazání ani dalších zápisů. Bez nové
+  závislosti; ADR-064.
 
 ### E8-T07 — Pracovní relace a obnovení poslední relace
 

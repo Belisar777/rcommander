@@ -2636,3 +2636,21 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `b53a01c` test `reports_clean_and_changed_worktrees` selhal v workspace
   běhu; po commitu je nutné společné kontroly z `AGENTS.md` §6 zopakovat.
 - **Závislosti:** Bez nových crate.
+
+## ADR-064 — Omezené jednorázové sudo pro chmod/chown (E8-T06)
+
+- **Stav:** Implementace připravena; `BLOCKED` do společných kontrol E8-T04
+  až E8-T06 na Ubuntu (2026-12-28).
+- **Rozsah:** Funkce 182–183 v uživatelem vybraném minimálním rozsahu.
+  Aplikace zjišťuje root stav a nabízí sudo pouze po `PermissionDenied` z
+  lokálního chmod/chown. Ostatní zápisy se neeskalují.
+- **Bezpečnost:** Přímý backendový pokus proběhne jako první. Uživatel
+  potvrzuje přesnou cestu a jednu operaci. Read-only, vzdálený backend a
+  proces běžící jako root fallback odmítnou. Po potvrzení TUI uvolní
+  terminál; `sudo` dostane pevný program a samostatné argumenty bez shellu.
+  Non-UTF8 cesty zůstávají raw `OsString` argumenty.
+- **Ověření v kódu:** testy pokrývají potvrzení/zrušení, read-only/root
+  odmítnutí, doslovné chmod/chown argumenty, non-UTF8 a metaznaky cesty,
+  nenulový exit a chybějící sudo. Testy používají falešné skripty; skutečné
+  sudo se nespouští. Kompletní validační běh T04–T06 zatím čeká na Ubuntu.
+- **Závislosti:** Bez nových crate.

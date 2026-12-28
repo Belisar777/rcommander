@@ -76,7 +76,8 @@ pub use app::{
     ConnectionRequest, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory,
     LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest, PanelConnection,
     PermissionChange, PermissionRequest, READ_ONLY_WARNING, RenameRequest, ShellKind, ShellOptions,
-    ShellRequest, TransferDisplay, TransferQueueItem, UndoOutcome, connection_label,
+    PrivilegeConfirmation, ShellRequest, TransferDisplay, TransferQueueItem, UndoOutcome,
+    connection_label, sudo_permission_arguments,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
 pub use archive_worker::{
@@ -170,6 +171,11 @@ pub trait FileLauncher {
         arguments: &[OsString],
         working_directory: Option<&std::path::Path>,
     ) -> Result<(), String>;
+    /// Runs one confirmed chmod or chown operation through sudo.
+    fn run_privileged_permission(&mut self, request: &PermissionRequest) -> Result<(), String> {
+        let arguments = app::sudo_permission_arguments(request);
+        self.run_command(OsStr::new("sudo"), &arguments, None)
+    }
     /// Runs an explicit `!` shell command through the configured shell
     /// (feature 165).
     fn run_shell_command(
@@ -309,6 +315,7 @@ fn event_loop(
         run_pending_delete(&mut app, &backends);
         run_pending_link(&mut app, &backends);
         run_pending_permission(&mut app, &backends);
+        run_pending_privileged_permission(&mut app, terminal, launcher)?;
         run_pending_open(&mut app, terminal, launcher)?;
         run_pending_command(&mut app, terminal, launcher)?;
         run_pending_shell(&mut app, terminal, launcher)?;
@@ -1414,7 +1421,67 @@ fn run_pending_permission<R: BackendRouter + ?Sized>(app: &mut App, router: &R) 
         }),
         PermissionChange::Owner { uid, gid } => backend.chown(&request.target, uid, gid),
     };
+    if let Err(error) = &result
+        && matches!(error, CoreError::Io { source, .. }
+            if source.kind() == std::io::ErrorKind::PermissionDenied)
+        && !app.running_as_root()
+        && app.offer_privileged_permission(request.clone(), &error.to_string())
+    {
+        return;
+    }
     app.finish_permission(&request, result);
+}
+
+/// Dispatches a confirmed, single chmod/chown request through sudo.
+fn dispatch_privileged_permission_request(
+    request: &PermissionRequest,
+    launcher: &mut dyn FileLauncher,
+) -> Result<(), String> {
+    launcher.run_privileged_permission(request)
+}
+
+/// Executes one sudo permission request after its exact-target confirmation.
+fn run_pending_privileged_permission(
+    app: &mut App,
+    terminal: &mut DefaultTerminal,
+    launcher: &mut dyn FileLauncher,
+) -> Result<(), TuiError> {
+    let Some(request) = app.take_privileged_permission_request() else {
+        return Ok(());
+    };
+
+    if app.is_read_only() {
+        app.finish_permission(&request, Err(CoreError::read_only("privileged permission change")));
+        return Ok(());
+    }
+    if app.running_as_root() {
+        app.finish_permission(
+            &request,
+            Err(CoreError::Refused {
+                reason: "sudo fallback is disabled because the application already runs as root"
+                    .to_owned(),
+            }),
+        );
+        return Ok(());
+    }
+    if app.panel_connection(request.panel).is_some() {
+        app.finish_permission(
+            &request,
+            Err(CoreError::Unsupported {
+                operation: "sudo escalation on remote backends".to_owned(),
+            }),
+        );
+        return Ok(());
+    }
+
+    let outcome = run_with_released_terminal(terminal, || {
+        dispatch_privileged_permission_request(&request, launcher)
+    })?;
+    let result = outcome.map_err(|reason| CoreError::Refused {
+        reason: format!("sudo permission operation failed: {reason}"),
+    });
+    app.finish_permission(&request, result);
+    Ok(())
 }
 
 /// Refuses a forged or stale editor/run request in read-only mode.

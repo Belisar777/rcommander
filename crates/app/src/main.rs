@@ -6,10 +6,10 @@
 //! file mutations arrive in the following tasks.
 
 use std::io::{IsTerminal, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-
-use std::path::PathBuf;
 
 use rcommander_config::{Config, ConfigSource, ConfigStore, Keymap};
 use rcommander_tui::{FavoriteDirectory, ShellOptions, Theme};
@@ -115,6 +115,7 @@ fn run_interactive(config: &Config) -> ExitCode {
         keymap: keymap.clone(),
         config: config.clone(),
         read_only: config.general.read_only,
+        running_as_root: process_running_as_root(),
     };
 
     let backend: Arc<dyn rcommander_core::FileBackend> =
@@ -127,6 +128,17 @@ fn run_interactive(config: &Config) -> ExitCode {
             tracing::error!(%error, "terminal user interface failed");
             eprintln!("rcommander: {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Reads the effective uid reported for this process by procfs.
+fn process_running_as_root() -> bool {
+    match std::fs::metadata("/proc/self") {
+        Ok(metadata) => metadata.uid() == 0,
+        Err(error) => {
+            tracing::warn!(%error, "effective uid could not be determined; sudo fallback stays guarded by explicit confirmation");
+            false
         }
     }
 }
