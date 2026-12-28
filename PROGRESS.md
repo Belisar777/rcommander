@@ -751,4 +751,7 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   dokumentace, plné workspace
   testy a release build prošly. Sedm live testů pro externí izolované služby
   zůstalo ignorovaných.
-- **Další konkrétní krok:** dokončit E9-T01; potom se zastavit před E9-T02.
+- **Další konkrétní krok:** spustit `docs/final-linux-check.md` na Ubuntu,
+  uložit úplný výstup do `log-cargo.txt` a podle výsledku uzavřít nebo opravit
+  E9-T05. Etapy 0–9 pokrývají celý plán ve `SPEC.md`; další etapa není
+  definována.
