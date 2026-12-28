@@ -26,6 +26,24 @@ odmítne s názvem obsazené akce.
 | `Alt+Shift+L` | integrovaný příkazový řádek na spodním řádku |
 | `Ctrl+P` | příkazová paleta |
 
+### Externí shell a terminál
+
+| Výchozí klávesa | Akce |
+|---|---|
+| `Alt+Shift+H` | otevřít výchozí interaktivní shell |
+| `Alt+Shift+B` | otevřít Bash |
+| `Alt+Shift+Z` | otevřít Zsh |
+| `Alt+T` | otevřít nový terminál v adresáři aktivního panelu |
+
+Vazby lze změnit v `[keybindings]`; všechny akce jsou také v příkazové
+paletě. Příkazy se nastavují v `[external]` jako pole programu a literálních
+argumentů. Výchozí shell bere program z `[external].shell`, jinak `$SHELL`,
+a při jeho absenci použije `/bin/sh`. Cesta se předává jako pracovní adresář
+procesu; u terminálu lze `{path}` vložit nejvýše jednou do argumentu.
+Neprobíhá shellová interpolace. Před spuštěním se TUI uvolní a po návratu
+obnoví; chybu spuštění nebo nenulový exit zobrazí jako oznámení. Read-only
+režim tyto akce odmítá, protože externí procesy nejsou aplikací omezené.
+
 ### Integrovaný příkazový řádek (`Alt+Shift+L`)
 
 Příkaz se zadává na spodním stavovém řádku aktivního lokálního panelu;

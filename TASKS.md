@@ -1505,8 +1505,9 @@ Funkční rozsah: 047, 125–126, 184–190, 197–198 (`SPEC.md` §3.2, §3.6,
 
 Funkční rozsah: 159–161, 165–171, 173–177, 182–183, 195–196 (`SPEC.md`
 §3.8, §3.9, §3.10 a §8). Funkce 178 (Git diff), 179 (Git commit/push/pull)
-jsou **Neimplementovat**. E8-T01 a E8-T02 jsou hotové; E8-T03 až E8-T08
-zůstávají `TODO` a další úkol se nezačíná bez výslovného pokynu uživatele.
+jsou **Neimplementovat**. E8-T01 a E8-T02 jsou hotové. E8-T03 má
+implementaci v commitu `9c331e4`, ale čeká na běh akceptačních testů na
+Ubuntu; E8-T04 až E8-T08 zůstávají `TODO`.
 
 ### E8-T01 — Vlastní akce, kontextové nabídky a asociace souborů
 
@@ -1606,7 +1607,17 @@ zůstávají `TODO` a další úkol se nezačíná bez výslovného pokynu uživ
   - terminál se při spuštění uvolní a po návratu obnoví i při chybě;
   - chybějící program nebo chybný exit kód se zobrazí jako oznámení;
   - testy s falešnými skripty a pty ověří argumenty a obnovení terminálu.
-- Stav: **TODO**.
+- Stav: **BLOCKED** (2026-12-28). Implementace už existuje v commitu
+  `9c331e4`: `Launcher` vybírá nakonfigurovaný shell, `$SHELL` nebo `/bin/sh`,
+  samostatně spouští Bash/Zsh a terminál jako program + argumenty, pracovní
+  adresář předává přes `current_dir` a `{path}` nahrazuje v nejvýše jednom
+  argumentu. TUI uvolní a obnoví terminál a loguje úspěch/chybu/odmítnutí;
+  akce jsou konfigurovatelné v keymapě a paletě. Existují falešné programové
+  testy i PTY test obnovení terminálu. Testy zde nebylo možné spustit, protože
+  Windows prostředí nemá Rust toolchain a workspace používá Unix API.
+  Na Ubuntu spustit povinné kontroly z `AGENTS.md` §6; po jejich úspěchu
+  změnit stav na `DONE` a zaznamenat přesné výsledky. Zatím žádná nová
+  závislost.
 
 ### E8-T04 — Spouštění skriptů a předání výběru
 

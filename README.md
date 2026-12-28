@@ -143,12 +143,14 @@ spouští jako program + argumenty bez shellu; explicitní shell je jen
 vědomý příkaz začínající `!`. V read-only režimu se příkazy odmítnou
 s varováním `READ-ONLY · external shells unrestricted`, běh řídí
 event loop s uvolněním/obnovením terminálu a logem `CommandLine`/`Shell`
-(ADR-060). E8-T03 až E8-T08 zatím nejsou implementované a nezačínají bez
-dalšího pokynu uživatele.
+(ADR-060). E8-T03 přidává nakonfigurované akce pro výchozí shell, Bash, Zsh
+a terminál v adresáři aktivního panelu (ADR-061); implementace čeká na
+ověření povinných testů na Ubuntu. E8-T04 až E8-T08 zůstávají nedokončené.
 
 Co zatím **není** implementované: zbývající úkoly Linux integrace (etapa 8
-— shell, skripty, Git status, sudo/polkit a relace;
-funkce 178/179 jsou zakázané), stabilizace (etapa 9), ukládání změn
+— skripty, Git status, sudo/polkit a relace; E8-T03 shell/terminál čeká na
+ověření povinných testů na Ubuntu; funkce 178/179 jsou zakázané), stabilizace
+(etapa 9), ukládání změn
 z konfiguračního dialogu a uložených filtrů do souboru. Dále
 nejsou dokončeny E2-T11 (kopírování do
 schránky: chybí OSC 52 a testy, používá se `wl-copy`/`xclip` a chyba se tiše

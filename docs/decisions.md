@@ -2553,7 +2553,8 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
     `OperationKind::Shell` (`Succeeded`/`Failed`/`Refused`) bez obsahu
     souborů.
   - Bez nové závislosti; `SPEC.md` beze změny, funkce 178/179 zůstávají
-    neimplementované, E8-T03 se nezačíná.
+    neimplementované. E8-T03 nebylo součástí tohoto rozhodnutí; jeho
+    implementaci a ověření řeší samostatně ADR-061.
 - **Důsledky:** Normální příkaz nemůže nechtěně projít shellem a ztratit
   hranice argumentů; shell je vždy viditelná explicitní volba s vlastním
   označením a logem. Historie příkazů neovlivňuje navigační historii
@@ -2573,3 +2574,22 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace` (1017 testů, 0 selhalo, 7 ignorovaných)
   a `cargo build --release`.
+
+## ADR-061 — Interaktivní shell a terminál v adresáři (E8-T03)
+
+- **Stav:** Implementace existuje v commitu `9c331e4`; akceptační ověření
+  této relace čeká na Ubuntu.
+- **Rozsah:** Funkce 169, 170, 171 a 173. Výchozí shell se bere z
+  `[external].shell`, jinak z `$SHELL`, s fallbackem na `/bin/sh`. Bash,
+  Zsh a terminál jsou konfigurované jako program + argumenty.
+- **Bezpečnost:** Program se spouští přímo přes `std::process::Command`.
+  Aktivní cesta se nastaví jako pracovní adresář; `{path}` terminálu se
+  nahradí v nejvýše jednom argumentu. TUI se před spuštěním uvolní a po
+  návratu znovu inicializuje. Read-only režim akci odmítne a výsledek se
+  zapíše do typovaného logu.
+- **Ověření v kódu:** `crates/app/src/launch.rs` obsahuje testy falešných
+  programů pro výběr shellu, argumenty, pracovní adresář, chyby i nenulový
+  exit. `crates/tui/src/lib.rs` obsahuje PTY test obnovení terminálu po
+  úspěchu a chybě. Tyto testy nebyly v této relaci spuštěny; E8-T03 proto
+  zůstává `BLOCKED` do povinných kontrol na Ubuntu.
+- **Závislosti:** Bez nových crate.

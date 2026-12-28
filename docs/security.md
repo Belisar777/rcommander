@@ -436,6 +436,19 @@ proti skutečnému serveru, ale etapa 6 je včetně uživatelského napojení
 
 ## Log operací, read-only režim a externí shell
 
+### Interaktivní shell a terminál (funkce 169–171, 173)
+
+- Výchozí shell, Bash, Zsh a terminál se spouštějí přes
+  `std::process::Command` jako program + literální argumenty, bez implicitního
+  shellu. Cesta aktivního lokálního panelu se předává jako `current_dir`; u
+  nakonfigurovaného terminálu lze `{path}` nahradit v nejvýše jednom argumentu.
+- Před spuštěním se obnoví normální režim terminálu TUI. Po návratu, chybě
+  spuštění i nenulovém exit kódu event loop znovu inicializuje TUI; chybu
+  zobrazí jako oznámení. Konfigurace určuje programy v `[external]` a klávesy
+  v `[keybindings]`.
+- Read-only režim akce odmítne a zapíše `Refused`. Externí shell spuštěný
+  mimo aplikaci ani jeho potomky aplikace nesandboxuje.
+
 - **Log operací (197):** `rcommander_core::oplog` vede typované záznamy
   `OperationLogEntry` (druh operace, stav, přesné cesty a detail) a
   `OperationLog` s omezenou kapacitou; emitované záznamy jdou přes

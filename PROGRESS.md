@@ -3,9 +3,10 @@
 ## 1. Aktuální etapa a úkol
 
 - **Etapa:** 8 — Linux integrace (dle `SPEC.md` kapitoly 8) —
-  **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE**
-  a otestované (funkce 159–161 a 165–168). E8-T03 až E8-T08 zůstávají
-  `TODO` a další úkol se nezačíná bez dalšího výslovného pokynu.
+  **IN_PROGRESS** (2026-12-28). E8-T01 a E8-T02 jsou **DONE** a
+  otestované (funkce 159–161 a 165–168). Implementace E8-T03 (169–171,
+  173) už existuje v commitu `9c331e4`, ale čeká na povinné ověření na Ubuntu;
+  E8-T04 až E8-T08 zůstávají `TODO`.
   Etapa 7 a etapa 6 jsou **DONE**; volitelné live SFTP/SMB/keyring testy
   v tomto prostředí neběžely kvůli chybějícím serverům/klíčence
   (`#[ignore]`).
@@ -16,18 +17,22 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný úkol:** žádný.
-- **Další úkoly:** E8-T03 — Přepnutí do shellu a terminál v adresáři
-  (funkce 169, 170, 171, 173) až po dalším výslovném schválení uživatele;
-  E8-T04 až E8-T08 jsou `TODO`.
-- **Režim schvalování:** uživatel schválil E8-T01 a poté pokynem „Komitni
-  a pokračuj“ E8-T02. E8-T02 je uzavřený; E8-T03 se nezačíná automaticky.
+- **Rozpracovaný úkol:** E8-T03 — audit implementace existující v commitu
+  `9c331e4` a srovnání dokumentace; implementace čeká na Ubuntu ověření.
+- **Další krok:** spustit povinné kontroly pro E8-T03 na Ubuntu; po úspěchu
+  zaznamenat přesné výsledky a označit úkol `DONE`. E8-T04 až E8-T08 zůstávají
+  `TODO`.
+- **Režim schvalování:** uživatel výslovně schválil práci na E8-T03.
+  Další úkoly etapy 8 se bez výslovného pokynu nezačínají.
 - **Stav dokumentace:** `TASKS.md` a `PROGRESS.md` byly průběžně srovnávány
   se skutečným stavem kódu; 2026-12-28 byly aktualizovány po dokončení
   E8-T02 (`TASKS.md` etapa 8 `IN_PROGRESS` / E8-T02 `DONE`, `README.md`,
   `docs/architecture.md`, `docs/keybindings.md`, `docs/security.md`,
   `docs/decisions.md` ADR-060). `SPEC.md` zůstává jediný zdroj pravdy
   a rozsah je celý produkt bez zužování.
+- **Audit E8-T03:** implementace shellu/Bash/Zsh/terminálu, keymapy,
+  obnovení TUI a testy falešných programů/PTy jsou už v `9c331e4`.
+  Dokumentace byla srovnána; akceptační testy v této relaci spuštěny nebyly.
 - **Nástroje:** na žádost uživatele doplněny chybějící nástroje bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
@@ -513,8 +518,8 @@
   doplnění (non-UTF8, chybová cesta), neplatný příkaz, falešné programy,
   explicitní shell, read-only logování a vykreslení; celkem 1017 testů
   (7 ignorovaných). Žádná nová závislost; ADR-060.
-- **E8-T03 až E8-T08** — `TODO`, nezačato. E8-T03 (shell a terminál
-  v adresáři; 169, 170, 171, 173) až po dalším výslovném pokynu uživatele.
+- **E8-T03** — implementace existuje; `BLOCKED` do Ubuntu ověření.
+  E8-T04 až E8-T08 zůstávají `TODO`.
 
 ### Etapa 9 — Stabilizace (TODO)
 
@@ -522,9 +527,9 @@
 
 ## 3. Rozpracováno
 
-- Žádný úkol není rozpracovaný. Etapa 8 je **IN_PROGRESS**: E8-T01
-  (funkce 159–161) a E8-T02 (funkce 165–168) jsou hotové a otestované;
-  E8-T03 až E8-T08 jsou `TODO` a čekají na výslovné schválení uživatele.
+- E8-T03 má implementaci v `9c331e4`; dokumentaci jsme srovnali. Úkol je
+  `BLOCKED` do spuštění povinných testů na Ubuntu. E8-T04 až E8-T08 jsou
+  `TODO`.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -532,6 +537,10 @@
   neimplementovala. Do repozitáře není začleněna.
 
 ## 4. Výsledky posledních testů
+
+- E8-T03: povinné příkazy nebyly spuštěny. `rustc`/`cargo` nejsou na tomto
+  Windows prostředí dostupné a workspace používá Unix API; ověření čeká na
+  Ubuntu.
 
 Prostředí: Linux, `rustc 1.93.1`, `cargo 1.93.1` (build ze zdrojového tarballu,
 bez `rustup`). Datum: 2026-12-28, po dokončení E8-T02.
@@ -607,8 +616,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   a E7-T07 (akceptační scénáře, dokumentace a regrese) jsou hotové
   a otestované.
 - **Etapa 8 — IN_PROGRESS:** E8-T01 (`159–161`) a E8-T02 (`165–168`) jsou
-  **DONE** a otestované; E8-T03 až E8-T08 jsou `TODO` a nezačínají se bez
-  dalšího pokynu. Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
+  **DONE** a otestované; implementace E8-T03 (`169–171`, `173`) je hotová,
+  ale stav je `BLOCKED` do ověření na Ubuntu. E8-T04 až E8-T08 jsou `TODO`.
+  Funkce 178 (Git diff) a 179 (Git commit/push/pull) jsou
   zakázané a nejsou implementované. Žádný známý bloker E8-T01/E8-T02.
 - **Etapa 9:** `TODO` — neimplementováno; žádné falešné `DONE`.
 - **Externí nástroje v prostředí:** dostupné jsou `zip`, `unzip`, `tar`,
@@ -736,6 +746,9 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
 - E8-T02 je **DONE** (funkce 165–168): integrovaný příkazový řádek,
   historie a doplňování jsou implementované a otestované; povinné kontroly
   včetně release buildu prošly, dokumentace je aktualizovaná (ADR-060).
-- **Další krok:** E8-T03 — Přepnutí do shellu a terminál v adresáři
-  (funkce 169, 170, 171, 173) až po dalším výslovném pokynu uživatele.
-  E8-T03 se nezačíná automaticky; E8-T04 až E8-T08 zůstávají `TODO`.
+- E8-T03 implementace je v `9c331e4`; dokumentace je aktualizovaná
+  (ADR-061). **Další konkrétní krok:** na Ubuntu spustit `cargo fmt --all
+  -- --check`, `cargo check --workspace --all-targets`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo test --workspace` a
+  `cargo build --release`. Při úspěchu zapsat výsledky a změnit E8-T03 na
+  `DONE`; jinak opravit příčinu a testy znovu spustit.
