@@ -1,0 +1,1215 @@
+Cargo kontrola - po 28. prosinec 2026, 16:07:29 CET
+=== cargo fmt ===
+=== cargo check ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
+=== cargo clippy ===
+    Checking rcommander-config v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/config)
+    Checking rcommander-fs-remote v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/fs-remote)
+    Checking rcommander-tui v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/tui)
+    Checking rcommander-app v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.11s
+=== cargo test ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src/main.rs (target/debug/deps/rcommander-caee7b0fcfa48596)
+
+running 37 tests
+test cli::tests::no_arguments_runs_the_application ... ok
+test cli::tests::first_item_is_the_program_name ... ok
+test cli::tests::non_utf8_argument_is_rejected_without_panicking ... ok
+test cli::tests::help_flags_are_recognized ... ok
+test cli::tests::version_text_contains_the_crate_version ... ok
+test cli::tests::version_flags_are_recognized ... ok
+test cli::tests::unknown_argument_is_rejected ... ok
+test cli::tests::extra_arguments_are_rejected_instead_of_ignored ... ok
+test launch::tests::command_line_program_runtime_validation_rejects_bad_inputs ... ok
+test launch::tests::command_line_program_rejects_too_many_arguments_before_spawning ... ok
+test launch::tests::custom_action_runtime_validation_rejects_bad_program_arguments_and_placeholders ... ok
+test launch::tests::dangerous_paths_are_refused_before_spawning ... ok
+test launch::tests::default_shell_falls_back_to_shell_environment_then_bin_sh ... ok
+test launch::tests::command_line_program_passes_exact_bytes_and_working_directory_without_a_shell ... ok
+test launch::tests::custom_action_runs_program_and_arguments_without_a_shell ... ok
+test launch::tests::gio_refuses_executable_files_without_running_them ... ok
+test launch::tests::custom_action_keeps_non_utf8_paths_intact ... ok
+test launch::tests::custom_action_without_placeholder_passes_configured_arguments_only ... ok
+test launch::tests::editor_keeps_non_utf8_paths_intact ... ok
+test launch::tests::command_line_program_reports_missing_program_and_nonzero_exit ... ok
+test launch::tests::editor_requires_exactly_one_placeholder ... ok
+test launch::tests::editor_missing_program_reports_an_error_instead_of_panicking ... ok
+test launch::tests::default_shell_uses_configured_command_arguments_and_exact_working_directory ... ok
+test launch::tests::gio_nonzero_exit_is_reported_as_an_error ... ok
+test launch::tests::editor_nonzero_exit_is_reported ... ok
+test launch::tests::run_requires_an_executable_and_passes_no_shell ... ok
+test launch::tests::run_reports_a_nonzero_exit ... ok
+test launch::tests::editor_substitutes_the_placeholder_once_with_exact_path ... ok
+test launch::tests::custom_action_reports_missing_program_unknown_id_and_nonzero_exit ... ok
+test launch::tests::launcher_loads_shell_and_terminal_commands_from_validated_config ... ok
+test launch::tests::gio_open_passes_program_and_arguments_without_a_shell ... ok
+test launch::tests::launcher_loads_custom_actions_from_validated_config ... ok
+test launch::tests::explicit_shell_command_validates_script_and_reports_nonzero_exit ... ok
+test launch::tests::shell_launch_reports_missing_program_nonzero_exit_and_invalid_inputs ... ok
+test launch::tests::explicit_shell_command_invokes_sh_dash_c_with_the_script_as_one_raw_argument ... ok
+test launch::tests::explicit_bash_and_zsh_use_configured_commands_and_working_directory ... ok
+test launch::tests::terminal_runs_in_directory_and_substitutes_path_as_one_literal_argument ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/cli.rs (target/debug/deps/cli-44920e3b7621ec4b)
+
+running 4 tests
+test unknown_flag_fails_with_usage_exit_code ... ok
+test help_flag_prints_usage ... ok
+test version_flag_prints_name_and_version ... ok
+test bare_invocation_reports_the_skeleton_honestly ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/config_diagnostics.rs (target/debug/deps/config_diagnostics-f91c954628a8a1e0)
+
+running 4 tests
+test missing_configuration_falls_back_to_defaults ... ok
+test invalid_configuration_is_reported_without_failing ... ok
+test valid_configuration_is_loaded ... ok
+test connection_profiles_are_loaded_without_secrets ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_archive-d26b2905095124ac)
+
+running 17 tests
+test create::tests::creation_options_debug_redacts_password ... ok
+test walk::tests::symlink_validation_rejects_escape_and_allows_internal_targets ... ok
+test walk::tests::unix_modes_are_parsed_from_attribute_strings ... ok
+test create::tests::failing_seven_z_program_preserves_existing_archive_and_cleans_temp ... ok
+test extract::tests::successful_external_extractor_streams_and_commits_atomically ... ok
+test integrity::tests::failing_external_tool_is_not_success_and_password_is_redacted ... ok
+test walk::tests::seven_z_listing_rejects_absolute_paths ... ok
+test integrity::tests::missing_external_tool_is_typed_error ... ok
+test extract::tests::missing_external_extractor_is_a_typed_error_and_leaves_no_temp_file ... ok
+test walk::tests::path_normalization_rejects_traversal_and_absolute_paths ... ok
+test create::tests::missing_seven_z_program_is_a_typed_error_and_leaves_no_temp_data ... ok
+test walk::tests::missing_external_programs_return_clear_errors ... ok
+test integrity::tests::wrong_password_from_external_tool_is_typed ... ok
+test extract::tests::failing_external_extractor_leaves_no_partial_file ... ok
+test walk::tests::availability_checks_use_valid_arguments_and_report_missing_programs ... ok
+test extract::tests::external_password_failures_are_typed_and_redacted ... ok
+test walk::tests::external_password_failures_are_typed_and_redacted ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/add_archives.rs (target/debug/deps/add_archives-1408eee111e455a7)
+
+running 5 tests
+test unsupported_formats_and_invalid_archives_are_rejected ... ok
+test name_collision_requires_replace_option_and_directory_merges ... ok
+test failure_during_repack_preserves_original_archive_and_cleans_temp ... ok
+test add_symlink_options_and_existing_symlinks_are_preserved ... ok
+test adds_file_and_directory_preserving_existing_entries ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/create_archives.rs (target/debug/deps/create_archives-8c87ce489f9e6cb3)
+
+running 8 tests
+test rejects_invalid_creation_options_and_formats ... ok
+test rejects_unsafe_symlink_when_preserving ... ok
+test existing_target_is_not_overwritten_without_permission ... ok
+test write_failure_preserves_existing_archive_and_cleans_temp ... ok
+test skips_symlinks_when_not_preserved_and_does_not_follow_them ... ok
+test empty_source_and_empty_directories_are_preserved ... ok
+test creates_and_reads_all_formats_round_trip ... ok
+test creates_password_protected_zip_and_seven_z ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/extract_archives.rs (target/debug/deps/extract_archives-1b4e96bc789b2ff0)
+
+running 14 tests
+test read_only_mode_refuses_extraction_without_writing ... ok
+test read_only_target_directory_reports_exact_path ... ok
+test failed_extraction_keeps_existing_target_and_leaves_no_partial_file ... ok
+test existing_target_requires_overwrite_and_is_kept_on_failure ... ok
+test refuses_symlinked_parent_directories_in_target ... ok
+test extracts_deep_paths_and_empty_directories ... ok
+test hidden_files_follow_include_hidden ... ok
+test zip_helpers_delegate_to_safe_extraction ... ok
+test extracts_empty_archives_and_creates_target_directory ... ok
+test rejects_unsafe_archives_before_writing ... ok
+test extracts_sample_archives_in_all_formats ... ok
+test enforces_extraction_limits_before_writing ... ok
+test extracts_selected_entries_only ... ok
+test symlinks_are_skipped_unless_preserved ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/integrity_passwords.rs (target/debug/deps/integrity_passwords-7fd8a721a510a4f9)
+
+running 4 tests
+test integrity_enforces_limits_and_reports_missing_file ... ok
+test integrity_accepts_valid_archives_and_rejects_corruption ... ok
+test encrypted_zip_and_7z_require_correct_password ... ok
+test encrypted_archive_can_be_repacked_with_password ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+     Running tests/read_archives.rs (target/debug/deps/read_archives-0362f90e918258e5)
+
+running 8 tests
+test detects_formats_by_magic_bytes_regardless_of_extension ... ok
+test detects_empty_archives_by_magic_bytes ... ok
+test rejects_absolute_paths ... ok
+test rejects_traversal_entries_in_all_formats ... ok
+test rejects_escaping_symlinks_in_all_formats ... ok
+test walks_empty_archives_without_false_root ... ok
+test enforces_limits_before_visiting_entries ... ok
+test walks_sample_archives_deterministically ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_config-94e70f92767052f3)
+
+running 88 tests
+test keymap::tests::binding_the_same_action_again_is_a_no_op ... ok
+test keymap::tests::action_display_is_human_readable ... ok
+test keymap::tests::alias_conflict_is_detected ... ok
+test keymap::tests::control_character_key_is_rejected ... ok
+test keymap::tests::aliases_resolve_to_the_bound_action ... ok
+test keymap::tests::conflicting_binding_names_the_existing_action ... ok
+test keymap::tests::aliases_only_apply_to_plain_control ... ok
+test keymap::tests::empty_chord_is_rejected ... ok
+test keymap::tests::binding_through_text_rejects_invalid_chords ... ok
+test keymap::tests::default_profile_rejects_function_keys ... ok
+test keymap::tests::display_round_trips ... ok
+test keymap::tests::default_keymap_contains_the_mandatory_bindings ... ok
+test keymap::tests::function_keys_above_ten_are_allowed_in_default_profile ... ok
+test keymap::tests::mc_profile_accepts_function_keys ... ok
+test keymap::tests::named_keys_are_parsed ... ok
+test keymap::tests::missing_key_is_rejected ... ok
+test keymap::tests::out_of_range_function_key_is_rejected ... ok
+test keymap::tests::parses_control_character_chord ... ok
+test keymap::tests::parsing_is_case_insensitive ... ok
+test keymap::tests::plus_key_is_rejected_with_explanation ... ok
+test keymap::tests::rebinding_an_action_replaces_its_previous_chord ... ok
+test keymap::tests::repeated_modifier_is_rejected ... ok
+test keymap::tests::shift_is_part_of_the_chord_identity ... ok
+test keymap::tests::terminal_aliases_become_named_keys ... ok
+test keymap::tests::two_keys_are_rejected ... ok
+test keymap::tests::unbound_chord_has_no_action ... ok
+test keymap::tests::unknown_key_name_is_rejected ... ok
+test keymap::tests::whitespace_around_separator_is_ignored ... ok
+test load::tests::absolute_xdg_config_home_wins ... ok
+test load::tests::empty_xdg_config_home_is_ignored ... ok
+test load::tests::home_is_used_without_xdg_config_home ... ok
+test load::tests::missing_environment_yields_no_path ... ok
+test load::tests::non_utf8_xdg_path_is_preserved ... ok
+test load::tests::relative_xdg_config_home_is_ignored ... ok
+test load::tests::relative_xdg_without_home_yields_no_path ... ok
+test model::tests::columns_without_name_are_rejected ... ok
+test model::tests::concurrency_above_limit_is_rejected ... ok
+test model::tests::conflicting_key_chord_is_rejected ... ok
+test model::tests::configured_chords_must_not_collide_with_each_other ... ok
+test model::tests::control_character_in_key_chord_is_rejected ... ok
+test model::tests::default_profile_rejects_function_key_binding ... ok
+test model::tests::delete_conflict_is_reported_with_its_field ... ok
+test model::tests::duplicate_columns_are_rejected ... ok
+test model::tests::editor_without_path_placeholder_is_rejected ... ok
+test model::tests::empty_columns_are_rejected ... ok
+test model::tests::editor_with_nul_character_is_rejected ... ok
+test model::tests::editor_must_not_be_only_the_placeholder ... ok
+test model::tests::empty_editor_is_rejected ... ok
+test model::tests::concurrency_bounds_are_accepted ... ok
+test model::tests::invalid_profile_is_rejected ... ok
+test model::tests::favorites_reject_empty_names_and_relative_paths ... ok
+test model::tests::custom_actions_menus_and_associations_parse_and_validate ... ok
+test model::tests::configured_chords_override_the_defaults ... ok
+test model::tests::context_menu_validation_requires_known_actions_and_unique_bindings ... ok
+test model::tests::favorites_reject_control_characters_and_nul_paths ... ok
+test model::tests::association_validation_rejects_bad_extensions_actions_and_duplicates ... ok
+test model::tests::defaults_are_safe ... ok
+test model::tests::custom_action_validation_rejects_invalid_definitions ... ok
+test model::tests::empty_document_yields_defaults ... ok
+test model::tests::external_shell_commands_are_validated ... ok
+test model::tests::full_document_is_parsed ... ok
+test model::tests::invalid_profile_names_hosts_and_credentials_report_their_fields ... ok
+test model::tests::invalid_layout_is_rejected ... ok
+test model::tests::invalid_sort_key_lists_accepted_values ... ok
+test model::tests::favorites_reject_duplicate_names_and_empty_paths ... ok
+test model::tests::negative_concurrency_is_rejected ... ok
+test model::tests::move_conflict_is_reported_with_its_field ... ok
+test model::tests::quick_filter_conflict_is_reported_with_its_field ... ok
+test model::tests::default_chords_can_be_restated_in_configuration ... ok
+test model::tests::ftp_profile_validation_rejects_tls_fields_and_bad_paths ... ok
+test model::tests::missing_keys_fall_back_to_defaults ... ok
+test model::tests::empty_key_chord_is_rejected ... ok
+test model::tests::unknown_key_is_rejected ... ok
+test model::tests::unknown_key_name_in_chord_is_rejected ... ok
+test model::tests::unknown_section_is_rejected ... ok
+test model::tests::zero_concurrency_is_rejected ... ok
+test model::tests::sort_keys_cycle_through_all_four ... ok
+test model::tests::mc_profile_accepts_function_key_binding ... ok
+test model::tests::connection_profiles_parse_for_every_protocol_and_roundtrip ... ok
+test model::tests::sensitive_keys_in_profiles_are_rejected_with_their_field_name ... ok
+test model::tests::unknown_column_is_rejected ... ok
+test model::tests::saved_filters_reject_empty_duplicate_and_control_values ... ok
+test model::tests::toggle_hidden_conflict_is_reported_with_its_field ... ok
+test model::tests::link_conflicts_are_reported_with_their_fields ... ok
+test model::tests::sftp_profile_validation_requires_auth_and_absolute_paths ... ok
+test model::tests::smb_profile_validation_names_share_domain_and_protocol_fields ... ok
+test model::tests::serialization_roundtrip_preserves_values ... ok
+test model::tests::search_section_parses_saved_filters_and_tools ... ok
+
+test result: ok. 88 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/example_config.rs (target/debug/deps/example_config-a8a8e4d24a70fb67)
+
+running 3 tests
+test example_config_exists ... ok
+test example_config_never_uses_function_keys ... ok
+test example_config_parses_and_validates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/load_config.rs (target/debug/deps/load_config-3339160c2b4744f0)
+
+running 17 tests
+test display_of_reload_outcomes_is_human_readable ... ok
+test config_store_path_is_reported ... ok
+test invalid_toml_names_the_path ... ok
+test loading_a_profile_with_a_password_fails_and_names_the_field ... ok
+test non_utf8_content_is_reported_as_read_error ... ok
+test missing_file_yields_defaults_without_error ... ok
+test failed_reload_keeps_the_active_configuration ... ok
+test deleted_file_keeps_the_active_configuration ... ok
+test unreadable_path_is_reported_as_read_error ... ok
+test semantically_invalid_value_names_the_field ... ok
+test file_created_after_startup_is_picked_up ... ok
+test read_error_during_reload_keeps_the_active_configuration ... ok
+test saving_an_invalid_profile_keeps_the_previous_file_unchanged ... ok
+test valid_file_is_loaded ... ok
+test reload_applies_changed_values ... ok
+test reload_without_changes_reports_unchanged ... ok
+test saving_connection_profiles_writes_no_secrets_and_roundtrips ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_core-ce79cb04cc26c79b)
+
+running 41 tests
+test backend::tests::default_capabilities_are_all_false ... ok
+test backend::tests::empty_and_reserved_names_are_refused ... ok
+test backend::tests::display_name_is_lossy_but_path_is_exact ... ok
+test backend::tests::executable_requires_a_regular_file_and_an_execute_bit ... ok
+test backend::tests::non_utf8_entry_name_is_valid ... ok
+test backend::tests::separators_and_nul_are_refused ... ok
+test backend::tests::valid_entry_names_pass_unchanged ... ok
+test error::tests::config_error_is_typed ... ok
+test error::tests::dangling_symlink_error_names_the_target ... ok
+test error::tests::io_error_reports_path_and_cause ... ok
+test error::tests::read_only_error_names_the_refused_operation ... ok
+test error::tests::refused_error_explains_the_reason ... ok
+test error::tests::remote_errors_are_typed_and_name_the_server ... ok
+test error::tests::unsupported_error_names_the_operation ... ok
+test journal::tests::test_batch_rename_record_is_kept_until_cleared ... ok
+test journal::tests::test_journal_can_undo_after_clear ... ok
+test journal::tests::test_journal_creation ... ok
+test journal::tests::test_journal_record_and_undo ... ok
+test journal::tests::test_single_operation_replaces_previous_batch ... ok
+test operation::tests::copy_failure_never_removes_the_source ... ok
+test operation::tests::cross_device_move_copies_verifies_then_removes ... ok
+test operation::tests::empty_target_list_succeeds_with_zero_removed ... ok
+test operation::tests::first_error_stops_without_removing_later_targets ... ok
+test operation::tests::removal_error_is_reported_after_a_verified_copy ... ok
+test operation::tests::removal_runs_in_order_and_reports_the_count ... ok
+test operation::tests::rename_error_stops_before_copy ... ok
+test operation::tests::rename_success_never_copies_or_removes ... ok
+test operation::tests::verification_failure_never_removes_the_source ... ok
+test oplog::tests::entries_sanitize_detail_and_log_retains_a_bounded_window ... ok
+test oplog::tests::sanitizer_preserves_safe_detail_and_redacts_private_keys ... ok
+test oplog::tests::emitted_log_contains_typed_fields_and_never_a_secret_or_content ... ok
+test oplog::tests::sanitizer_redacts_passwords_tokens_and_url_credentials ... ok
+test queue::tests::typed_transitions_accept_the_documented_paths_and_reject_invalid_ones ... ok
+test readonly::tests::inner_handle_returns_the_wrapped_backend ... ok
+test readonly::tests::reads_delegate_and_every_write_is_refused ... ok
+test queue::tests::a_blocked_job_observes_cancellation_immediately_after_cancel_returns ... ok
+test queue::tests::error_state_is_typed_and_does_not_stop_later_jobs ... ok
+test queue::tests::jobs_run_in_submission_order_and_deliver_results_by_channel ... ok
+test queue::tests::queued_and_running_operations_can_be_cancelled ... ok
+test queue::tests::pause_blocks_at_checkpoint_and_resume_completes_the_job ... ok
+test queue::tests::bounded_concurrency_starts_only_the_configured_number_of_jobs ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/fixtures.rs (target/debug/deps/fixtures-d3d96a4587897bc2)
+
+running 4 tests
+test fixture_directory_exists ... ok
+test missing_fixture_reports_not_found ... ok
+test sample_fixture_has_expected_content ... ok
+test fixture_can_be_copied_into_a_temporary_directory ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_fs_local-4deedd420763390c)
+
+running 87 tests
+test backend::tests::capabilities_are_honest ... ok
+test backend::tests::broken_symlink_stays_visible_without_a_target_type ... ok
+test backend::tests::chmod_and_chown_accept_non_utf8_names ... ok
+test backend::tests::chmod_accepts_zero_and_refuses_modes_above_7777 ... ok
+test backend::tests::chmod_changes_file_and_directory_permissions ... ok
+test backend::tests::chmod_on_symlink_changes_the_target_not_the_link ... ok
+test backend::tests::chmod_on_dangling_symlink_follows_and_fails ... ok
+test backend::tests::chmod_reports_missing_path_with_exact_path ... ok
+test backend::tests::chown_on_dangling_symlink_follows_and_fails ... ok
+test backend::tests::chown_on_symlink_follows_and_changes_target ... ok
+test backend::tests::chown_accepts_current_owner_and_reports_missing_path ... ok
+test backend::tests::chown_permission_error_reports_the_exact_path ... ok
+test backend::tests::copy_directory_into_itself_is_refused_before_writing ... ok
+test backend::tests::copy_failure_preserves_existing_target_and_cleans_temp_file ... ok
+test backend::tests::copy_failure_during_directory_leaves_no_target_or_temp ... ok
+test backend::tests::copy_invalid_name_is_refused_before_any_write ... ok
+test backend::tests::copy_missing_source_reports_its_path ... ok
+test backend::tests::copy_non_utf8_names_keep_their_bytes ... ok
+test backend::tests::copy_refuses_existing_target_without_replace_and_keeps_it ... ok
+test backend::tests::create_dir_makes_one_directory_and_returns_its_path ... ok
+test backend::tests::copy_symlink_copies_the_link_not_its_target ... ok
+test backend::tests::create_dir_refuses_an_existing_target ... ok
+test backend::tests::copy_directory_recursively_preserves_structure_permissions_and_times ... ok
+test backend::tests::create_file_never_overwrites_an_existing_file ... ok
+test backend::tests::copy_regular_file_preserves_content_permissions_and_times ... ok
+test backend::tests::create_file_makes_an_empty_file_and_returns_its_path ... ok
+test backend::tests::dangling_symlink_requires_explicit_permission ... ok
+test backend::tests::copy_with_replace_overwrites_only_after_confirmation ... ok
+test backend::tests::directories_are_flagged_for_navigation ... ok
+test backend::tests::hardlink_never_overwrites_an_existing_entry ... ok
+test backend::tests::hardlink_refuses_a_directory_before_writing ... ok
+test backend::tests::empty_directory_has_no_dot_entries ... ok
+test backend::tests::hardlink_rejects_missing_source_and_invalid_names ... ok
+test backend::tests::hardlink_across_filesystems_reports_a_clear_refusal ... ok
+test backend::tests::hardlink_creates_a_second_name_for_the_same_file ... ok
+test backend::tests::invalid_names_are_refused_before_any_write ... ok
+test backend::tests::hardlink_reports_permission_denied_with_the_link_path ... ok
+test backend::tests::missing_path_reports_the_path_and_cause ... ok
+test backend::tests::listing_a_file_reports_the_path ... ok
+test backend::tests::list_reports_hidden_and_regular_files_with_metadata ... ok
+test backend::tests::missing_write_permission_reports_the_target_path ... ok
+test backend::tests::move_non_utf8_names_keep_their_bytes ... ok
+test backend::tests::move_refuses_a_directory_into_itself_or_its_descendant ... ok
+test backend::tests::move_directory_recursively_keeps_contents_symlinks_and_removes_source ... ok
+test backend::tests::move_refuses_invalid_names_and_a_missing_source ... ok
+test backend::tests::move_across_filesystems_copies_verifies_and_then_removes_source ... ok
+test backend::tests::move_refuses_a_target_that_is_the_same_entry_through_another_name ... ok
+test backend::tests::move_across_filesystems_requires_confirmation_before_replacing ... ok
+test backend::tests::non_utf8_names_survive_listing ... ok
+test backend::tests::read_file_returns_exact_bytes_and_reports_missing_path ... ok
+test backend::tests::move_refuses_collision_without_replace_and_keeps_both_entries ... ok
+test backend::tests::remove_entry_deletes_a_non_empty_directory_recursively ... ok
+test backend::tests::move_renames_a_file_within_one_filesystem_and_removes_the_source ... ok
+test backend::tests::move_across_filesystems_copy_failure_keeps_the_source ... ok
+test backend::tests::move_across_filesystems_handles_a_directory_tree ... ok
+test backend::tests::remove_entry_handles_a_non_utf8_name ... ok
+test backend::tests::remove_entry_deletes_a_regular_file ... ok
+test backend::tests::remove_entry_reports_a_missing_target_with_its_path ... ok
+test backend::tests::remove_entry_refuses_root_and_non_entry_paths ... ok
+test backend::tests::remove_entry_reports_permission_denied_with_the_exact_path ... ok
+test backend::tests::rename_moves_a_file_and_keeps_its_content ... ok
+test backend::tests::rename_refuses_invalid_names_and_a_missing_source ... ok
+test backend::tests::remove_entry_unlinks_symbolic_links_without_following_them ... ok
+test backend::tests::rename_without_replace_refuses_an_existing_target ... ok
+test backend::tests::rename_without_write_permission_reports_the_source ... ok
+test backend::tests::rename_works_for_directories_and_their_contents ... ok
+test backend::tests::renaming_to_the_same_name_is_a_no_op ... ok
+test backend::tests::replace_rename_overwrites_only_after_explicit_request ... ok
+test backend::tests::symlink_accepts_relative_and_absolute_targets ... ok
+test backend::tests::symlink_and_hardlink_preserve_non_utf8_names ... ok
+test backend::tests::symlink_rejects_invalid_names_and_empty_targets ... ok
+test backend::tests::symlink_never_overwrites_an_existing_entry_including_a_broken_link ... ok
+test backend::tests::symlink_reports_permission_denied_with_the_link_path ... ok
+test backend::tests::unreadable_directory_reports_the_path ... ok
+test backend::tests::symlink_to_directory_is_a_link_that_can_be_entered ... ok
+test backend::tests::replace_directory_replaces_the_whole_target_without_merging ... ok
+test backend::tests::write_file_refuses_invalid_names ... ok
+test backend::tests::write_file_failure_keeps_the_existing_target_and_cleans_up ... ok
+test backend::tests::write_file_creates_and_replaces_through_a_temporary_sibling ... ok
+test copy::tests::mismatched_staged_file_keeps_existing_target_and_cleans_staging ... ok
+test copy::tests::mismatched_staged_directory_keeps_existing_target_and_cleans_staging ... ok
+test copy::tests::verification_detects_symlink_target_changes ... ok
+test copy::tests::verification_detects_missing_entries_and_type_changes ... ok
+test copy::tests::verification_detects_same_size_corruption_and_truncation ... ok
+test copy::tests::verification_reports_target_read_errors_with_the_exact_path ... ok
+test copy::tests::matching_copy_passes_internal_verification ... ok
+test backend::tests::stat_reads_a_single_entry_and_keeps_the_link_target ... ok
+
+test result: ok. 87 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_fs_remote-c6bcbed9332caf4a)
+
+running 107 tests
+test common::tests::join_handles_root_and_subdirectory ... ok
+test common::tests::absolute_paths_are_normalized ... ok
+test common::tests::relative_parent_and_control_paths_are_refused ... ok
+test common::tests::names_reject_control_characters_and_non_utf8 ... ok
+test ftp::tests::credentials_and_config_debug_redact_secrets ... ok
+test ftp::tests::invalid_config_and_credentials_are_refused ... ok
+test ftp::tests::connection_refused_is_a_typed_connection_error_without_credentials ... ok
+test ftp::tests::mlsx_parser_handles_four_digit_modes_symlinks_and_unsafe_names ... ok
+test keyring::tests::invalid_profile_names_are_refused_without_echoing_them ... ok
+test keyring::tests::invalid_passwords_are_refused_without_echoing_them ... ok
+test keyring::tests::missing_entries_and_missing_service_map_to_clear_errors ... ok
+test keyring::tests::storage_errors_never_forward_platform_details ... ok
+test keyring::tests::system_keyring_debug_has_no_state_to_leak ... ok
+test sftp::tests::a_generic_status_becomes_a_remote_error ... ok
+test sftp::tests::a_missing_remote_path_becomes_not_found ... ok
+test profile::tests::missing_password_is_a_clear_config_error ... ok
+test profile::tests::missing_keyring_service_is_a_clear_config_error_without_network ... ok
+test sftp::tests::a_changed_host_key_is_refused_even_with_trust_on_first_use ... ok
+test profile::tests::invalid_profiles_are_rejected_before_reading_the_keyring ... ok
+test sftp::tests::a_complete_configuration_resolves_the_known_hosts_file ... ok
+test sftp::tests::a_permission_error_becomes_permission_denied ... ok
+test sftp::tests::a_missing_known_hosts_file_treats_every_key_as_unknown ... ok
+test sftp::tests::a_timeout_becomes_a_connection_error ... ok
+test sftp::tests::a_non_default_port_is_recorded_with_brackets ... ok
+test sftp::tests::a_zero_mtime_is_reported_as_unknown ... ok
+test sftp::tests::a_recorded_host_key_is_accepted ... ok
+test sftp::tests::a_host_with_two_competing_keys_is_refused ... ok
+test sftp::tests::an_empty_server_message_falls_back_to_the_status_code ... ok
+test profile::tests::resolving_profiles_never_logs_secrets_or_usernames ... ok
+test profile::tests::sftp_agent_profile_does_not_touch_the_keyring ... ok
+test sftp::tests::capabilities_are_honest ... ok
+test sftp::tests::debug_output_does_not_reveal_the_user_name ... ok
+test sftp::tests::an_unknown_host_key_is_refused_and_names_the_fingerprint ... ok
+test sftp::tests::directory_attributes_keep_only_permission_bits ... ok
+test sftp::tests::every_sftp_file_type_maps_to_a_core_kind ... ok
+test sftp::tests::empty_hosts_and_usernames_are_refused ... ok
+test sftp::tests::host_key_failures_are_recorded_once ... ok
+test sftp::tests::regular_file_attributes_are_mapped ... ok
+test sftp::tests::invalid_ports_timeouts_and_paths_are_refused ... ok
+test sftp::tests::rsa_keys_request_a_sha2_hash ... ok
+test sftp::tests::server_text_is_length_capped ... ok
+test sftp::tests::server_text_is_stripped_of_control_characters ... ok
+test sftp::tests::temporary_names_are_unique_and_prefixed ... ok
+test smb::tests::a_complete_configuration_is_valid ... ok
+test smb::tests::backend_capabilities_are_exposed_through_the_trait ... ok
+test smb::tests::backend_debug_does_not_reveal_credentials ... ok
+test smb::tests::capabilities_are_honest ... ok
+test sftp::tests::trust_on_first_use_records_the_key_and_then_accepts_it ... ok
+test smb::tests::connect_errors_are_typed_and_never_echo_credentials ... ok
+test smb::tests::copy_refuses_self_descendants_and_links ... ok
+test smb::tests::debug_output_redacts_credentials_and_configuration ... ok
+test smb::tests::create_dir_and_create_file_never_overwrite ... ok
+test smb::tests::copy_file_and_directory_work_with_replacement ... ok
+test smb::tests::dot_entries_are_dropped_and_bad_names_refused ... ok
+test smb::tests::empty_or_malformed_hosts_are_refused ... ok
+test smb::tests::failed_copy_preserves_the_target_and_cleans_temporary_data ... ok
+test smb::tests::failed_directory_copy_cleans_the_temporary_tree ... ok
+test profile::tests::profiles_resolve_to_redacted_backend_configurations ... ok
+test smb::tests::failed_move_keeps_the_source_and_preserves_the_target ... ok
+test smb::tests::invalid_credentials_are_refused_without_leaking_values ... ok
+test smb::tests::invalid_ports_and_timeouts_are_refused ... ok
+test smb::tests::invalid_share_names_are_refused ... ok
+test smb::tests::list_refuses_relative_and_control_paths ... ok
+test smb::tests::metadata_mapping_is_honest_about_smb_limits ... ok
+test smb::tests::list_returns_entries_and_hides_nothing ... ok
+test smb::tests::move_checks_targets_and_refuses_cycles ... ok
+test smb::tests::move_across_directories_copies_verifies_and_deletes_the_source ... ok
+test smb::tests::move_reports_failure_to_delete_the_source_after_installing_the_copy ... ok
+test smb::tests::move_within_a_directory_uses_rename ... ok
+test smb::tests::read_file_returns_exact_bytes_and_typed_errors ... ok
+test smb::tests::remove_entry_handles_files_directories_and_links_without_following ... ok
+test smb::tests::remove_entry_on_a_link_removes_only_the_link ... ok
+test smb::tests::rename_checks_targets_types_and_root ... ok
+test smb::tests::server_address_formats_ipv4_hostnames_and_ipv6 ... ok
+test smb::tests::server_error_text_is_sanitized_and_capped ... ok
+test smb::tests::share_errors_are_typed ... ok
+test smb::tests::stat_reports_files_directories_links_and_root ... ok
+test smb::tests::unsupported_operations_return_unsupported ... ok
+test smb::tests::write_file_cleans_up_after_a_write_error ... ok
+test smb::tests::write_file_creates_and_replaces_safely ... ok
+test smb::tests::write_file_failure_preserves_the_target_and_cleans_the_temporary_file ... ok
+test smb::tests::protocol_errors_map_to_typed_core_errors ... ok
+test transfer::tests::cancellation_before_install_cleans_staging_and_keeps_the_old_target ... ok
+test transfer::tests::cancellation_during_copy_cleans_up_and_preserves_source_and_target ... ok
+test transfer::tests::collision_without_replace_is_refused_without_touching_the_target ... ok
+test transfer::tests::content_verification_failure_blocks_install_and_source_removal ... ok
+test transfer::tests::copies_single_file_and_keeps_the_source ... ok
+test transfer::tests::destination_without_symlink_support_refuses_the_tree_before_writing ... ok
+test transfer::tests::failure_in_the_middle_cleans_staging_and_keeps_old_target_and_source ... ok
+test transfer::tests::install_rename_failure_restores_the_previous_target_and_cleans_staging ... ok
+test transfer::tests::interrupted_resume_is_refused_without_mutating_target_or_source ... ok
+test transfer::tests::moves_a_tree_including_symlinks_and_removes_source_only_after_verification ... ok
+test transfer::tests::progress_reports_totals_phases_and_transferred_bytes ... ok
+test transfer::tests::replace_installs_the_verified_copy_and_cleans_the_backup ... ok
+test transfer::tests::transferring_an_entry_onto_itself_in_one_backend_is_refused ... ok
+test transfer::tests::source_removal_failure_keeps_the_verified_copy_and_reports_the_error ... ok
+test ftp::tests::tls_config_rejects_missing_and_empty_ca_files ... ok
+test ftp::tests::authentication_failure_is_typed_and_redacts_credentials ... ok
+test ftp::tests::plain_ftp_refuses_invalid_remote_paths_before_sending_commands ... ok
+test ftp::tests::closed_server_reports_a_typed_connection_error ... ok
+test ftp::tests::plain_ftp_lists_stats_and_declares_honest_capabilities ... ok
+test ftp::tests::ftps_verifies_the_certificate_before_sending_credentials ... ok
+test ftp::tests::plain_ftp_falls_back_to_list_when_mlsx_is_unsupported ... ok
+test ftp::tests::plain_ftp_reads_and_writes_through_temporary_siblings ... ok
+test ftp::tests::scenario_6_plain_ftp_transfers_both_ways_and_preserves_target_on_interruption ... ok
+test ftp::tests::scenario_6_ftps_transfers_both_ways_and_preserves_target_on_interruption ... ok
+test ftp::tests::plain_ftp_manages_directories_renames_moves_and_copies ... ok
+
+test result: ok. 107 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.66s
+
+     Running tests/ftp_integration.rs (target/debug/deps/ftp_integration-6598279df6625180)
+
+running 2 tests
+test explicit_ftps_round_trip_against_local_server ... ignored, requires an isolated local explicit-FTPS server (see docs/security.md)
+test plain_ftp_round_trip_against_local_server ... ignored, requires an isolated local FTP server (see docs/security.md)
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/keyring_integration.rs (target/debug/deps/keyring_integration-654ce22d300e8fec)
+
+running 3 tests
+test missing_service_child ... ignored, child helper run by missing_service_is_reported_without_crashing
+test system_keyring_roundtrip ... ignored, requires a running Secret Service keyring; set RCOMMANDER_KEYRING_TEST=1
+test missing_service_is_reported_without_crashing ... ok
+
+test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sftp_integration.rs (target/debug/deps/sftp_integration-38e754810f8adc40)
+
+running 2 tests
+test sftp_agent_round_trip_against_a_local_server ... ignored, requires an isolated SFTP server and ssh-agent (see the module documentation)
+test sftp_key_round_trip_against_a_local_server ... ignored, requires an isolated SFTP server (see the module documentation)
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/smb_integration.rs (target/debug/deps/smb_integration-19b226d26f3c53b1)
+
+running 1 test
+test smb_round_trip_against_local_server ... ignored, requires an isolated local Samba server (see docs/security.md)
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_rename-ca51dd0ce40f326c)
+
+running 27 tests
+test execute::tests::empty_plan_completes_without_calling_backend ... ok
+test execute::tests::undo_plan_collision_is_reported_before_execution ... ok
+test execute::tests::failure_in_first_phase_restores_moved_entries ... ok
+test execute::tests::executes_rules_through_temporary_names_and_never_replaces ... ok
+test execute::tests::incomplete_recovery_reports_exact_state_and_continues ... ok
+test execute::tests::executes_swap_and_undo_restores_names_and_content ... ok
+test plan::tests::existing_or_unchanged_target_is_a_collision ... ok
+test plan::tests::preview_shows_old_and_new_names_and_flags_changes ... ok
+test plan::tests::duplicate_targets_are_reported_with_both_items ... ok
+test plan::tests::rule_errors_and_non_utf8_are_reported_per_item ... ok
+test plan::tests::invalid_names_are_refused_with_item ... ok
+test execute::tests::failure_in_second_phase_rolls_back_targets_and_temps ... ok
+test plan::tests::duplicate_source_and_date_rule_errors_are_reported ... ok
+test plan::tests::chain_and_swap_are_allowed_when_all_sources_move ... ok
+test plan::tests::swap_builds_two_phase_plan_through_unique_temps ... ok
+test rules::tests::case_diacritics_spaces_and_undesirable_characters ... ok
+test rules::tests::date_rule_uses_modification_time_and_explicit_format ... ok
+test rules::tests::date_rule_reports_bad_format_and_missing_or_negative_time ... ok
+test rules::tests::extension_change_handles_presence_absence_and_removal ... ok
+test plan::tests::scenario_four_preview_matches_rules ... ok
+test rules::tests::numbering_overflow_is_reported ... ok
+test rules::tests::numbering_uses_start_and_width_and_preserves_extension ... ok
+test rules::tests::prefix_and_suffix_keep_the_extension ... ok
+test rules::tests::replace_and_remove_substrings ... ok
+test rules::tests::rule_display_is_human_readable ... ok
+test rules::tests::rule_validation_rejects_empty_substrings_bad_width_and_extension ... ok
+test rules::tests::rules_chain_in_the_given_order ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_search-79a4b762cda92c65)
+
+running 58 tests
+test analysis::tests::largest_files_wrapper_reports_errors_and_truncation ... ok
+test analysis::tests::empty_directories_do_not_follow_symlinks_and_report_errors ... ok
+test analysis::tests::empty_directories_ignore_root_and_account_for_hidden_entries ... ok
+test analysis::tests::largest_files_validates_limit_root_and_hidden_option ... ok
+test analysis::tests::largest_files_sort_descending_with_deterministic_ties_and_limit ... ok
+test compare::tests::compares_binary_files_by_content_and_reports_sizes ... ok
+test compare::tests::sync_plan_handles_symlinks_without_following_them ... ok
+test preview::tests::binary_content_returns_metadata_summary_instead_of_text ... ok
+test compare::tests::sync_plan_reports_conflicts_and_refuses_unsafe_roots ... ok
+test preview::tests::directory_preview_lists_metadata_and_entries ... ok
+test preview::tests::markdown_and_json_are_plain_source_text ... ok
+test duplicates::tests::groups_only_byte_identical_non_empty_files_deterministically ... ok
+test preview::tests::missing_paths_symlinks_and_invalid_options_report_paths ... ok
+test duplicates::tests::non_recursive_search_stays_in_top_level_and_skips_hidden_by_default ... ok
+test compare::tests::reports_left_only_right_only_and_different_content_and_size ... ok
+test preview::tests::binary_and_malformed_text_is_not_silently_replaced ... ok
+test preview::tests::previews_text_and_marks_byte_and_line_truncation ... ok
+test preview::tests::previews_utf16_files_with_detected_encoding ... ok
+test preview::tests::detects_and_decodes_supported_encodings_losslessly ... ok
+test compare::tests::hidden_entries_are_skipped_unless_requested_and_errors_carry_paths ... ok
+test compare::tests::identical_trees_have_no_differences ... ok
+test query::tests::content_search_reports_line_and_case_insensitive_snippet ... ok
+test compare::tests::compares_text_files_with_readable_line_output ... ok
+test query::tests::long_lines_are_truncated_in_snippets_and_scan_is_bounded ... ok
+test query::tests::mask_supports_wildcards_case_insensitively ... ok
+test compare::tests::compares_types_and_symlink_targets_without_traversing_links ... ok
+test compare::tests::sync_plan_lists_exact_paths_and_typed_changes ... ok
+test duplicates::tests::symlinks_are_not_followed_or_grouped_and_errors_name_paths ... ok
+test query::tests::non_utf8_names_are_preserved_and_searchable_by_mask ... ok
+test space::tests::disk_space_matches_statvfs_and_reports_missing_path ... ok
+test query::tests::blank_and_contradictory_filters_are_rejected ... ok
+test query::tests::content_search_skips_binary_files ... ok
+test query::tests::filters_for_extension_size_and_modified_combine ... ok
+test query::tests::quick_non_recursive_name_search_skips_hidden_and_nested ... ok
+test duplicates::tests::hash_collision_candidates_are_confirmed_by_content ... ok
+test tools::tests::content_queries_do_not_invoke_fd_and_use_internal_engine ... ok
+test query::tests::recursive_search_does_not_follow_symlink_cycles ... ok
+test query::tests::limit_marks_truncation_only_when_another_match_exists ... ok
+test space::tests::directory_usage_sums_regular_files_without_following_symlinks ... ok
+test tools::tests::disabled_tools_use_the_internal_engine ... ok
+test space::tests::byte_formatting_is_stable ... ok
+test query::tests::stat_entry_reports_missing_path_with_exact_location ... ok
+test query::tests::root_errors_and_unreadable_directories_carry_paths ... ok
+test space::tests::directory_usage_reports_root_errors_with_exact_path ... ok
+test query::tests::recursive_search_includes_hidden_on_request_and_nested_entries ... ok
+test worker::tests::worker_reports_every_requested_directory_through_channel ... ok
+test query::tests::size_and_time_filters_respect_bounds_and_validation ... ok
+test space::tests::analyze_space_respects_hidden_recursive_and_limit_validation ... ok
+test worker::tests::direct_measure_and_description_keep_exact_references ... ok
+test space::tests::analyze_space_summarizes_counts_largest_files_and_extensions ... ok
+test worker::tests::worker_keeps_path_errors_in_its_update_and_ends_after_close ... ok
+test tools::tests::fake_ripgrep_localizes_lines_and_validates_pattern_flags ... ok
+test tools::tests::missing_or_failing_tools_return_explicit_errors ... ok
+test tools::tests::paths_with_spaces_survive_nul_separated_output ... ok
+test query::tests::regex_filters_name_or_content_with_invalid_pattern_error ... ok
+test tools::tests::ripgrep_content_regex_does_not_force_fixed_strings ... ok
+test tools::tests::fake_fd_receives_direct_arguments_and_candidates_are_postfiltered ... ok
+test tools::tests::ripgrep_exit_one_means_no_matches ... ok
+
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/acceptance.rs (target/debug/deps/acceptance-cfa48512ec53c20e)
+
+running 3 tests
+test comparison_space_and_previews_report_exact_paths_and_bound_work ... ok
+test directory_size_worker_and_optional_tools_fail_honestly ... ok
+test search_duplicates_empty_directories_and_largest_files_cover_the_stage ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/rcommander_tui-f9c2b4484898986c)
+
+running 493 tests
+test app::tests::cancel_quits_while_no_dialog_exists ... ok
+test app::tests::cancelling_the_filter_clears_it_without_quitting ... ok
+test app::tests::cancelling_creation_closes_the_dialog_without_a_request ... ok
+test app::tests::backspace_moves_to_the_parent_and_stops_at_the_root ... ok
+test app::tests::chmod_rejects_invalid_modes_and_keeps_the_dialog_open ... ok
+test app::tests::chmod_dialog_submits_a_valid_octal_mode ... ok
+test app::tests::chown_dialog_switches_fields_and_submits_numeric_ids ... ok
+test app::tests::an_existing_target_keeps_the_dialog_open_with_the_path ... ok
+test app::tests::chmod_error_keeps_the_dialog_open_with_the_exact_path ... ok
+test app::tests::chmod_success_reports_result_with_symbolic_permissions_and_keeps_focus ... ok
+test app::tests::chown_rejects_missing_and_non_numeric_ids ... ok
+test app::tests::chown_success_reports_owner_and_path_and_keeps_focus ... ok
+test app::tests::chown_permission_error_keeps_the_dialog_open_with_path ... ok
+test app::tests::clicking_a_border_activates_without_moving_the_cursor ... ok
+test app::tests::clicking_below_the_last_entry_does_not_move_the_cursor ... ok
+test app::tests::clicks_on_the_status_line_are_ignored ... ok
+test app::tests::command_line_edits_and_cancels_without_executing_or_recording_history ... ok
+test app::tests::command_line_history_arrows_are_independent_of_directory_history ... ok
+test app::tests::command_line_invalid_read_only_and_remote_commands_are_refused_clearly ... ok
+test app::tests::command_with_selection_passes_current_path_when_nothing_is_marked ... ok
+test app::tests::command_line_submits_program_and_arguments_without_a_shell ... ok
+test app::tests::command_with_selection_passes_only_marked_paths_including_non_utf8 ... ok
+test app::tests::command_with_selection_refuses_empty_panels_and_explicit_shells ... ok
+test app::tests::command_line_completion_preserves_non_utf8_paths_and_reports_failures ... ok
+test app::tests::config_dialog_apply_failure_keeps_the_dialog_open_with_the_error ... ok
+test app::tests::config_dialog_is_modal_for_actions_and_pointer_events ... ok
+test app::tests::confirmed_copy_replaces_the_target_and_focuses_the_result ... ok
+test app::tests::confirmed_move_replaces_the_target_and_refreshes_both_panels ... ok
+test app::tests::context_menu_on_an_empty_panel_has_panel_actions_only ... ok
+test app::tests::context_menu_actions_are_modal_and_left_click_dismisses_it ... ok
+test app::tests::confirmed_rename_replaces_the_target_and_focuses_the_result ... ok
+test app::tests::copy_collision_requires_confirmation_and_rejection_changes_nothing ... ok
+test app::tests::copy_permission_failure_keeps_the_dialog_open_with_the_path ... ok
+test app::tests::copy_submits_a_request_for_the_active_right_panel ... ok
+test app::tests::create_dialog_is_modal_for_actions_and_pointer_events ... ok
+test app::tests::config_dialog_edits_a_working_copy_and_cancel_discards_changes ... ok
+test app::tests::create_directory_uses_the_right_panel_and_directory ... ok
+test app::tests::create_file_dialog_submits_a_request_for_the_active_panel ... ok
+test app::tests::cycle_sort_changes_only_the_active_panel ... ok
+test app::tests::delete_cancel_leaves_nothing_pending_and_changes_nothing ... ok
+test app::tests::delete_batch_success_reports_the_count ... ok
+test app::tests::delete_dialog_is_always_shown_even_when_confirm_delete_is_false ... ok
+test app::tests::delete_dialog_is_modal_for_actions_and_pointer ... ok
+test app::tests::dangling_symlink_requires_explicit_confirmation ... ok
+test app::tests::delete_dialog_marks_directories_as_recursive ... ok
+test app::tests::delete_dialog_submits_a_request_for_the_current_file ... ok
+test app::tests::delete_success_reports_the_path_and_reloads_the_panel ... ok
+test app::tests::delete_failure_reports_the_exact_path_and_reloads ... ok
+test app::tests::empty_create_name_is_rejected_before_the_backend ... ok
+test app::tests::empty_panel_delete_reports_nothing_to_delete ... ok
+test app::tests::enter_navigates_into_directories_and_requests_the_listing ... ok
+test app::tests::each_panel_keeps_its_own_cursor ... ok
+test app::tests::edit_action_requests_the_external_editor_for_a_file ... ok
+test app::tests::copy_dialog_and_confirmation_are_modal_for_actions_and_pointer ... ok
+test app::tests::enter_on_a_regular_file_requests_the_system_application ... ok
+test app::tests::existing_link_target_keeps_the_dialog_open_with_the_path ... ok
+test app::tests::enter_on_an_executable_never_runs_it_automatically ... ok
+test app::tests::favorites_without_entries_explain_why_nothing_opened ... ok
+test app::tests::custom_context_menu_items_follow_their_context_and_preserve_defaults ... ok
+test app::tests::git_status_is_only_applied_to_the_directory_that_is_still_active ... ok
+test app::tests::config_dialog_rejects_invalid_profile_change_in_place ... ok
+test app::tests::file_info_without_a_selected_entry_reports_a_notice ... ok
+test app::tests::favorites_select_a_directory_for_the_active_panel_only ... ok
+test app::tests::file_info_opens_for_the_selected_entry_and_closes_on_cancel ... ok
+test app::tests::custom_action_from_palette_targets_the_selected_entry ... ok
+test app::tests::favorites_cancel_closes_the_overlay_without_quitting ... ok
+test app::tests::invalid_copy_names_keep_the_dialog_open_without_a_request ... ok
+test app::tests::invalid_create_names_keep_the_dialog_open_without_a_request ... ok
+test app::tests::hardlink_dialog_targets_the_selected_entry_and_asks_for_a_name ... ok
+test app::tests::invalid_rename_names_keep_the_dialog_open_without_a_request ... ok
+test app::tests::hardlink_dialog_requires_a_selected_entry ... ok
+test app::tests::filter_input_is_ignored_when_not_editing ... ok
+test app::tests::left_panel_starts_active ... ok
+test app::tests::invert_selection_toggles_visible_entries_and_reports_the_count ... ok
+test app::tests::link_dialog_is_modal_for_actions_and_pointer ... ok
+test app::tests::invalid_regex_keeps_the_dialog_open_and_selection_unchanged ... ok
+test app::tests::listing_errors_name_the_directory_and_only_affect_the_current_one ... ok
+test app::tests::config_dialog_navigates_and_edits_every_field ... ok
+test app::tests::custom_actions_are_refused_in_read_only_mode_and_on_remote_panels ... ok
+test app::tests::history_actions_move_the_active_panel_and_report_empty_history ... ok
+test app::tests::explicit_association_overrides_gio_and_unconfigured_files_keep_the_system_default ... ok
+test app::tests::move_from_the_right_panel_targets_the_left_panel ... ok
+test app::tests::move_refusal_is_reported_without_a_confirmation ... ok
+test app::tests::move_refuses_the_same_path_and_directory_into_itself_before_a_request ... ok
+test app::tests::move_submits_a_request_to_the_other_panel_directory ... ok
+test app::tests::name_column_is_always_available_even_from_partial_options ... ok
+test app::tests::mask_dialog_selects_visible_matching_entries ... ok
+test app::tests::move_without_an_entry_or_destination_explains_why_nothing_started ... ok
+test app::tests::measured_directory_sizes_update_listed_entries_and_survive_relisting ... ok
+test app::tests::marked_entries_are_deleted_instead_of_the_current_entry ... ok
+test app::tests::failed_search_outcomes_keep_an_exact_error_message ... ok
+test app::tests::navigation_actions_cover_home_end_and_pages ... ok
+test app::tests::move_collision_requires_confirmation_and_rejection_changes_nothing ... ok
+test app::tests::move_confirmation_is_modal_for_actions_and_pointer ... ok
+test app::tests::navigation_moves_only_the_active_panel ... ok
+test app::tests::move_failure_reports_the_exact_target_without_refreshing ... ok
+test app::tests::permission_dialog_requires_a_selected_entry ... ok
+test app::tests::permission_dialog_is_modal_for_actions_and_pointer ... ok
+test app::tests::palette_lists_actions_and_runs_the_selected_command ... ok
+test app::tests::pointer_click_activates_the_panel_and_selects_the_row ... ok
+test app::tests::options_configure_sorting_columns_and_hidden_files ... ok
+test app::tests::panels_are_stored_separately ... ok
+test app::tests::permission_failure_names_the_target_and_keeps_the_dialog_open ... ok
+test app::tests::palette_supports_backspace_navigation_and_cancel_without_quitting ... ok
+test app::tests::quick_filter_only_affects_the_active_panel ... ok
+test app::tests::palette_with_no_matches_stays_open_until_cancelled ... ok
+test app::tests::quick_filter_edits_then_keeps_the_filter ... ok
+test app::tests::pointer_events_are_ignored_while_the_palette_is_open ... ok
+test app::tests::pause_and_resume_requests_follow_queue_state_and_explain_invalid_states ... ok
+test app::tests::operation_log_emits_copy_failure_without_passwords_or_file_contents ... ok
+test app::tests::read_only_mode_refuses_every_write_action_without_requests ... ok
+test app::tests::refreshing_requests_both_current_directories ... ok
+test app::tests::rename_permission_failure_keeps_the_dialog_open_with_the_path ... ok
+test app::tests::quick_preview_toggles_in_the_other_panel_and_escape_closes_it ... ok
+test app::tests::rename_submits_a_request_for_the_selected_entry ... ok
+test app::tests::right_click_on_the_status_line_closes_the_menu_without_opening_another ... ok
+test app::tests::rename_collision_requires_confirmation_and_rejection_changes_nothing ... ok
+test app::tests::right_click_opens_a_context_menu_for_the_clicked_entry ... ok
+test app::tests::run_action_requires_confirmation_before_requesting_execution ... ok
+test app::tests::run_confirmation_can_be_cancelled_without_executing ... ok
+test app::tests::search_action_opens_dialog_and_cycles_modes_without_function_keys ... ok
+test app::tests::run_on_a_non_executable_reports_a_notice ... ok
+test app::tests::search_dialog_invalid_regex_keeps_dialog_open_with_error ... ok
+test app::tests::selection_dialog_can_be_cancelled_without_changing_marks ... ok
+test app::tests::selection_dialog_is_modal_for_actions_and_pointer_events ... ok
+test app::tests::search_dialog_submits_a_request_for_the_active_directory ... ok
+test app::tests::set_active_panel_is_idempotent ... ok
+test app::tests::space_marks_the_active_entry ... ok
+test app::tests::stale_listings_do_not_replace_a_newer_directory ... ok
+test app::tests::starting_both_panels_requests_listings_for_the_same_directory ... ok
+test app::tests::shell_actions_queue_local_directory_and_refuse_read_only_and_remote_panels ... ok
+test app::tests::successful_creation_closes_the_dialog_and_focuses_the_new_entry ... ok
+test app::tests::switching_panel_toggles_between_the_two ... ok
+test app::tests::successful_link_closes_the_dialog_and_focuses_the_new_entry ... ok
+test app::tests::symbolic_link_dialog_submits_target_and_name ... ok
+test app::tests::toggle_hidden_updates_both_panels_and_state ... ok
+test app::tests::wheel_scrolls_the_panel_under_the_pointer_without_activating_it ... ok
+test app::tests::virtual_panel_navigates_opens_results_and_closes_with_escape ... ok
+test archive_panel::tests::cursor_scroll_and_empty_directory_are_safe ... ok
+test archive_panel::tests::entering_directories_and_going_parent_stays_inside_archive ... ok
+test app::tests::config_dialog_apply_updates_the_running_shell_and_favorites ... ok
+test app::tests::sync_right_to_left_uses_the_right_panel_as_source_and_plan_failure_is_reported ... ok
+test app::tests::sync_dialog_refuses_conflicts_read_only_and_overlapping_roots ... ok
+test archive_panel::tests::root_rows_include_explicit_and_implicit_directories ... ok
+test archive_panel::tests::marks_persist_across_navigation_and_drive_selection ... ok
+test batch_rename_dialog::tests::adds_parameterless_and_parameterized_rules_through_the_menu ... ok
+test app::tests::sync_dialog_requires_explicit_delete_confirmation_and_refusal_keeps_data ... ok
+test archive_worker::tests::integrity_failure_reports_the_archive_path ... ok
+test archive_worker::tests::read_only_requests_fail_with_clear_message ... ok
+test batch_rename_dialog::tests::edits_reorders_and_deletes_rules ... ok
+test batch_rename_dialog::tests::cancel_and_unknown_keys_do_not_change_rules ... ok
+test columns::tests::fitting_counts_characters_not_bytes ... ok
+test batch_rename_dialog::tests::date_preview_uses_candidate_modification_time ... ok
+test batch_rename_dialog::tests::invalid_parameters_keep_the_prompt_open_with_error ... ok
+test columns::tests::fitting_marks_truncation_with_an_ellipsis ... ok
+test columns::tests::narrow_panels_drop_optional_columns_from_the_end ... ok
+test columns::tests::pre_epoch_and_out_of_range_timestamps_are_honest ... ok
+test batch_rename_dialog::tests::number_replace_date_and_extension_parameters_parse ... ok
+test columns::tests::configured_order_is_preserved ... ok
+test columns::tests::name_alone_uses_the_whole_width ... ok
+test batch_rename_dialog::tests::live_preview_reflects_rules_and_blocks_invalid_or_unchanged_batches ... ok
+test app::tests::saved_filters_validate_preserve_existing_and_do_not_lose_data ... ok
+test app::tests::transfer_concurrency_comes_from_validated_configuration ... ok
+test app::tests::unknown_custom_action_and_missing_target_report_honest_notices ... ok
+test columns::tests::size_and_date_take_their_reserved_widths ... ok
+test columns::tests::sizes_use_binary_units ... ok
+test columns::tests::timestamps_are_rendered_in_utc ... ok
+test columns::tests::zero_width_has_no_columns ... ok
+test command_line::tests::command_history_deduplicates_and_bounds_entries ... ok
+test command_line::tests::completion_escapes_spaces_and_preserves_non_utf8_bytes ... ok
+test archive_worker::tests::read_only_extract_create_and_add_are_refused_without_writing_and_log_safely ... ok
+test command_line::tests::completion_expands_unique_file_and_directory_names ... ok
+test command_line::tests::completion_ignores_hidden_files_unless_prefix_has_dot ... ok
+test command_line::tests::completion_of_missing_directory_and_invalid_bytes_never_panics ... ok
+test command_line::tests::completion_extends_common_prefix_and_reports_ambiguity ... ok
+test archive_worker::tests::background_extraction_reports_exact_paths_and_extracts_selected_entries ... ok
+test command_line::tests::editor_supports_unicode_cursor_editing_and_backspace ... ok
+test command_line::tests::completion_of_quoted_token_replaces_with_plain_escaped_path ... ok
+test command_line::tests::parser_reports_syntax_errors ... ok
+test command_line::tests::parser_requires_explicit_bang_for_shell ... ok
+test config_dialog::tests::default_rows_show_the_working_values ... ok
+test command_line::tests::parser_keeps_non_utf8_argument_bytes ... ok
+test command_line::tests::display_escapes_control_characters_and_invalid_utf8 ... ok
+test copy_dialog::tests::valid_names_pass_and_invalid_names_are_rejected ... ok
+test command_line::tests::history_navigation_recalls_entries_and_restores_draft ... ok
+test config_dialog::tests::navigation_clamps_and_clears_errors ... ok
+test create_dialog::tests::plain_names_are_valid_for_both_kinds ... ok
+test create_dialog::tests::titles_and_prompts_name_the_kind ... ok
+test copy_dialog::tests::dialog_keeps_source_and_editable_input ... ok
+test create_dialog::tests::dialog_edits_input_and_clears_errors ... ok
+test geometry::tests::clicks_are_mapped_to_panels ... ok
+test geometry::tests::context_menu_starts_at_the_click_and_clamps_to_edges ... ok
+test command_line::tests::parser_passes_program_and_literal_arguments_without_shell_expansion ... ok
+test create_dialog::tests::empty_reserved_and_separator_names_are_rejected ... ok
+test delete_dialog::tests::dialog_reports_count_targets_and_recursive_flag ... ok
+test geometry::tests::dialogs_are_centered_and_clamped_to_the_area ... ok
+test geometry::tests::odd_width_gives_the_extra_column_to_the_right_panel ... ok
+test config_dialog::tests::invalid_profile_switch_is_rejected_and_keeps_previous_value ... ok
+test geometry::tests::rows_map_to_entry_indices_after_scrolling ... ok
+test geometry::tests::panels_are_split_evenly ... ok
+test geometry::tests::status_line_takes_the_bottom_row ... ok
+test geometry::tests::tiny_areas_do_not_underflow ... ok
+test config_dialog::tests::key_profile_cycles_between_default_and_mc ... ok
+test geometry::tests::zero_height_inner_area_has_no_entries ... ok
+test geometry::tests::one_row_terminal_keeps_the_panels ... ok
+test delete_dialog::tests::single_file_confirmation_is_not_recursive ... ok
+test history::tests::back_and_forward_move_through_history ... ok
+test history::tests::new_history_has_no_current_directory ... ok
+test history::tests::non_utf8_paths_are_preserved ... ok
+test history::tests::revisiting_the_current_directory_is_ignored ... ok
+test history::tests::visiting_records_directories_in_order ... ok
+test command_line::tests::completed_executable_arguments_work_without_a_shell ... ok
+test info::tests::control_characters_are_replaced_for_single_line_rendering ... ok
+test history::tests::visiting_after_going_back_truncates_forward_entries ... ok
+test info::tests::metadata_is_formatted_for_display ... ok
+test info::tests::missing_metadata_is_rendered_as_a_dash ... ok
+test input::tests::batch_rename_input_accepts_editing_navigation_and_ignores_shortcuts ... ok
+test input::tests::command_line_input_maps_editing_history_completion_and_cancel ... ok
+test app::tests::quick_preview_preserves_regex_selection_marks ... ok
+test geometry::tests::inner_area_is_inset_by_the_border ... ok
+test input::tests::config_dialog_input_ignores_shortcuts_and_other_keys ... ok
+test git_status_worker::tests::reports_clean_and_changed_worktrees ... FAILED
+test config_dialog::tests::optional_columns_toggle_in_canonical_order ... ok
+test app::tests::regex_selection_is_case_insensitive ... ok
+test git_status_worker::tests::preserves_non_utf8_directory_argument_and_runs_on_worker ... ok
+test input::tests::config_dialog_input_maps_navigation_editing_and_confirmation ... ok
+test config_dialog::tests::booleans_toggle_and_sort_cycles_both_ways ... ok
+test input::tests::control_letter_becomes_a_chord ... ok
+test input::tests::filter_input_accepts_text_and_editing_keys ... ok
+test input::tests::filter_input_ignores_navigation_and_shortcuts ... ok
+test input::tests::function_keys_are_translated ... ok
+test input::tests::left_click_becomes_a_pointer_click ... ok
+test input::tests::link_input_switches_fields_and_ignores_shortcuts ... ok
+test input::tests::named_keys_keep_their_names ... ok
+test input::tests::other_buttons_and_moves_are_ignored ... ok
+test input::tests::palette_input_accepts_text_editing_and_navigation ... ok
+test input::tests::palette_input_ignores_shortcuts_and_other_keys ... ok
+test input::tests::permission_input_switches_fields_and_ignores_shortcuts ... ok
+test input::tests::plain_characters_are_case_insensitive ... ok
+test input::tests::releases_and_repeats_are_ignored ... ok
+test input::tests::right_click_requests_a_context_menu ... ok
+test input::tests::search_input_maps_modes_fields_run_save_and_cancel ... ok
+test input::tests::shift_tab_is_normalized ... ok
+test input::tests::space_is_a_named_key ... ok
+test input::tests::translated_chords_resolve_through_the_keymap ... ok
+test input::tests::unknown_keys_are_ignored ... ok
+test input::tests::unsupported_modifiers_are_ignored ... ok
+test input::tests::virtual_panel_input_maps_navigation_open_and_close ... ok
+test input::tests::wheel_events_become_scrolls ... ok
+test link_dialog::tests::hardlink_dialog_keeps_exact_source_and_only_edits_name ... ok
+test link_dialog::tests::symbolic_dialog_rejects_empty_target_and_invalid_name ... ok
+test link_dialog::tests::symbolic_dialog_switches_fields_and_routes_input ... ok
+test link_dialog::tests::titles_and_nouns_describe_the_link_kind ... ok
+test palette::tests::context_items_include_entry_actions_and_panel_actions ... ok
+test git_status_worker::tests::distinguishes_missing_program_non_repository_and_git_failure ... ok
+test palette::tests::context_menu_navigation_clamps_and_selects ... ok
+test palette::tests::all_keymap_actions_are_listed_with_shortcuts ... ok
+test palette::tests::fuzzy_matching_accepts_ordered_subsequences_case_insensitively ... ok
+test palette::tests::fuzzy_matching_prefers_consecutive_and_word_start_matches ... ok
+test palette::tests::custom_actions_are_listed_and_bound_to_their_contexts ... ok
+test panel::tests::backend_entries_map_to_view_kinds_and_exact_paths ... ok
+test palette::tests::filtering_and_editing_query_reset_the_selection ... ok
+test panel::tests::cursor_moves_within_bounds ... ok
+test panel::tests::date_sort_uses_modification_time_and_missing_metadata_last ... ok
+test panel::tests::empty_panel_ignores_movement_and_marking ... ok
+test panel::tests::entries_can_be_replaced_and_reset_state ... ok
+test palette::tests::selected_returns_the_filtered_command ... ok
+test panel::tests::extensions_are_derived_from_the_last_dot ... ok
+test panel::tests::extension_sort_is_case_insensitive_and_puts_missing_extensions_last ... ok
+test panel::tests::focus_path_keeps_the_cursor_when_the_entry_is_not_visible ... ok
+test panel::tests::hidden_entries_are_filtered_by_default ... ok
+test panel::tests::hidden_entries_do_not_extend_navigation ... ok
+test panel::tests::hidden_navigation_entries_are_not_treated_as_hidden_files ... ok
+test palette::tests::navigation_clamps_to_filtered_results ... ok
+test panel::tests::inversion_toggles_only_visible_entries ... ok
+test panel::tests::marking_toggles_the_current_entry_without_moving_the_cursor ... ok
+test panel::tests::marks_of_hidden_entries_survive_visibility_changes ... ok
+test panel::tests::marks_survive_filtering_and_sorting ... ok
+test archive_worker::tests::create_add_and_integrity_round_trip_in_background ... ok
+test panel::tests::mask_selection_marks_only_visible_entries ... ok
+test panel::tests::mask_selection_respects_the_quick_filter ... ok
+test panel::tests::new_panel_is_empty ... ok
+test panel::tests::name_sort_is_case_insensitive_and_groups_directories_first ... ok
+test panel::tests::page_movement_uses_the_visible_height ... ok
+test panel::tests::panel_entry_names_are_not_trimmed_or_altered ... ok
+test panel::tests::panel_history_back_and_forward_return_paths ... ok
+test panel::tests::panel_history_keeps_non_utf8_paths ... ok
+test panel::tests::panel_titles_are_stable ... ok
+test panel::tests::pending_focus_selects_the_new_entry_after_a_reload ... ok
+test panel::tests::quick_filter_is_applied_after_the_hidden_file_rule ... ok
+test panel::tests::quick_filter_keeps_the_current_entry_when_it_still_matches ... ok
+test panel::tests::quick_filter_matches_names_case_insensitively ... ok
+test panel::tests::reload_keeps_old_entries_until_a_new_listing_arrives ... ok
+test panel::tests::scroll_is_clamped_when_entries_shrink ... ok
+test panel::tests::scrolling_follows_the_cursor ... ok
+test panel::tests::size_sort_puts_known_sizes_first_and_missing_metadata_last ... ok
+test panel::tests::sort_keeps_the_current_entry_selected ... ok
+test panel::tests::symlink_entries_keep_their_kind_and_navigation_flag ... ok
+test panel::tests::the_two_panels_are_distinct ... ok
+test panel::tests::toggling_visibility_clamps_the_cursor ... ok
+test panel::tests::visiting_a_directory_records_history_and_clears_stale_state ... ok
+test panel::tests::visiting_a_directory_requests_a_listing_and_stale_results_are_rejected ... ok
+test panel::tests::visiting_the_same_directory_keeps_the_listing ... ok
+test permission_dialog::tests::editing_clears_errors_and_ignores_control_characters ... ok
+test permission_dialog::tests::invalid_modes_are_rejected_before_any_backend_call ... ok
+test permission_dialog::tests::mode_label_shows_octal_and_symbolic_permissions ... ok
+test permission_dialog::tests::octal_modes_are_parsed_and_bounded ... ok
+test permission_dialog::tests::owner_dialog_rejects_missing_and_non_numeric_ids ... ok
+test permission_dialog::tests::owner_dialog_switches_fields_and_parses_numeric_ids ... ok
+test remote::tests::panel_backends_route_assignments_and_cross_backend_checks ... ok
+test rename_dialog::tests::dialog_keeps_source_and_editable_input ... ok
+test rename_dialog::tests::valid_names_pass_and_invalid_names_are_rejected ... ok
+test remote::tests::read_only_wrappers_refuse_writes_for_local_and_connected_backends ... ok
+test search_dialog::tests::date_parser_handles_leap_days_and_ranges ... ok
+test search_dialog::tests::external_tools_follow_configuration ... ok
+test search_dialog::tests::field_cycling_and_checkbox_toggling_work ... ok
+test search_dialog::tests::build_request_uses_active_directory_and_tools ... ok
+test search_dialog::tests::modes_cycle_both_ways_without_function_keys ... ok
+test search_dialog::tests::saved_filter_requires_valid_search_mode_and_name ... ok
+test search_dialog::tests::size_parser_accepts_units_ranges_and_comparisons ... ok
+test selection::tests::dialog_edits_input_and_clears_errors ... ok
+test selection::tests::empty_pattern_is_rejected ... ok
+test selection::tests::masks_support_star_and_question_mark ... ok
+test selection::tests::invalid_regex_is_rejected_with_a_message ... ok
+test search_worker::tests::compare_files_returns_lines_and_reports_missing_paths ... ok
+test sync_dialog::tests::conflicts_make_the_plan_inapplicable_and_show_an_error ... ok
+test sync_dialog::tests::copy_only_plan_applies_on_the_first_confirmation ... ok
+test sync_dialog::tests::deletion_plan_requires_a_second_explicit_confirmation ... ok
+test sync_dialog::tests::metadata_and_exact_paths_are_exposed ... ok
+test search_worker::tests::worker_runs_search_through_channel_and_returns_results ... ok
+test search_worker::tests::search_outcome_reports_content_matches_and_errors ... ok
+test sync_worker::tests::sync_with_conflict_is_refused_without_touching_either_tree ... ok
+test search_worker::tests::analysis_and_comparison_requests_produce_rows ... ok
+test sync_worker::tests::deletions_require_explicit_confirmation_without_touching_targets ... ok
+test sync_worker::tests::mid_sync_error_stops_and_preserves_the_failed_target ... ok
+test tests::batch_rename_dialog_blocks_colliding_targets ... ok
+test sync_worker::tests::sync_handles_symlinks_as_links_and_never_follows_them ... ok
+test tests::control_c_is_a_force_quit ... ok
+test tests::batch_rename_failure_rolls_back_and_reports_exact_state ... ok
+test sync_worker::tests::one_way_sync_applies_copy_update_and_delete ... ok
+test tests::directory_size_updates_fill_listed_directories_and_keep_exact_errors ... ok
+test sync_worker::tests::worker_threads_deliver_plan_and_execution_results ... ok
+test tests::control_c_during_delete_confirmation_quits_without_deleting ... ok
+test tests::command_requests_run_the_launcher_and_log_program_shell_and_error_outcomes ... ok
+test tests::link_dialog_cancel_creates_nothing ... ok
+test tests::listing_errors_reach_the_status_line ... ok
+test tests::custom_action_requests_run_the_launcher_and_log_outcomes ... ok
+test tests::pending_delete_escape_cancels_without_deleting ... ok
+test tests::pending_delete_removes_a_file_and_refreshes_the_panel ... ok
+test tests::pending_copy_rejection_leaves_the_existing_target_untouched ... ok
+test tests::pending_delete_stops_at_permission_error_and_keeps_later_targets ... ok
+test tests::pending_delete_removes_a_non_empty_directory_without_following_links ... ok
+test tests::pending_hardlink_links_a_file_and_refuses_a_directory ... ok
+test tests::pending_link_reports_permission_errors_with_the_exact_path ... ok
+test tests::pending_delete_removes_marked_entries_including_non_utf8 ... ok
+test tests::pending_batch_rename_executes_scenario_four_and_undo_restores_names ... ok
+test tests::pending_delete_with_an_empty_panel_deletes_nothing ... ok
+test tests::pending_move_collision_confirms_and_replaces_the_target ... ok
+test tests::pending_copy_runs_through_the_backend_and_confirms_collisions ... ok
+test tests::pending_move_refuses_moving_a_directory_into_itself_via_an_alias ... ok
+test tests::pending_move_moves_between_panels_and_refreshes_both ... ok
+test tests::pending_move_moves_from_the_right_panel_to_the_left ... ok
+test tests::pending_listings_are_loaded_from_the_backend ... ok
+test tests::pending_move_rejection_leaves_both_entries_untouched ... ok
+test tests::pending_symlink_requires_confirmation_for_a_missing_target ... ok
+test tests::pending_rename_runs_through_the_backend_and_focuses_the_result ... ok
+test tests::plain_c_and_other_control_keys_are_not_force_quits ... ok
+test tests::permanent_delete_clears_batch_undo ... ok
+test tests::pending_symlink_creates_relative_and_absolute_links_without_overwriting ... ok
+test tests::pty_shell_launch_restores_terminal_helper ... ok
+test tests::undo_collision_is_refused_with_the_exact_path_and_can_be_retried ... ok
+test theme::tests::active_panel_is_bold_and_cyan_with_colors ... ok
+test theme::tests::active_panel_stays_bold_without_colors ... ok
+test tests::remote_panel_restricts_local_actions_and_honors_backend_capabilities ... ok
+test theme::tests::any_non_empty_no_color_value_disables_colors ... ok
+test theme::tests::cursor_uses_reverse_video ... ok
+test theme::tests::danger_style_is_bold_red_with_colors_and_bold_without ... ok
+test theme::tests::directories_are_bold_blue ... ok
+test theme::tests::empty_no_color_value_does_not_disable_colors ... ok
+test theme::tests::every_special_kind_uses_a_named_terminal_color ... ok
+test theme::tests::inactive_panel_has_no_emphasis ... ok
+test theme::tests::kind_display_is_human_readable ... ok
+test theme::tests::marks_are_yellow_with_colors_and_bold_without ... ok
+test theme::tests::no_color_removes_every_foreground_color ... ok
+test theme::tests::no_color_is_off_without_the_variable ... ok
+test theme::tests::notices_are_yellow_only_with_colors ... ok
+test theme::tests::regular_files_keep_the_terminal_default ... ok
+test tests::cancel_transfer_action_preserves_source_and_leaves_ui_responsive ... ok
+test tests::connection_failure_keeps_local_panel_and_missing_profiles_are_reported_safely ... ok
+test tests::copy_to_other_panel_from_palette_uses_background_worker_and_reports_progress ... ok
+test transfer_worker::tests::background_copy_reports_progress_and_completes ... ok
+test transfer_worker::tests::cancellation_preserves_target_and_source_and_ui_handles_input_while_running ... ok
+test selection::tests::regex_matching_is_case_insensitive ... ok
+test transfer_worker::tests::failure_in_the_middle_of_queued_transfer_preserves_target_and_source ... ok
+test tests::pty_shell_launch_releases_and_restores_terminal_on_success_and_error ... ok
+test tests::forged_archive_writes_are_refused_in_read_only_mode_and_test_remains_allowed ... ok
+test ui::tests::batch_rename_dialog_fits_tiny_terminals_without_panicking ... ok
+test ui::tests::applied_filter_limits_rows_and_is_shown_in_the_status_line ... ok
+test ui::tests::all_hidden_entries_get_an_explanation ... ok
+test tests::forged_batch_rename_and_undo_are_refused_in_read_only_mode ... ok
+test tests::profiles_open_from_action_and_palette_then_async_connection_routes_remote_listings ... ok
+test ui::tests::config_dialog_fits_tiny_terminals_without_panicking ... ok
+test tests::remote_to_remote_copy_uses_two_profile_backends_and_background_worker ... ok
+test tests::forged_file_write_requests_are_refused_in_read_only_mode_and_logged ... ok
+test transfer_worker::tests::a_failed_parallel_transfer_does_not_damage_others_or_sources ... ok
+test ui::tests::broken_link_confirmation_renders_exact_paths ... ok
+test ui::tests::background_directory_size_update_is_rendered_in_the_size_column ... ok
+test tests::forged_sync_plan_and_apply_requests_are_refused_in_read_only_mode ... ok
+test ui::tests::chmod_dialog_renders_current_and_resulting_permissions ... ok
+test ui::tests::both_panels_and_titles_are_visible ... ok
+test ui::tests::chown_dialog_renders_current_owner_fields_and_preview ... ok
+test ui::tests::config_dialog_overlay_shows_settings_values_and_session_scope ... ok
+test tests::forged_transfer_requests_are_refused_in_read_only_mode_without_starting_workers ... ok
+test tests::requested_transfer_runs_through_event_loop_helpers_and_reports_completion ... ok
+test tests::read_only_refuses_forged_editor_and_run_requests_but_allows_system_open ... ok
+test tests::read_only_refuses_forged_command_requests_and_logs_them ... ok
+test ui::tests::context_menu_renders_entry_actions_at_the_pointer ... ok
+test tests::read_only_refuses_forged_custom_action_requests_and_logs_them ... ok
+test ui::tests::create_dialog_renders_validation_errors ... ok
+test ui::tests::create_dialog_renders_kind_input_and_hint ... ok
+test tests::shell_requests_launch_log_and_report_errors_and_read_only_refusal ... ok
+test ui::tests::context_menu_near_the_edge_stays_inside_the_terminal ... ok
+test ui::tests::batch_rename_dialog_renders_rules_preview_and_errors ... ok
+test ui::tests::cursor_row_uses_reverse_video ... ok
+test ui::tests::configuring_name_only_hides_metadata_columns ... ok
+test ui::tests::copy_dialog_renders_source_input_and_hint ... ok
+test tests::cross_backend_move_succeeds_through_worker_and_failure_preserves_both_sides ... ok
+test ui::tests::delete_confirmation_highlights_recursive_directory_removal ... ok
+test ui::tests::entries_are_drawn_inside_the_panel ... ok
+test ui::tests::filter_prompt_replaces_the_status_line ... ok
+test ui::tests::favorites_overlay_lists_labels_and_paths ... ok
+test ui::tests::hidden_entries_are_not_drawn ... ok
+test ui::tests::filter_without_matches_explains_the_empty_panel ... ok
+test ui::tests::file_info_on_empty_panel_leaves_an_honest_notice ... ok
+test ui::tests::entries_render_in_sorted_order_with_directories_first ... ok
+test ui::tests::left_panel_starts_emphasized ... ok
+test ui::tests::file_types_use_terminal_colors ... ok
+test ui::tests::connections_overlay_and_remote_panel_markers_are_rendered ... ok
+test ui::tests::config_dialog_renders_edited_values_and_validation_errors ... ok
+test tests::transfer_queue_runs_multiple_requests_in_order_and_keeps_ui_responsive ... ok
+test ui::tests::palette_fits_tiny_terminals_without_panicking ... ok
+test ui::tests::narrow_panels_drop_metadata_columns_before_the_name ... ok
+test ui::tests::hard_link_dialog_renders_source_and_validation_error ... ok
+test ui::tests::delete_confirmation_renders_count_target_and_permanent_warning ... ok
+test ui::tests::long_lists_scroll_to_keep_the_cursor_visible ... ok
+test ui::tests::no_color_keeps_the_active_panel_bold_without_color ... ok
+test ui::tests::notices_replace_the_hint_in_the_status_line ... ok
+test ui::tests::marked_entries_get_a_star_prefix ... ok
+test ui::tests::moving_the_cursor_moves_the_highlight ... ok
+test ui::tests::no_color_removes_entry_colors ... ok
+test ui::tests::file_info_overlay_shows_metadata_and_closes_on_cancel ... ok
+test ui::tests::favorites_overlay_moves_the_highlight_and_closes_after_choice ... ok
+test ui::tests::custom_actions_render_in_the_palette_and_context_menu ... ok
+test ui::tests::move_confirmation_renders_exact_source_and_target_and_cancel_notice ... ok
+test ui::tests::rename_dialog_renders_source_input_and_hint ... ok
+test ui::tests::size_and_date_columns_render_known_metadata ... ok
+test ui::tests::missing_metadata_is_rendered_as_a_dash ... ok
+test ui::tests::status_line_labels_commands_that_receive_selected_files ... ok
+test ui::tests::quick_preview_shows_binary_metadata_and_exact_errors_without_a_viewer ... ok
+test ui::tests::rename_dialog_renders_validation_errors ... ok
+test ui::tests::panels_are_side_by_side ... ok
+test ui::tests::permission_dialogs_render_validation_errors ... ok
+test ui::tests::selection_dialog_renders_mode_input_and_hint ... ok
+test ui::tests::sort_indicator_reflects_the_cycle ... ok
+test ui::tests::selection_dialog_renders_validation_errors ... ok
+test ui::tests::switching_panel_moves_the_emphasis ... ok
+test ui::tests::status_line_shows_the_current_directory ... ok
+test ui::tests::quick_preview_renders_in_the_other_panel_and_closes_on_escape ... ok
+test ui::tests::status_line_shows_position_and_mark_count ... ok
+test ui::tests::status_line_shows_the_active_panel ... ok
+test ui::tests::palette_overlay_shows_query_commands_and_shortcuts ... ok
+test virtual_panel::tests::current_entry_keeps_exact_path ... ok
+test ui::tests::replacement_confirmation_renders_exact_target_and_cancel_shows_reason ... ok
+test ui::tests::search_dialog_renders_modes_fields_and_validation_errors ... ok
+test ui::tests::status_line_renders_paused_and_queued_operations ... ok
+test virtual_panel::tests::empty_panel_has_no_current_entry_and_stays_at_zero ... ok
+test virtual_panel::tests::navigation_covers_arrows_pages_home_and_end ... ok
+test ui::tests::symbol_link_dialog_renders_both_fields_and_hint ... ok
+test ui::tests::palette_without_matches_explains_the_empty_list_and_closes_on_escape ... ok
+test ui::tests::toggling_hidden_shows_the_entries_and_status_indicator ... ok
+test ui::tests::testbackend_archive_key_mapping_and_invalid_archive_error ... ok
+test ui::tests::testbackend_archive_extraction_from_palette_uses_background_channel ... ok
+test ui::tests::status_line_shows_active_directory_git_status ... ok
+test ui::tests::testbackend_archive_enter_navigation_and_escape_preserve_panel_state ... ok
+test ui::tests::status_line_shows_read_only_warning_and_refusal_notice ... ok
+test ui::tests::status_line_renders_transfer_progress_and_error_state ... ok
+test ui::tests::testbackend_archive_errors_show_exact_paths_and_small_terminal_renders ... ok
+test ui::tests::virtual_panel_renders_results_cursor_errors_and_empty_state ... ok
+test ui::tests::status_line_renders_command_line_cursor_shell_marker_and_read_only_warning ... ok
+test ui::tests::sync_plan_dialog_renders_exact_paths_change_types_and_delete_confirmation ... ok
+test transfer_worker::tests::pause_stops_further_files_and_resume_completes_without_damaging_target ... ok
+test tests::pause_and_resume_actions_control_queued_transfer_without_damaging_target ... ok
+test transfer_worker::tests::configured_concurrency_runs_at_most_two_transfers_at_once ... ok
+
+failures:
+
+---- git_status_worker::tests::reports_clean_and_changed_worktrees stdout ----
+
+thread 'git_status_worker::tests::reports_clean_and_changed_worktrees' (29955) panicked at crates/tui/src/git_status_worker.rs:134:9:
+assertion `left == right` failed
+  left: Failed
+ right: Clean
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    git_status_worker::tests::reports_clean_and_changed_worktrees
+
+test result: FAILED. 492 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p rcommander-tui --lib`
+=== cargo build ===
+   Compiling rcommander-config v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/config)
+   Compiling rcommander-fs-remote v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/fs-remote)
+   Compiling rcommander-tui v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/tui)
+   Compiling rcommander-app v0.1.0 (/home/sec/DEVEL/AI/rcommander/crates/app)
+    Finished `release` profile [optimized] target(s) in 25.31s
+=== Dokončeno: po 28. prosinec 2026, 16:08:08 CET ===

@@ -25,7 +25,7 @@ use crate::copy_dialog::CopyDialog;
 use crate::create_dialog::CreateDialog;
 use crate::delete_dialog::DeleteDialog;
 use crate::geometry;
-use crate::git_status_worker::{GitStatusOutcome, GitStatusState};
+use crate::git_status_worker::GitStatusState;
 use crate::link_dialog::{LinkDialog, LinkField, LinkKind};
 use crate::palette::{CommandPalette, ContextMenu};
 use crate::panel::{Panel, PanelEntry, PanelId};
@@ -1672,28 +1672,6 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
         spans.push(Span::raw(format!(" · {} marked", panel.marked_count())));
     }
 
-    if app.git_status_directory().is_some() {
-        let label = app
-            .git_status()
-            .map(GitStatusState::label)
-            .unwrap_or("git checking");
-        spans.push(Span::raw(format!(" · {label}")));
-    }
-
-    if app.show_hidden() {
-        spans.push(Span::raw(" · hidden shown"));
-    }
-
-    spans.push(Span::raw(format!(" · sort {}", panel.sort_key().label())));
-
-    if !panel.filter().is_empty() {
-        spans.push(Span::raw(format!(" · filter \"{}\"", panel.filter())));
-    }
-
-    if let Some(path) = panel.current_directory() {
-        spans.push(Span::raw(format!(" · {}", display_path(path))));
-    }
-
     if let Some(connection) = app.panel_connection(id) {
         spans.push(Span::raw(format!(" · remote {}", connection.profile_name)));
     }
@@ -1723,8 +1701,32 @@ fn status_line(app: &App, theme: Theme) -> Paragraph<'_> {
     }
 
     if let Some(notice) = app.notice() {
+        // Keep notices visible on narrow terminals. Read-only and transfer
+        // state above remain visible; optional directory metadata can wait.
         spans.push(Span::styled(format!("  {notice}"), theme.notice_style()));
     } else {
+        if app.git_status_directory().is_some() {
+            let label = app
+                .git_status()
+                .map(GitStatusState::label)
+                .unwrap_or("git checking");
+            spans.push(Span::raw(format!(" · {label}")));
+        }
+
+        if app.show_hidden() {
+            spans.push(Span::raw(" · hidden shown"));
+        }
+
+        spans.push(Span::raw(format!(" · sort {}", panel.sort_key().label())));
+
+        if !panel.filter().is_empty() {
+            spans.push(Span::raw(format!(" · filter \"{}\"", panel.filter())));
+        }
+
+        if let Some(path) = panel.current_directory() {
+            spans.push(Span::raw(format!(" · {}", display_path(path))));
+        }
+
         spans.push(Span::raw("  Space mark · Alt+S sort · Ctrl+F filter"));
     }
 
@@ -1744,6 +1746,7 @@ mod tests {
 
     use super::*;
     use crate::app::{FavoriteDirectory, ShellOptions};
+    use crate::git_status_worker::GitStatusOutcome;
     use crate::input::{
         CommandLineInput, ConfigDialogInput, FilterInput, PaletteInput, PointerEvent, PointerKind,
         SearchInput, VirtualPanelInput,

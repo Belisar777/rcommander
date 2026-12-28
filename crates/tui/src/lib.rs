@@ -91,8 +91,8 @@ pub use confirm_dialog::ConfirmDialog;
 pub use copy_dialog::CopyDialog;
 pub use create_dialog::{CreateDialog, CreateKind};
 pub use delete_dialog::{DeleteDialog, DeleteTarget};
-pub use history::DirectoryHistory;
 pub use git_status_worker::{GitStatusOutcome, GitStatusState, check_git_status, spawn_git_status};
+pub use history::DirectoryHistory;
 pub use info::FileInfo;
 pub use input::{
     BatchRenameInput, CommandLineInput, ConfigDialogInput, FilterInput, LinkInput, PaletteInput,

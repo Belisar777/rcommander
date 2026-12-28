@@ -1782,10 +1782,7 @@ mod tests {
         assert_eq!(config.panels.sort_by, SortKey::Name);
         assert_eq!(config.panels.columns, vec![Column::Name]);
         assert_eq!(config.keybindings.profile, KeyProfile::Default);
-        assert_eq!(
-            config.keybindings.run_command_with_selection,
-            "Alt+Shift+F"
-        );
+        assert_eq!(config.keybindings.run_command_with_selection, "Alt+Shift+F");
         assert_eq!(config.keybindings.cycle_sort, "Alt+S");
         assert_eq!(config.keybindings.quick_filter, "Ctrl+F");
         assert_eq!(config.keybindings.history_back, "Alt+Left");

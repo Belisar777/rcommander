@@ -3880,7 +3880,12 @@ impl App {
     /// is marked. Paths stay lossless for non-UTF-8 names.
     fn command_selection_paths(&self) -> Vec<PathBuf> {
         let panel = self.panel(self.active_panel);
-        let marked: Vec<PathBuf> = panel.marked_paths().map(Path::to_path_buf).collect();
+        let marked: Vec<PathBuf> = panel
+            .entries()
+            .iter()
+            .filter(|entry| panel.is_marked(&entry.path))
+            .map(|entry| entry.path.clone())
+            .collect();
         if !marked.is_empty() {
             return marked;
         }
@@ -10100,7 +10105,8 @@ action = "file-tool"
         ]);
         app.panel_mut(PanelId::Left).set_cursor(0, true);
         app.panel_mut(PanelId::Left).toggle_mark(true);
-        app.panel_mut(PanelId::Left).set_cursor(2, true);
+        // Entries are displayed in name order: first, raw, unmarked.
+        app.panel_mut(PanelId::Left).set_cursor(1, true);
         app.panel_mut(PanelId::Left).toggle_mark(true);
 
         app.handle_action(Action::RunCommandWithSelection);
@@ -10111,10 +10117,10 @@ action = "file-tool"
         let CommandRequestKind::Program { arguments, .. } = request.kind else {
             panic!("expected program request");
         };
-        assert_eq!(arguments, vec![
-            OsString::from("/work/first"),
-            raw_path.into_os_string(),
-        ]);
+        assert_eq!(
+            arguments,
+            vec![OsString::from("/work/first"), raw_path.into_os_string(),]
+        );
     }
 
     #[test]
@@ -10128,8 +10134,11 @@ action = "file-tool"
         );
 
         let mut app = app_in_directory("/work");
-        app.panel_mut(PanelId::Left)
-            .set_entries(vec![listing_entry("one", EntryKind::Regular, "/work/one")]);
+        app.panel_mut(PanelId::Left).set_entries(vec![listing_entry(
+            "one",
+            EntryKind::Regular,
+            "/work/one",
+        )]);
         app.handle_action(Action::RunCommandWithSelection);
         type_command_line(&mut app, "!printf selected");
         app.handle_command_line_input(CommandLineInput::Confirm);
@@ -10137,7 +10146,10 @@ action = "file-tool"
         assert!(app.command_line_editing());
         assert!(app.take_command_request().is_none());
         assert!(app.command_history().is_empty());
-        assert!(app.notice().is_some_and(|notice| notice.contains("leading !")));
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("leading !"))
+        );
     }
 
     #[test]

@@ -1642,7 +1642,11 @@ E8-T06 až E8-T08 jsou `TODO`.
   aktuální položku, víc označených cest včetně non-UTF8, prázdný panel,
   odmítnutí shellu, keymapu, vykreslení a limit launcheru. Povinné kontroly
   se spustí souhrnně s E8-T05 na Ubuntu; po úspěchu změnit oba stavy na
-  `DONE` a zapsat výsledky.
+  `DONE` a zapsat výsledky. `cargo check --workspace --all-targets` a
+  `cargo test --workspace` následně prošly; zbývá `cargo fmt --all --
+  --check` a Clippy, jejichž komponenty (`cargo-fmt`, `cargo-clippy`) v
+  aktuálním prostředí chybí. Označené cesty se nyní předávají stabilně v
+  pořadí položek panelu.
   Bez nové závislosti.
 
 ### E8-T05 — Git status v panelu
@@ -1662,9 +1666,10 @@ E8-T06 až E8-T08 jsou `TODO`.
   - funkce 178 a 179 nejsou dostupné;
   - fake Git testy pokrývají čistý/špinavý stav, chybu, chybějící program,
     non-UTF8 cestu a worker.
-- Stav: **BLOCKED** (2026-12-28). Implementace je připravena; povinné
-  kontroly E8-T04 a E8-T05 se spustí souhrnně na Ubuntu po dokončení obou
-  úkolů. Poté aktualizovat oba stavy podle výsledku.
+- Stav: **BLOCKED** (2026-12-28). `cargo check --workspace --all-targets`
+  a `cargo test --workspace` prošly; `cargo-fmt` a `cargo-clippy` nejsou v
+  aktuálním prostředí dostupné. Zbývá spustit fmt/Clippy a poté aktualizovat
+  oba stavy podle výsledku.
 
 ### E8-T06 — Práce s root právy přes sudo/polkit
 
