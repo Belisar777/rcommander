@@ -1641,11 +1641,11 @@ E8-T07 a E8-T08 jsou `TODO`.
   Explicitní `!` shell je v této akci odmítnut, prázdný panel ohlásí důvod
   a launcher odmítá více než 1 024 argumentů před spuštěním. Testy pokrývají
   aktuální položku, víc označených cest včetně non-UTF8, prázdný panel,
-  odmítnutí shellu, keymapu, vykreslení a limit launcheru. Povinné kontroly
-  kontroly po commitu `b53a01c` ještě nebyly spuštěny. V předchozím běhu
-  prošly fmt/check/Clippy/release, ale workspace test selhal v jednom testu
-  E8-T05 (492 prošlé, 1 selhalo). Po čistém společném běhu změnit oba stavy
-  na `DONE` a zapsat výsledky. Označené cesty se předávají stabilně v pořadí
+  odmítnutí shellu, keymapu, vykreslení a limit launcheru. V logu z
+  2026-12-28 `cargo fmt --check` našel formátovací rozdíly a check/Clippy/test
+  selhaly na dvou typech `&TempDir` místo `&Path` v testech T06. Release build
+  sám prošel, ale neověřil testy. Po opravě zopakovat společný běh T04–T06 a
+  teprve potom měnit stavy na `DONE`. Označené cesty se předávají stabilně v pořadí
   položek panelu.
   Bez nové závislosti.
 
@@ -1666,10 +1666,10 @@ E8-T07 a E8-T08 jsou `TODO`.
   - funkce 178 a 179 nejsou dostupné;
   - fake Git testy pokrývají čistý/špinavý stav, chybu, chybějící program,
     non-UTF8 cestu a worker.
-- Stav: **BLOCKED** (2026-12-28). Před commitem `b53a01c` prošly fmt/check/
-  Clippy/release; `cargo test --workspace` selhal v
-  `reports_clean_and_changed_worktrees` (492 prošlé, 1 selhalo). Commit
-  přišel až po logu, proto je potřeba společný kontrolní běh zopakovat.
+- Stav: **BLOCKED** (2026-12-28). Starší log před `b53a01c` měl neúspěšný
+  test `reports_clean_and_changed_worktrees` (492 prošlé, 1 selhalo). Nový
+  společný běh T04–T06 se zastavil při kompilaci testů T06 kvůli dvěma
+  nesprávným typům v testech; Git status test tedy znovu nedoběhl.
 
 ### E8-T06 — Práce s root právy přes sudo/polkit
 
@@ -1692,7 +1692,10 @@ E8-T07 a E8-T08 jsou `TODO`.
 - Stav: **BLOCKED** (2026-12-28) do společné kontroly T04–T06 na Ubuntu.
   Implementováno je pouze uživatelem schválené minimum pro funkce 182–183;
   neznamená to eskalaci kopírování, mazání ani dalších zápisů. Bez nové
-  závislosti; ADR-064.
+  závislosti; ADR-064. Log `log-cargo.txt` odhalil dvě volání test helperů
+  s `&TempDir` místo `temp.path()`; formátování také vyžaduje `cargo fmt`.
+  Tyto opravy jsou připravené v pracovním stromu; všechny kontroly je nutné
+  zopakovat.
 
 ### E8-T07 — Pracovní relace a obnovení poslední relace
 

@@ -20,13 +20,15 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný balík:** E8-T04 až E8-T06. Předchozí kontrola T04–T05
-  prošla fmt/check/Clippy/release, ale měla jeden neúspěšný Git status test
-  (492 prošlé, 1 selhalo) a proběhla před commitem `b53a01c`. Nová společná
-  kontrola po T06 zatím neběžela; všechny tři úkoly zůstávají `BLOCKED`.
-- **Další krok:** na Ubuntu provést jednou povinné kontroly z `AGENTS.md` §6
-  pro E8-T04 až E8-T06, včetně release build. Při chybě opravit příčinu,
-  zopakovat celý balík a zapsat výsledky. E8-T07/T08 nezačínat bez pokynu.
+- **Rozpracovaný balík:** E8-T04 až E8-T06 zůstává `BLOCKED`. Nový
+  `log-cargo.txt` (commit `3fb5d03`) uvádí formátovací rozdíly a dva
+  `E0308` v testech T06 (`&TempDir` předaný helperu očekávajícímu `&Path`).
+  Check, Clippy a testy se zastavily na kompilaci; release build skončil
+  úspěšně, ale testovací cíle neověřil.
+- **Další krok:** po commitu oprav spustit na Ubuntu znovu jednou všechny
+  povinné kontroly `cargo fmt --all -- --check`, `cargo check --workspace
+  --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` a `cargo build --release`. E8-T07/T08 nezačínat.
 - **Režim schvalování:** uživatel výslovně požádal o práci po dvou úkolech
   se souhrnnou kontrolou a následně určil, že se T06 má přidat do stejného
   běhu. E8-T04 až E8-T06 proto tvoří jeden balík; další úkol nezačínat bez
@@ -52,8 +54,9 @@
 - **E8-T06:** přidáno zjištění root stavu, jednorázové potvrzení pro chmod/chown
   po `PermissionDenied`, zákaz fallbacku v read-only/root/vzdáleném režimu a
   spuštění sudo přes oddělené argumenty po uvolnění terminálu. Testy používají
-  falešné sudo; žádný privilegovaný příkaz se skutečně nespouštěl. Výsledek
-  čeká na společný Ubuntu běh T04–T06.
+  falešné sudo; žádný privilegovaný příkaz se skutečně nespouštěl. Log
+  `3fb5d03` našel dvě chyby typů v test helper voláních a formátovací rozdíly;
+  opraveno v aktuálním pracovním stromu. Výsledek čeká na nový společný běh.
 - **Nástroje (historicky):** na žádost uživatele doplněny chybějící nástroje
   bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,

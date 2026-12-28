@@ -19,9 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use rcommander_config::{Config, CustomAction, PATH_PLACEHOLDER};
-use rcommander_tui::{
-    FileLauncher, PermissionRequest, ShellKind, sudo_permission_arguments,
-};
+use rcommander_tui::{FileLauncher, PermissionRequest, ShellKind, sudo_permission_arguments};
 
 /// Program used for the system MIME association.
 const GIO_PROGRAM: &str = "gio";
@@ -1333,7 +1331,7 @@ args = ["{{path}}"]
     fn privileged_permission_runs_fake_sudo_with_separate_exact_arguments() {
         let temp = TempDir::new().expect("temp dir");
         let record = temp.path().join("sudo-args");
-        let sudo = recording_script(&temp, "fake-sudo", &record);
+        let sudo = recording_script(temp.path(), "fake-sudo", &record);
         let launcher = Launcher::new(Vec::new()).with_sudo_program(&sudo);
         let target = PathBuf::from(OsString::from_vec(b"/work/a;$(touch pwned)-\xff".to_vec()));
         let request = PermissionRequest {
@@ -1356,7 +1354,7 @@ args = ["{{path}}"]
     #[test]
     fn privileged_permission_reports_sudo_denial_and_missing_program() {
         let temp = TempDir::new().expect("temp dir");
-        let denied = write_script(&temp, "fake-sudo-denied", "exit 1");
+        let denied = write_script(temp.path(), "fake-sudo-denied", "exit 1");
         let request = PermissionRequest {
             panel: rcommander_tui::PanelId::Left,
             target: temp.path().join("target"),

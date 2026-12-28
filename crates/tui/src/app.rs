@@ -1758,10 +1758,7 @@ impl App {
         request: PermissionRequest,
         reason: &str,
     ) -> bool {
-        if self.read_only
-            || self.running_as_root
-            || self.panel_connection(request.panel).is_some()
-        {
+        if self.read_only || self.running_as_root || self.panel_connection(request.panel).is_some() {
             return false;
         }
 
@@ -8688,7 +8685,10 @@ mod tests {
         let request = PermissionRequest {
             panel: PanelId::Left,
             target: PathBuf::from("/work/file"),
-            change: PermissionChange::Owner { uid: 1000, gid: 1000 },
+            change: PermissionChange::Owner {
+                uid: 1000,
+                gid: 1000,
+            },
         };
         let mut read_only = App::with_options(ShellOptions {
             read_only: true,
@@ -8712,7 +8712,10 @@ mod tests {
         let request = PermissionRequest {
             panel: PanelId::Left,
             target: PathBuf::from("/work/file"),
-            change: PermissionChange::Owner { uid: 1000, gid: 1000 },
+            change: PermissionChange::Owner {
+                uid: 1000,
+                gid: 1000,
+            },
         };
         assert!(app.offer_privileged_permission(request, "permission denied"));
 

@@ -75,8 +75,8 @@ pub use app::{
     App, BatchRenameRequest, BatchUndoRequest, CommandRequest, CommandRequestKind,
     ConnectionRequest, CopyRequest, CreateRequest, DeleteRequest, FavoriteDirectory,
     LinkConfirmation, LinkRequest, MoveRequest, OpenKind, OpenRequest, PanelConnection,
-    PermissionChange, PermissionRequest, READ_ONLY_WARNING, RenameRequest, ShellKind, ShellOptions,
-    PrivilegeConfirmation, ShellRequest, TransferDisplay, TransferQueueItem, UndoOutcome,
+    PermissionChange, PermissionRequest, PrivilegeConfirmation, READ_ONLY_WARNING, RenameRequest,
+    ShellKind, ShellOptions, ShellRequest, TransferDisplay, TransferQueueItem, UndoOutcome,
     connection_label, sudo_permission_arguments,
 };
 pub use archive_panel::{ArchivePanel, ArchiveRow};
@@ -1451,7 +1451,10 @@ fn run_pending_privileged_permission(
     };
 
     if app.is_read_only() {
-        app.finish_permission(&request, Err(CoreError::read_only("privileged permission change")));
+        app.finish_permission(
+            &request,
+            Err(CoreError::read_only("privileged permission change")),
+        );
         return Ok(());
     }
     if app.running_as_root() {
