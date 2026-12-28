@@ -2611,9 +2611,9 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření v kódu:** Testy v `crates/tui/src/app.rs` pokrývají aktuální
   položku, vícenásobný výběr včetně non-UTF8, prázdný panel a odmítnutí
   shellu; UI test ověřuje popisek. `crates/app/src/launch.rs` ověřuje limit
-  argumentů. Povinné příkazy z `AGENTS.md` §6 se spustí souhrnně s E8-T05
-  na Ubuntu, protože na tomto Windows počítači není dostupný `cargo` a
-  projekt používá Unix API.
+  argumentů. Před commitem `b53a01c` prošly fmt/check/Clippy/release, ale
+  workspace test selhal v testu E8-T05; po commitu je nutné společný běh
+  zopakovat.
 - **Závislosti:** Bez nových crate.
 
 ## ADR-063 — Asynchronní Git status aktivního adresáře (E8-T05)
@@ -2632,6 +2632,7 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření v kódu:** `crates/tui/src/git_status_worker.rs` používá falešné
   Git skripty pro čistý/změněný stav, chybějící program, chybu, non-UTF8
   argument a asynchronní kanál. `crates/tui/src/app.rs` ověřuje odmítnutí
-  zastaralého výsledku; `crates/tui/src/ui.rs` vykreslení. Povinné příkazy
-  z `AGENTS.md` §6 se spustí souhrnně pro E8-T04 a E8-T05 na Ubuntu.
+  zastaralého výsledku; `crates/tui/src/ui.rs` vykreslení. Před commitem
+  `b53a01c` test `reports_clean_and_changed_worktrees` selhal v workspace
+  běhu; po commitu je nutné společné kontroly z `AGENTS.md` §6 zopakovat.
 - **Závislosti:** Bez nových crate.

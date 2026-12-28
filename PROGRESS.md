@@ -19,12 +19,11 @@
   184–190, 197–198), E7-T06 (log operací a režim pouze pro čtení, funkce
   197, 198), E7-T05, E7-T04, E7-T03, E7-T02, E7-T01, E6-T08 a E6-T01 až
   E6-T07, etapa 5 a etapa 4.
-- **Rozpracovaný balík:** E8-T04 a E8-T05 — implementace, check a testy
-  prošly. Chybí automatické ověření formatterem a Clippy, protože jejich
-  komponenty nejsou v aktuálním prostředí dostupné; oba úkoly zůstávají
-  `BLOCKED`.
-- **Další krok:** zpřístupnit `cargo-fmt` a `cargo-clippy`, spustit zbývající
-  kontroly a podle výsledku aktualizovat stav E8-T04 + E8-T05. E8-T06 až
+- **Rozpracovaný balík:** E8-T04 a E8-T05 — `cargo fmt`, `cargo check`,
+  Clippy a release build prošly. Workspace test selhal v jednom Git status
+  testu (492 prošlé, 1 selhalo); oba úkoly zůstávají `BLOCKED`.
+- **Další krok:** zopakovat povinné kontroly po commitu `b53a01c`, ověřit
+  Git status test a podle výsledku aktualizovat E8-T04 + E8-T05. E8-T06 až
   E8-T08 zůstávají `TODO`.
 - **Režim schvalování:** uživatel výslovně požádal o práci po dvou úkolech
   se souhrnnou kontrolou. E8-T04 + E8-T05 tvoří první takový balík; další
@@ -39,21 +38,21 @@
   `dc4db86`). Povinné kontroly na Ubuntu prošly; 1 028 testů prošlo,
   0 selhalo, 7 bylo ignorováno. Falešné programy i PTY obnova TUI jsou
   mezi provedenými testy.
-- **E8-T04:** doplněna akce pro spuštění příkazu s výběrem, bezpečné přidání
-  cest jako argumentů, limit 1 024 argumentů a testy. V této relaci nebyly
-  spuštěny cargo kontroly; uživatelský pracovní diff `log-cargo.txt` nebyl
-  součástí změn E8-T04. Následně check a testy prošly; předání označených
-  cest bylo stabilizováno podle pořadí položek panelu.
+- **E8-T04:** doplněna akce pro příkaz s výběrem a limit 1 024 argumentů.
+  `cargo check` prošel; souhrnný workspace test skončil chybou v testu
+  E8-T05. Commit `b53a01c` stabilizuje pořadí předávaných cest; log vznikl
+  před tímto commitem.
 - **E8-T05:** přidán read-only Git status aktivního lokálního adresáře na
   workeru, stavový řádek, ochrana proti zastaralým výsledkům a fake Git testy.
-  Check a testy prošly; status workeru jednou přechodně selhal a při
-  samostatném opakování prošel.
-- **Nástroje (historicky):** na žádost uživatele doplněny chybějící nástroje bez rootu
+  Check prošel; `reports_clean_and_changed_worktrees` v workspace běhu
+  selhal. Log neobsahuje výsledek samostatného opakování.
+- **Nástroje (historicky):** na žádost uživatele doplněny chybějící nástroje
+  bez rootu
   (Ubuntu balíčky rozbalené do `~/.local`): `rustfmt`/`cargo-fmt` 1.8.0,
   `clippy`/`cargo-clippy` 0.1.93, `rg` (ripgrep) 15.1.0, `fd`/`fdfind`
   10.3.0, `7z`/`7za`/`7zr`/`7zz` 26.00, `unrar` 7.2.4 a `unrar-free` 0.3.3.
-  V aktuálním běhu však `cargo fmt` a `cargo clippy` hlásí chybějící
-  subcommandy; nelze je započítat jako ověřené.
+  V `log-cargo.txt` `cargo fmt`, Clippy a release build prošly; workspace
+  test selhal v jednom testu. Výstup vznikl před commitem `b53a01c`.
 
 ## 2. Dokončeno
 
@@ -544,7 +543,8 @@
 ## 3. Rozpracováno
 
 - E8-T03 je `DONE` (169–171, 173). E8-T04 (174–176) a E8-T05 (177) jsou
-  implementované; check a testy prošly, ale `BLOCKED` do ověření fmt/Clippy.
+  implementované, ale `BLOCKED`: workspace test před commitem `b53a01c`
+  selhal v jednom Git status testu.
 - Předchozí necommitnutá práce na `QuickPreview` v `crates/config/src/keymap.rs`
   a `crates/tui/src/app.rs` byla 2026-12-19 po schválení uživatele zazálohována
   do `/tmp/opencode/rcommander-wip-20261219/worktree.patch` (včetně kopií
@@ -556,13 +556,12 @@
 - E8-T03: Ubuntu log `log-cargo.txt`; `cargo fmt`, `cargo check`, `cargo
   clippy`, `cargo test` a `cargo build --release` prošly. Testy: 1 028
   prošlých, 0 selhalo, 7 ignorovaných.
-- E8-T04 + E8-T05 (2026-12-28): `cargo check --workspace --all-targets`
-  prošel a `cargo test --workspace` prošel (493 TUI unit testů a 8 TUI
-  akceptačních testů; v celém workspace žádné selhání). `cargo fmt --all --
-  --check` a Clippy nelze spustit, protože `cargo-fmt` a `cargo-clippy` v
-  aktuálním prostředí chybí. Formátovací rozdíly z původního logu byly
-  opraveny ručně. Testy navíc odhalily a opravily stabilitu pořadí
-  označených cest a prioritu hlášek před nepovinnými metadaty stavového řádku.
+- E8-T04 + E8-T05 (2026-12-28, `log-cargo.txt`): `cargo fmt --all --
+  --check`, `cargo check --workspace --all-targets`, Clippy a
+  `cargo build --release` prošly. `cargo test --workspace` selhal:
+  `rcommander-tui` měl 492 prošlých a 1 selhalý test
+  (`git_status_worker::tests::reports_clean_and_changed_worktrees`). Log
+  vznikl před commitem `b53a01c`; po něm zatím není doložený nový běh.
 
 Prostředí: Ubuntu (toolchain verze v `log-cargo.txt` neuvedena). Datum:
 2026-12-28, po dokončení E8-T03.
@@ -771,7 +770,7 @@ přeskočí s výpisem (offline unit testy chybějící program ověřují vždy
   včetně release buildu prošly, dokumentace je aktualizovaná (ADR-060).
 - E8-T03 je **DONE** (funkce 169–171, 173): shell/terminál, testy a
   dokumentace; povinné kontroly prošly (1 028 testů, 0 selhalo, 7
-  ignorovaných; ADR-061, `log-cargo.txt`). E8-T04 + E8-T05 mají úspěšný
-  `cargo check` a `cargo test`; **další konkrétní krok:** zpřístupnit
-  `cargo-fmt` a `cargo-clippy`, spustit jejich kontroly a pak upravit stavy
-  obou úkolů podle výsledku.
+  ignorovaných; ADR-061, `log-cargo.txt`). E8-T04 + E8-T05 mají úspěšné
+  fmt/check/Clippy/release; `cargo test --workspace` selhal v jednom testu.
+  **Další konkrétní krok:** zopakovat povinné kontroly po commitu `b53a01c`
+  a aktualizovat stavy obou úkolů podle výsledku.

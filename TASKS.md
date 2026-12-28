@@ -1641,12 +1641,11 @@ E8-T06 až E8-T08 jsou `TODO`.
   a launcher odmítá více než 1 024 argumentů před spuštěním. Testy pokrývají
   aktuální položku, víc označených cest včetně non-UTF8, prázdný panel,
   odmítnutí shellu, keymapu, vykreslení a limit launcheru. Povinné kontroly
-  se spustí souhrnně s E8-T05 na Ubuntu; po úspěchu změnit oba stavy na
-  `DONE` a zapsat výsledky. `cargo check --workspace --all-targets` a
-  `cargo test --workspace` následně prošly; zbývá `cargo fmt --all --
-  --check` a Clippy, jejichž komponenty (`cargo-fmt`, `cargo-clippy`) v
-  aktuálním prostředí chybí. Označené cesty se nyní předávají stabilně v
-  pořadí položek panelu.
+  kontroly po commitu `b53a01c` ještě nebyly spuštěny. V předchozím běhu
+  prošly fmt/check/Clippy/release, ale workspace test selhal v jednom testu
+  E8-T05 (492 prošlé, 1 selhalo). Po čistém společném běhu změnit oba stavy
+  na `DONE` a zapsat výsledky. Označené cesty se předávají stabilně v pořadí
+  položek panelu.
   Bez nové závislosti.
 
 ### E8-T05 — Git status v panelu
@@ -1666,10 +1665,10 @@ E8-T06 až E8-T08 jsou `TODO`.
   - funkce 178 a 179 nejsou dostupné;
   - fake Git testy pokrývají čistý/špinavý stav, chybu, chybějící program,
     non-UTF8 cestu a worker.
-- Stav: **BLOCKED** (2026-12-28). `cargo check --workspace --all-targets`
-  a `cargo test --workspace` prošly; `cargo-fmt` a `cargo-clippy` nejsou v
-  aktuálním prostředí dostupné. Zbývá spustit fmt/Clippy a poté aktualizovat
-  oba stavy podle výsledku.
+- Stav: **BLOCKED** (2026-12-28). Před commitem `b53a01c` prošly fmt/check/
+  Clippy/release; `cargo test --workspace` selhal v
+  `reports_clean_and_changed_worktrees` (492 prošlé, 1 selhalo). Commit
+  přišel až po logu, proto je potřeba společný kontrolní běh zopakovat.
 
 ### E8-T06 — Práce s root právy přes sudo/polkit
 
