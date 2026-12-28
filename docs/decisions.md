@@ -2577,8 +2577,7 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 
 ## ADR-061 — Interaktivní shell a terminál v adresáři (E8-T03)
 
-- **Stav:** Implementace existuje v commitu `9c331e4`; akceptační ověření
-  této relace čeká na Ubuntu.
+- **Stav:** DONE po povinných kontrolách na Ubuntu (2026-12-28).
 - **Rozsah:** Funkce 169, 170, 171 a 173. Výchozí shell se bere z
   `[external].shell`, jinak z `$SHELL`, s fallbackem na `/bin/sh`. Bash,
   Zsh a terminál jsou konfigurované jako program + argumenty.
@@ -2590,6 +2589,7 @@ změny chování, rozsahu nebo rizikových operací vyžadují schválení uživ
 - **Ověření v kódu:** `crates/app/src/launch.rs` obsahuje testy falešných
   programů pro výběr shellu, argumenty, pracovní adresář, chyby i nenulový
   exit. `crates/tui/src/lib.rs` obsahuje PTY test obnovení terminálu po
-  úspěchu a chybě. Tyto testy nebyly v této relaci spuštěny; E8-T03 proto
-  zůstává `BLOCKED` do povinných kontrol na Ubuntu.
+  úspěchu a chybě. Všechny povinné kontroly prošly; `cargo test --workspace`
+  hlásí 1 028 prošlých, 0 selhalo a 7 ignorovaných. Kompletní výstup je
+  v `log-cargo.txt`.
 - **Závislosti:** Bez nových crate.

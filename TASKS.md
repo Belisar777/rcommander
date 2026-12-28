@@ -1607,17 +1607,16 @@ Ubuntu; E8-T04 až E8-T08 zůstávají `TODO`.
   - terminál se při spuštění uvolní a po návratu obnoví i při chybě;
   - chybějící program nebo chybný exit kód se zobrazí jako oznámení;
   - testy s falešnými skripty a pty ověří argumenty a obnovení terminálu.
-- Stav: **BLOCKED** (2026-12-28). Implementace už existuje v commitu
+- Stav: **DONE** (2026-12-28). Implementace už existuje v commitu
   `9c331e4`: `Launcher` vybírá nakonfigurovaný shell, `$SHELL` nebo `/bin/sh`,
   samostatně spouští Bash/Zsh a terminál jako program + argumenty, pracovní
   adresář předává přes `current_dir` a `{path}` nahrazuje v nejvýše jednom
   argumentu. TUI uvolní a obnoví terminál a loguje úspěch/chybu/odmítnutí;
   akce jsou konfigurovatelné v keymapě a paletě. Existují falešné programové
-  testy i PTY test obnovení terminálu. Testy zde nebylo možné spustit, protože
-  Windows prostředí nemá Rust toolchain a workspace používá Unix API.
-  Na Ubuntu spustit povinné kontroly z `AGENTS.md` §6; po jejich úspěchu
-  změnit stav na `DONE` a zaznamenat přesné výsledky. Zatím žádná nová
-  závislost.
+  testy i PTY test obnovení terminálu. Povinné kontroly na Ubuntu prošly:
+  fmt, check, clippy, test (1 028 prošlých, 0 selhalo, 7 ignorovaných)
+  a release build; celý výstup je v `log-cargo.txt`. Zatím žádná nová
+  závislost; ADR-061.
 
 ### E8-T04 — Spouštění skriptů a předání výběru
 
