@@ -102,6 +102,8 @@ select_by_regex = "Alt+R"
 invert_selection = "Alt+V"
 # Dialog konfigurace v TUI (Alt+C).
 config_dialog = "Alt+C"
+# Znovu načíst a bezpečně ověřit config.toml za běhu (Alt+Shift+U).
+reload_config = "Alt+Shift+U"
 # Vyhledávání a metadata: dialog režimů a filtrů (Ctrl+S).
 search = "Ctrl+S"
 # Rychlý textový/metadatový náhled v druhém panelu (Alt+Q).

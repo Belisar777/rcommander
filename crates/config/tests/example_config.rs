@@ -85,6 +85,7 @@ fn example_config_parses_and_validates() {
             select_by_regex: "Alt+R".to_owned(),
             invert_selection: "Alt+V".to_owned(),
             config_dialog: "Alt+C".to_owned(),
+            reload_config: "Alt+Shift+U".to_owned(),
             search: "Ctrl+S".to_owned(),
             quick_preview: "Alt+Q".to_owned(),
             extract_archive: "Ctrl+Shift+E".to_owned(),

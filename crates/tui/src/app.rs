@@ -635,6 +635,8 @@ pub struct ShellOptions {
     pub running_as_root: bool,
     /// Path of the private last-session file, when persistence is enabled.
     pub session_path: Option<std::path::PathBuf>,
+    /// Path of the TOML configuration file used by the live reload action.
+    pub config_path: Option<std::path::PathBuf>,
 }
 
 impl Default for ShellOptions {
@@ -649,6 +651,7 @@ impl Default for ShellOptions {
             read_only: false,
             running_as_root: false,
             session_path: None,
+            config_path: None,
         }
     }
 }
@@ -730,6 +733,7 @@ pub struct App {
     read_only: bool,
     running_as_root: bool,
     notice: Option<String>,
+    config_reload_requested: bool,
 }
 
 impl App {
@@ -837,6 +841,7 @@ impl App {
             read_only: options.read_only,
             running_as_root: options.running_as_root,
             notice: None,
+            config_reload_requested: false,
         }
     }
 
@@ -850,6 +855,26 @@ impl App {
     #[must_use]
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
+    }
+
+    /// Current validated keymap, including any successful live reload.
+    #[must_use]
+    pub fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    /// Takes a pending request to reload the TOML configuration.
+    pub fn take_config_reload_request(&mut self) -> bool {
+        std::mem::take(&mut self.config_reload_requested)
+    }
+
+    /// Applies a newly loaded configuration without changing panel locations.
+    pub fn apply_reloaded_config(&mut self, candidate: Config) -> std::result::Result<(), String> {
+        candidate.validate().map_err(|error| error.to_string())?;
+        let keymap = candidate.keymap().map_err(|error| error.to_string())?;
+        self.apply_configuration(candidate, keymap);
+        self.set_notice("Configuration reloaded.");
+        Ok(())
     }
 
     /// Recent feedback shown in the status line.
@@ -1975,6 +2000,11 @@ impl App {
     /// context menu, favorites, file info) consume actions before they reach
     /// the panels; `Cancel` ends the application when no modal owns it.
     pub fn handle_action(&mut self, action: Action) {
+        if action == Action::ReloadConfiguration {
+            self.config_reload_requested = true;
+            return;
+        }
+
         if self.command_line.is_some() {
             if matches!(action, Action::Cancel | Action::CommandLine) {
                 self.cancel_command_line();
@@ -2197,6 +2227,7 @@ impl App {
             Action::SelectByRegex => self.open_selection_dialog(SelectionMode::Regex),
             Action::InvertSelection => self.invert_selection(),
             Action::ConfigDialog => self.open_config_dialog(),
+            Action::ReloadConfiguration => {}
             Action::CommandPalette => self.open_palette(),
             Action::CommandLine => self.start_command_line(false),
             Action::RunCommandWithSelection => self.start_command_line(true),
@@ -5213,8 +5244,15 @@ impl App {
             }
         };
 
+        self.apply_configuration(candidate, keymap);
+        self.config_dialog = None;
+        self.set_notice("Configuration applied for this session (config.toml unchanged).");
+    }
+
+    fn apply_configuration(&mut self, candidate: Config, keymap: Keymap) {
         self.config = candidate.clone();
         self.show_hidden = candidate.general.show_hidden;
+        self.read_only = candidate.general.read_only;
         for panel in &mut self.panels {
             panel.set_sort_key(candidate.panels.sort_by, self.show_hidden);
             panel.reconcile(self.show_hidden);
@@ -5233,8 +5271,6 @@ impl App {
             })
             .collect();
         self.keymap = keymap;
-        self.config_dialog = None;
-        self.set_notice("Configuration applied for this session (config.toml unchanged).");
     }
 
     /// Refuses a write operation in read-only mode with a clear notice.

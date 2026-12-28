@@ -249,6 +249,16 @@ impl Launcher {
         launcher
     }
 
+    /// Applies validated runtime configuration to the launch commands.
+    pub fn apply_config(&mut self, config: &Config) {
+        self.editor = config.external.editor.clone();
+        self.custom_actions = config.custom_actions.entries.clone();
+        self.interactive_shell = config.external.shell.clone();
+        self.bash = config.external.bash.clone();
+        self.zsh = config.external.zsh.clone();
+        self.terminal = config.external.terminal.clone();
+    }
+
     /// Creates a launcher with an explicit `gio` program for tests.
     #[must_use]
     pub fn with_gio_program(program: impl Into<OsString>, editor: Vec<String>) -> Self {
@@ -581,6 +591,10 @@ fn spawn_interactive(
 }
 
 impl FileLauncher for Launcher {
+    fn apply_config(&mut self, config: &Config) {
+        Self::apply_config(self, config);
+    }
+
     fn open_system(&mut self, path: &Path) -> Result<(), String> {
         Self::open_system(self, path).map_err(|error| error.to_string())
     }

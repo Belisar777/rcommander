@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use rcommander_config::{Config, ConfigSource, ConfigStore, Keymap, default_session_path};
+use rcommander_config::{
+    Config, ConfigSource, ConfigStore, Keymap, default_config_path, default_session_path,
+};
 use rcommander_tui::{FavoriteDirectory, ShellOptions, Theme};
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -117,6 +119,7 @@ fn run_interactive(config: &Config) -> ExitCode {
         read_only: config.general.read_only,
         running_as_root: process_running_as_root(),
         session_path: default_session_path(),
+        config_path: default_config_path(),
     };
 
     let backend: Arc<dyn rcommander_core::FileBackend> =

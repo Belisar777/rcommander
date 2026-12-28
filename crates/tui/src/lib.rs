@@ -32,7 +32,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
-use rcommander_config::{Keymap, SessionPaths, SessionStore};
+use rcommander_config::{Config, ConfigStore, Keymap, ReloadOutcome, SessionPaths, SessionStore};
 use rcommander_core::{CoreError, FileBackend, OperationKind, OperationLogEntry, OperationStatus};
 use rcommander_fs_remote::TransferOptions;
 use rcommander_search::{DirectorySizeUpdate, SyncPlan};
@@ -155,6 +155,9 @@ impl From<std::io::Error> for TuiError {
 /// launching and can be tested without a terminal. The binary implements it
 /// safely in `crates/app/src/launch.rs` using program plus arguments only.
 pub trait FileLauncher {
+    /// Applies validated runtime configuration to external program launching.
+    fn apply_config(&mut self, _config: &Config) {}
+
     /// Opens a path in the system default application through GIO.
     fn open_system(&mut self, path: &std::path::Path) -> Result<(), String>;
     /// Opens a path in the configured external editor.
@@ -269,7 +272,10 @@ fn event_loop(
     launcher: &mut dyn FileLauncher,
 ) -> Result<(), TuiError> {
     let session_path = options.session_path.clone();
+    let config_path = options.config_path.clone();
     let mut app = App::with_options(options);
+    let mut active_keymap = keymap.clone();
+    let mut config_store = None;
     let mut backends = remote::PanelBackends::new(backend);
     backends.set_read_only(app.is_read_only());
     let mut connection: Option<PendingConnection> = None;
@@ -325,6 +331,17 @@ fn event_loop(
     }
 
     loop {
+        if app.take_config_reload_request()
+            && reload_configuration(
+                &mut app,
+                config_path.as_deref(),
+                &mut config_store,
+                &mut active_keymap,
+            )
+        {
+            launcher.apply_config(app.config());
+            backends.set_read_only(app.is_read_only());
+        }
         run_pending_connection(&mut app, &mut backends, &connector, &mut connection);
         poll_connection(&mut app, &mut backends, &mut connection);
         update_git_status(
@@ -441,7 +458,7 @@ fn event_loop(
                         continue;
                     }
                     if let Some(chord) = input::chord_for(key) {
-                        if let Some(action) = keymap.action_for(&chord) {
+                        if let Some(action) = active_keymap.action_for(&chord) {
                             app.handle_action(action);
                         }
                     }
@@ -526,7 +543,7 @@ fn event_loop(
                 }
 
                 if let Some(chord) = input::chord_for(key) {
-                    if let Some(action) = keymap.action_for(&chord) {
+                    if let Some(action) = active_keymap.action_for(&chord) {
                         app.handle_action(action);
                     }
                 }
@@ -537,6 +554,77 @@ fn event_loop(
                 }
             }
             _ => {}
+        }
+    }
+}
+
+fn reload_configuration(
+    app: &mut App,
+    path: Option<&std::path::Path>,
+    store: &mut Option<ConfigStore>,
+    active_keymap: &mut Keymap,
+) -> bool {
+    let Some(path) = path else {
+        app.set_notice("Configuration reload is unavailable: no configuration path.");
+        return false;
+    };
+
+    if store.is_none() {
+        match ConfigStore::load(path) {
+            Ok(loaded) => {
+                let config = loaded.config().clone();
+                if let Err(error) = app.apply_reloaded_config(config.clone()) {
+                    app.set_notice(format!(
+                        "Configuration reload failed: {error}. Previous configuration remains active."
+                    ));
+                    return false;
+                }
+                *active_keymap = app.keymap().clone();
+                *store = Some(loaded);
+                return true;
+            }
+            Err(error) => {
+                app.set_notice(format!(
+                    "Configuration reload failed: {error}. Previous configuration remains active."
+                ));
+                return false;
+            }
+        }
+    }
+
+    let Some(store) = store.as_mut() else {
+        app.set_notice("Configuration reload failed: configuration store is unavailable.");
+        return false;
+    };
+    match store.reload() {
+        Ok(ReloadOutcome::Changed) => {
+            let config = store.config().clone();
+            match app.apply_reloaded_config(config.clone()) {
+                Ok(()) => {
+                    *active_keymap = app.keymap().clone();
+                    true
+                }
+                Err(error) => {
+                    app.set_notice(format!(
+                        "Configuration reload failed: {error}. Previous configuration remains active."
+                    ));
+                    false
+                }
+            }
+        }
+        Ok(ReloadOutcome::Unchanged) => {
+            app.set_notice("Configuration is unchanged.");
+            false
+        }
+        Ok(ReloadOutcome::FileMissing) => {
+            app.set_notice("Configuration file is missing; active settings were kept.");
+            false
+        }
+        Err(error) => {
+            app.set_notice(format!(
+                "Configuration reload failed: {error}. Previous configuration remains active."
+            ));
+            false
         }
     }
 }
@@ -560,6 +648,108 @@ mod session_tests {
             Some(temp.path().to_path_buf())
         );
         assert_eq!(usable_session_directory(&temp.path().join("missing")), None);
+    }
+}
+
+#[cfg(test)]
+mod configuration_reload_tests {
+    use std::fs;
+
+    use rcommander_config::{Action, Config, Key, KeyChord, Modifiers};
+    use tempfile::tempdir;
+
+    use super::reload_configuration;
+    use crate::{App, ShellOptions};
+
+    #[test]
+    fn palette_reload_applies_a_changed_keymap_without_restarting() {
+        let directory = tempdir().expect("temporary config directory");
+        let path = directory.path().join("config.toml");
+        let mut config = Config::default();
+        config.keybindings.toggle_hidden = "Alt+J".to_owned();
+        fs::write(&path, config.to_toml_string().expect("serialize config")).expect("write config");
+
+        let mut app = App::with_options(ShellOptions::default());
+        let mut store = None;
+        let mut active_keymap = app.keymap().clone();
+        app.handle_action(Action::ReloadConfiguration);
+        assert!(app.take_config_reload_request());
+        assert!(reload_configuration(
+            &mut app,
+            Some(&path),
+            &mut store,
+            &mut active_keymap,
+        ));
+
+        let new_chord = KeyChord::new(Modifiers::ALT, Key::Char('j'));
+        let old_chord = KeyChord::new(Modifiers::ALT, Key::Char('h'));
+        assert_eq!(
+            active_keymap.action_for(&new_chord),
+            Some(Action::ToggleHidden)
+        );
+        assert_ne!(
+            active_keymap.action_for(&old_chord),
+            Some(Action::ToggleHidden)
+        );
+        assert_eq!(app.keymap(), &active_keymap);
+        assert_eq!(app.notice(), Some("Configuration reloaded."));
+    }
+
+    #[test]
+    fn invalid_reload_keeps_the_last_active_configuration_and_keymap() {
+        let directory = tempdir().expect("temporary config directory");
+        let path = directory.path().join("config.toml");
+        let mut app = App::new();
+        let mut store = None;
+        let mut active_keymap = app.keymap().clone();
+        fs::write(
+            &path,
+            Config::default().to_toml_string().expect("serialize"),
+        )
+        .expect("write initial config");
+        assert!(reload_configuration(
+            &mut app,
+            Some(&path),
+            &mut store,
+            &mut active_keymap,
+        ));
+        let previous_config = app.config().clone();
+        let previous_keymap = active_keymap.clone();
+
+        fs::write(&path, "[keybindings]\nprofile = \"invalid\"\n").expect("write invalid config");
+        app.handle_action(Action::ReloadConfiguration);
+        assert!(app.take_config_reload_request());
+        assert!(!reload_configuration(
+            &mut app,
+            Some(&path),
+            &mut store,
+            &mut active_keymap,
+        ));
+
+        assert_eq!(app.config(), &previous_config);
+        assert_eq!(active_keymap, previous_keymap);
+        assert!(
+            app.notice()
+                .is_some_and(|notice| notice.contains("Previous configuration remains active"))
+        );
+    }
+
+    #[test]
+    fn missing_config_path_reports_an_explicit_notice() {
+        let mut app = App::new();
+        let mut store = None;
+        let mut active_keymap = app.keymap().clone();
+
+        assert!(!reload_configuration(
+            &mut app,
+            None,
+            &mut store,
+            &mut active_keymap,
+        ));
+        assert_eq!(
+            app.notice(),
+            Some("Configuration reload is unavailable: no configuration path.")
+        );
     }
 }
 

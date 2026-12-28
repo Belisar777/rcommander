@@ -112,7 +112,7 @@ impl Config {
         let mut keymap = Keymap::for_profile(self.keybindings.profile);
         let defaults = Keybindings::default();
         let bindings = &self.keybindings;
-        let entries: [(&str, &str, &str, Action); 47] = [
+        let entries: [(&str, &str, &str, Action); 48] = [
             (
                 "keybindings.command_palette",
                 &bindings.command_palette,
@@ -312,6 +312,12 @@ impl Config {
                 &bindings.config_dialog,
                 &defaults.config_dialog,
                 Action::ConfigDialog,
+            ),
+            (
+                "keybindings.reload_config",
+                &bindings.reload_config,
+                &defaults.reload_config,
+                Action::ReloadConfiguration,
             ),
             (
                 "keybindings.search",
@@ -661,6 +667,9 @@ pub struct Keybindings {
     pub invert_selection: String,
     /// Key chord opening the TUI configuration dialog (feature 164).
     pub config_dialog: String,
+    /// Key chord reloading the TOML configuration while the application runs
+    /// (feature 162).
+    pub reload_config: String,
     /// Key chord opening the search and metadata dialog (features 073–084).
     pub search: String,
     /// Key chord toggling the quick preview in the other panel (feature 015).
@@ -730,6 +739,7 @@ impl Default for Keybindings {
             select_by_regex: "Alt+R".to_owned(),
             invert_selection: "Alt+V".to_owned(),
             config_dialog: "Alt+C".to_owned(),
+            reload_config: "Alt+Shift+U".to_owned(),
             search: "Ctrl+S".to_owned(),
             quick_preview: "Alt+Q".to_owned(),
             extract_archive: "Ctrl+Shift+E".to_owned(),

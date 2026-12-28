@@ -23,6 +23,13 @@
 - **Další konkrétní krok:** vyřešit rozpor scénáře 7/funkce 162 a zajistit
   vhodné GNOME/tmux + izolované SFTP/SMB testovací prostředí pro chybějící
   ruční scénáře.
+- **Ověření 2026-12-28 po opravě chybných kontrol:** `cargo fmt --all --
+  --check`, `cargo check --workspace --all-targets`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` a `cargo build --release` prošly. Opraveny
+  Clippy `collapsible_if` v `crates/tui/src/lib.rs` a zastaralá vazba počtu
+  keymapů v `crates/config/src/keymap.rs`; přiložený [log-cargo.txt](/home/sec/DEVEL/AI/rcommander/log-cargo.txt)
+  je starý výstup a nebyl přepisován.
 - **Evidence:** matice scénářů, výsledky a limity jsou v
   `docs/acceptance.md`; `SPEC.md` zůstává jediným zdrojem pravdy.
 

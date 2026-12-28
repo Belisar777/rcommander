@@ -325,6 +325,9 @@ pub enum Action {
     InvertSelection,
     /// Open the TUI configuration dialog (feature 164).
     ConfigDialog,
+    /// Reload the TOML configuration while the application is running
+    /// (feature 162).
+    ReloadConfiguration,
     /// Open the command palette (feature 003).
     CommandPalette,
     /// Open the integrated command line (feature 165).
@@ -424,6 +427,7 @@ impl fmt::Display for Action {
             Self::SelectByRegex => "select by regex",
             Self::InvertSelection => "invert selection",
             Self::ConfigDialog => "configuration",
+            Self::ReloadConfiguration => "reload configuration",
             Self::CommandPalette => "command palette",
             Self::CommandLine => "command line",
             Self::RunCommandWithSelection => "run command with selection",
@@ -639,6 +643,17 @@ impl Keymap {
             Binding {
                 chord: KeyChord::new(Modifiers::ALT, Key::Char('c')),
                 action: Action::ConfigDialog,
+            },
+            Binding {
+                chord: KeyChord::new(
+                    Modifiers {
+                        ctrl: false,
+                        alt: true,
+                        shift: true,
+                    },
+                    Key::Char('u'),
+                ),
+                action: Action::ReloadConfiguration,
             },
             Binding {
                 chord: KeyChord::new(Modifiers::CTRL, Key::Char('p')),
@@ -1346,6 +1361,7 @@ mod tests {
     #[test]
     fn rebinding_an_action_replaces_its_previous_chord() {
         let mut keymap = Keymap::for_profile(KeyProfile::Default);
+        let before = keymap.bindings().len();
 
         keymap
             .bind(chord("Ctrl+K"), Action::CommandPalette)
@@ -1360,7 +1376,7 @@ mod tests {
             None,
             "the default chord must be released when the action is rebound"
         );
-        assert_eq!(keymap.bindings().len(), 54);
+        assert_eq!(keymap.bindings().len(), before);
     }
 
     #[test]
